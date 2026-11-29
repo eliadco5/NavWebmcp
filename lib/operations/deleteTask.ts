@@ -15,6 +15,7 @@ export const deleteTask = defineOperation({
   permission: "write",
   roles: ["admin"],
   module: "tasks.management",
+  tags: ["task", "job", "remove", "delete"],
   requiresConfirmation: true,
   inputSchema: {
     taskId: Id().describe("ID of the task to permanently delete"),

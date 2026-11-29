@@ -14,6 +14,7 @@ export const markScheduleItemDone = defineOperation({
   permission: "write",
   roles: ["support", "admin"],
   module: "housekeeping.schedule",
+  tags: ["housekeeping", "cleaning", "schedule", "done", "finished"],
   inputSchema: {
     scheduleId: Id().describe("The ID of the schedule item to mark as done (e.g. sched_002)."),
   },

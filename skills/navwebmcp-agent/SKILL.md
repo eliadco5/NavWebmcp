@@ -1,6 +1,6 @@
 ---
 name: navwebmcp-agent
-version: 2.7.0
+version: 2.8.0
 protocol: ">=2.0.0 <3.0.0"
 description: >
   How to drive a NavWebMcp server efficiently. Use when connected to a server
@@ -17,7 +17,7 @@ description: >
 
 # NavWebMcp agent guide
 
-NavWebMcp 2.x · skill revision 2.7.0. This document is valid for any server whose
+NavWebMcp 2.x · skill revision 2.8.0. This document is valid for any server whose
 `protocolVersion` satisfies `>=2.0.0 <3.0.0`. (On a 1.x server, a single `invoke` wraps
 the result twice and bad input may be `INVALID_ARGS`; see the 2.0.0 changelog.) If the server reports a version outside
 that range, trust its own `getCapabilities` / `describe_tool` output over this document —
@@ -84,17 +84,25 @@ not through `tools/list`. Never guess operation names from what `tools/list` sho
   top-level modules. `explore("a.b")` → that node's sub-modules and operations.
   `explore("a.*")` or `explore("*")` → wildcard expansion of all descendants. Pass an
   array of paths to fetch multiple nodes in one call: `explore(["a.b", "c.d"])`.
-- **`search(pattern)`** — find operations/modules by glob when you know *what* you need
+- **`search({ query })`** (≥ 2.8.0) — say what you want to do in plain words
+  (`search({ query: "refund a guest" })`) and get operations ranked best first, each with
+  `matchedOn`. Look at the top 3, not only the first: the ranking matches words, so
+  "what does the guest like to eat" may rank `getGuest` above `getGuestPreferences`.
+- **`search({ pattern })`** — find operations/modules by glob when you know *what* you need
   but not *where* it lives. `**` crosses segment boundaries, `*` matches within one
   segment, `?` matches a single character. A bare keyword with no glob metacharacters and
   no slash (e.g. `search("refund")`) is treated as `**/*refund*`.
 - **`describe_tool(name)`** — full input schema, output schema and metadata for one
   operation before calling it. The output schema describes the success `data`, so you can
-  plan the next step without a trial call. Accepts an array too: `describe_tool(["opA", "opB"])` returns both in one
+  plan the next step without a trial call. It also returns `sideEffects` (what a write
+  changes), `preconditions`, `nextSteps` (`"operation: what to pass"`) and `compensatedBy`
+  (the undo operation) (≥ 2.8.0); pass `examples: true` for one valid example call when the
+  schema alone leaves you unsure. Accepts an array too: `describe_tool(["opA", "opB"])` returns both in one
   call — never issue one call per name.
 
-Use `explore` when you have a known path to walk, `search` when you have a keyword and no
-path, and always finish with `describe_tool` before any write.
+Use `search({ query })` when you know the task, `explore` when you have a known path to
+walk, `search({ pattern })` for a keyword glob, and always finish with `describe_tool`
+before any write.
 
 ## 5. Call modes
 

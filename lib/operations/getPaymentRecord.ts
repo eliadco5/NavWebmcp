@@ -14,6 +14,7 @@ export const getPaymentRecord = defineOperation({
   permission: "read",
   roles: ["admin"],
   module: "finance.payments",
+  tags: ["payment", "transaction", "receipt", "lookup"],
   inputSchema: {
     paymentId: Id().describe("The payment ID to look up (e.g. pay_001)"),
   },

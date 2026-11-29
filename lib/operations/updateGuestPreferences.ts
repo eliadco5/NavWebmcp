@@ -14,6 +14,7 @@ export const updateGuestPreferences = defineOperation({
   permission: "write",
   roles: ["customer", "support", "admin"],
   module: "crm.preferences",
+  tags: ["guest", "preferences", "allergies", "dietary", "diet", "seating", "change"],
   inputSchema: {
     guestId: Id().describe("The unique guest identifier"),
     dietaryRestrictions: z.array(ShortText(100)).max(20).optional().describe("List of dietary restrictions or allergies"),

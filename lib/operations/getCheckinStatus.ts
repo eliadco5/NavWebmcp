@@ -11,6 +11,7 @@ export const getCheckinStatus = defineOperation({
   permission: "read",
   roles: ["support", "admin"],
   module: "frontoffice.checkin",
+  tags: ["checkin", "arrival", "arrived", "status"],
   inputSchema: {
     reservationId: Id().describe("Reservation ID to look up"),
   },

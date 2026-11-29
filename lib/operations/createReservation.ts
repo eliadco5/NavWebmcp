@@ -13,7 +13,7 @@ export const createReservation = defineOperation({
   permission: "write",
   roles: ["customer", "support", "admin"],
   module: "reservation.booking",
-  tags: ["booking", "reservation"],
+  tags: ["booking", "reservation", "reserve", "slot"],
   inputSchema: {
     slotId: Id().describe("ID of the slot to book, from searchAvailability"),
     name: ShortText(100).min(1).describe("Guest name for the reservation"),

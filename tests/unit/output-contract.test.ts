@@ -3,7 +3,8 @@
 // with no undeclared fields (the published JSON Schema says additionalProperties:
 // false). MCP rejects a non-conforming structuredContent outright, so this is
 // the safety net for that surface.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest'
+import { writeFileSync } from 'node:fs'
 import { adminCtx } from '@/tests/helpers'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -192,6 +193,23 @@ const CASES: Record<string, Case[]> = {
   setClientCreditPolicy: [{ args: () => ({ kind: 'agent', id: 'c_contract', maxWindow: 8, confirm: true }) }, { args: () => ({ kind: 'agent', id: 'c_contract', reset: true, confirm: true }) }],
 }
 
+// GEN_EXAMPLES=1: write each operation's first case to lib/operations/examples.json,
+// the examples describe_tool returns (2.8.0). Arrays are cut to their first item.
+const examples: Record<string, { input: Args; output: unknown }> = {}
+function shorten(v: unknown): unknown {
+  if (Array.isArray(v)) return v.slice(0, 1).map(shorten)
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shorten(x)]))
+  return v
+}
+function recordExample(name: string, input: Args, output: unknown) {
+  if (process.env.GEN_EXAMPLES) examples[name] = { input: shorten(input) as Args, output: shorten(output) }
+}
+afterAll(() => {
+  if (!process.env.GEN_EXAMPLES) return
+  const sorted = Object.fromEntries(Object.keys(examples).sort().map((k) => [k, examples[k]]))
+  writeFileSync('lib/operations/examples.json', JSON.stringify(sorted, null, 1) + '\n')
+})
+
 /** Resolve "$last.a.b" placeholders against the previous step's data. */
 function resolve(args: Args, last: unknown): Args {
   return Object.fromEntries(Object.entries(args).map(([k, v]) => {
@@ -243,6 +261,7 @@ describe('success data matches outputSchema exactly', () => {
         expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true)
         // Zod strips undeclared keys, so any difference here is a field the schema doesn't declare.
         expect(parsed.data).toEqual(wire)
+        if (i === 0) recordExample(name, resolve(c.args(), last), wire)
       })
     })
   }

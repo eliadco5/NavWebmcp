@@ -34,6 +34,7 @@ export const getWeeklyRevenueSummary = defineOperation({
   permission: "read",
   roles: ["admin"],
   module: "finance.revenue",
+  tags: ["revenue", "sales", "money", "income", "takings", "week", "weekly"],
   inputSchema: {
     weekStartDate: IsoDate().describe("First day of the week in YYYY-MM-DD format"),
   },

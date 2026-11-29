@@ -17,6 +17,7 @@ export const applyNoShowFee = defineOperation({
   requiresConfirmation: true,
   roles: ["admin"],
   module: "finance.adjustments",
+  tags: ["no-show", "fee", "charge", "penalty", "didn't show", "missed"],
   inputSchema: {
     reservationId: Id().describe("Reservation ID to charge the no-show fee against"),
     feeAmount: Money().describe("Fee amount to charge in the property currency"),

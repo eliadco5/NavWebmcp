@@ -11,7 +11,7 @@ export const getReservation = defineOperation({
   permission: "read",
   roles: ["customer", "support", "admin"],
   module: "reservation.search",
-  tags: ["booking", "reservation"],
+  tags: ["booking", "reservation", "details", "lookup"],
   inputSchema: {
     reservationId: Id().describe("ID of the reservation to retrieve"),
   },

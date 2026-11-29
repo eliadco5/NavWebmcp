@@ -20,6 +20,7 @@ export const createTask = defineOperation({
   permission: "write",
   roles: ["support", "admin"],
   module: "tasks.management",
+  tags: ["task", "job", "todo", "assign", "maintenance", "housekeeping", "ticket", "new"],
   inputSchema: {
     title: ShortText().min(1).describe("Task title"),
     department: ShortText(100).min(1).describe("Department responsible for the task"),

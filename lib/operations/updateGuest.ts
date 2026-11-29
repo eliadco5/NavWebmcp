@@ -14,6 +14,7 @@ export const updateGuest = defineOperation({
   permission: "write",
   roles: ["support", "admin"],
   module: "crm.guests",
+  tags: ["guest", "customer", "profile", "phone", "email", "contact", "change", "edit"],
   inputSchema: {
     guestId: Id().describe("The unique guest identifier"),
     name: ShortText(100).min(1).optional().describe("Updated full name"),

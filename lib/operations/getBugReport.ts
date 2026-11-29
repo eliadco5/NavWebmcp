@@ -24,6 +24,7 @@ export const getBugReport = defineOperation({
   permission: "read",
   roles: ["admin"],
   module: "support.bugs",
+  tags: ["bug", "report", "issue", "details", "repro"],
   inputSchema: {
     id: Id().describe("Bug report id (bug_…)"),
   },

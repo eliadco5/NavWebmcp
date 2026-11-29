@@ -72,8 +72,8 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | — | 2.5.0 | Shipped (PR #29) | Slim always-on tools (not in the plan) | Connect cost ~6,600 → ~2,000 tokens |
 | 3 | 2.6.0 | Shipped (PR #30) | Confirmation previews, tokens, dry-run, elicitation | Real human-in-the-loop; check a plan before asking |
 | 4 | 2.7.0 | Shipped (PR #31) | Optional pagination, filters, field selection | Lists stop eating the context window |
-| 5 | 2.8.0 | Next | Discovery quality | Find the right operation, and call it right, first time |
-| 7 | 2.9.0 | | Events, skills over MCP, output safety | No polling; the skill comes from the server; prompt-injection-aware output |
+| 5 | 2.8.0 | This PR | Discovery quality | Find the right operation, and call it right, first time |
+| 7 | 2.9.0 | Next | Events, skills over MCP, output safety | No polling; the skill comes from the server; prompt-injection-aware output |
 | 8 | 2.10.0 | | Least-privilege agent tokens | Safe to hand an agent a token |
 | 8b | 2.11.0 | | Organisation sign-in (SSO / IdP) | Companies with an IdP connect agents under their own identity and permissions |
 | 9–10 | — | | Spec, conformance kit, package | NavWebMcp usable outside this repo |
@@ -230,25 +230,42 @@ credit size unit, pinned by a test); calls that don't use the fields are unchang
 **Problem:** `search` only matches path globs, but agents think in intents ("refund a
 guest"). Agents also get arguments wrong on the first try, which costs a turn.
 
-**Design**
-- **Ranked search:** `search({ query })` runs BM25 over each operation's name, title,
-  description, tags and module description, and returns ranked results with a
-  `matchedOn` field. Glob `pattern` keeps working, and an optional embedding re-rank can
-  come later (open question). This covers PRD §7.7.
-- **`describe_tool` gains:**
-  - `examples`: one valid input/output pair. A test fails if an example doesn't
-    validate against both schemas.
-  - `relatedOps` / `nextSteps`, for example `searchAvailability → createReservation
-    (slot.id)`
-  - `sideEffects` and `preconditions`, each a line of plain text
-  - `compensatedBy`: the undo operation, where one exists
-- Examples are required for every operation, enforced by the test, like `.describe()`
-  already is.
+**Design (as built)**
+- **Ranked search:** `search({ query, limit? })` runs BM25F (`lib/search/rank.ts`, no
+  dependency, client-safe) over each operation's name (camelCase split), title, tags,
+  description and module, weighted in that order, with light stemming. Results carry
+  `score` and `matchedOn`; role-scoped like the rest of discovery. `pattern` keeps
+  working; exactly one of the two is required. This covers PRD §7.7.
+- Every business operation got `tags` with the words people use for its task
+  ("money back", "no-show", "comp"): most of the gain came from this vocabulary, not the
+  algorithm.
+- **`describe_tool` gains** (`lib/operations/guides.ts`, one line each): `sideEffects`
+  (required on every write), `preconditions`, `nextSteps` (`"operation: what to pass"`,
+  e.g. `searchAvailability` → `"createReservation: slots[].id as slotId"`) and
+  `compensatedBy`. The schemas drop the redundant `$schema` key.
+- **Examples, opt-in:** `describe_tool({ name, examples: true })` adds one valid call and its
+  data. They are recorded from the output-contract cases (`npm run gen:examples` writes
+  `lib/operations/examples.json`, arrays cut to one item), so every operation has one and
+  each is a real call. Opt-in because an example roughly doubles the reply, and
+  `describe_tool(book)` would cross the 4 KB credit size unit.
 
-**Tests:** a fixed set of 30 intent queries, each with its expected top-3 operations
-(committed, scored in CI); examples validate; related operations exist.
+**Tests:** 34 intent queries (`tests/fixtures/intent-queries.json`) scored in CI with a
+floor and against glob; 18 held-out queries, written after tuning and never tuned on;
+every write has `sideEffects`; every operation a guide names exists; every operation has
+an example that validates against both schemas.
 
-**Measure:** top-1 and top-3 accuracy on the query set, glob against BM25.
+**Measure**
+
+| Set | Ranked top-1 | Ranked top-3 | Glob top-1 | Glob top-3 |
+|---|---|---|---|---|
+| Tuned (34 queries; untuned BM25: 59 % / 76 %) | 97 % | 100 % | 32 % | 56 % |
+| Held out (18 queries) | 39 % | 67 % | 22 % | 33 % |
+
+The held-out row is the honest one. Word matching can't connect "what does the guest
+like to eat" to preferences or "the check for table 5" to the bill: that gap is what an
+embedding re-rank would close (open question 3). Cost: the connect cost grows from 2,003
+to 2,088 tokens (budget 2,200); `describe_tool` replies are about 50 B smaller (no
+`$schema`), and the guides add a line or two.
 
 ## Day 6: MCP 2026-07-28 upgrade (2.4.0, shipped first)
 
@@ -472,8 +489,9 @@ a removed permission takes to stop an agent, against the cache setting.
    shipped in 2.6.0.
 2. **`$ref` syntax:** plain paths only, or the small filter subset
    (`[?available==true]`)?
-3. **Ranked search:** BM25 only, or also embeddings (needs a model call or a bundled
-   model)?
+3. **Ranked search:** BM25 shipped in 2.8.0. Embeddings still open: on held-out queries
+   BM25 finds the right operation in the top 3 67 % of the time; a re-rank would need a
+   model call or a bundled model.
 4. **Handshake clients:** keep serving the pre-2026-07-28 handshake after Day 6
    (planned), and if so, for how long?
 5. **Second implementation:** which stack, if any?

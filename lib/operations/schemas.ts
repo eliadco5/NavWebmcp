@@ -241,6 +241,9 @@ export const ExploreNodeSchema = z.object({
 export const SearchFnSchema = FnSummarySchema.extend({
   module: z.string(),
   path: z.string().describe("Synthesized module/path/functionName"),
+  score: z.number().optional().describe("With query: relevance, higher is better"),
+  matchedOn: z.array(z.enum(["name", "title", "tags", "description", "module"])).optional()
+    .describe("With query: the fields the words matched"),
 });
 
 export const CapabilityToolSchema = z.object({
@@ -267,6 +270,12 @@ export const DescribedToolSchema = z.object({
   credits: z.number().optional().describe(CREDIT_COST_DESCRIPTION),
   inputSchema: z.record(z.unknown()).optional().describe("JSON Schema of the function's input"),
   outputSchema: z.record(z.unknown()).optional().describe("JSON Schema of the function's success data"),
+  sideEffects: z.string().optional().describe("What it changes"),
+  preconditions: z.string().optional().describe("Needed first"),
+  nextSteps: z.array(z.string()).optional().describe("'operation: what to pass'"),
+  compensatedBy: z.string().optional().describe("Undo operation"),
+  examples: z.array(z.object({ input: z.record(z.unknown()), output: z.unknown() })).optional()
+    .describe("With examples: true"),
   error: z.enum(["UNKNOWN_TOOL", "FORBIDDEN"]).optional(),
   message: z.string().optional(),
   suggestions: z.array(z.string()).optional().describe("Did-you-mean names, for UNKNOWN_TOOL"),

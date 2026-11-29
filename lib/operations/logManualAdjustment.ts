@@ -17,6 +17,7 @@ export const logManualAdjustment = defineOperation({
   permission: "write",
   roles: ["admin"],
   module: "finance.adjustments",
+  tags: ["adjustment", "comp", "discount", "write-off", "correction", "revenue"],
   inputSchema: {
     amount: z
       .number()

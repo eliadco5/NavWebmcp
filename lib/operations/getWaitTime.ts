@@ -12,6 +12,7 @@ export const getWaitTime = defineOperation({
   permission: "read",
   roles: ["customer", "support", "admin"],
   module: "frontoffice.occupancy",
+  tags: ["wait", "walk-in", "queue", "estimate"],
   inputSchema: {
     partySize: z.number().int().min(1).max(20).describe("Number of guests in the walk-in party"),
   },

@@ -14,6 +14,7 @@ export const logCommunication = defineOperation({
   permission: "write",
   roles: ["support", "admin"],
   module: "crm.communications",
+  tags: ["guest", "communication", "call", "phone", "email", "note", "log"],
   inputSchema: {
     guestId: Id().describe("The unique guest identifier"),
     type: z.enum(["call", "email", "note"]).describe("Type of communication"),

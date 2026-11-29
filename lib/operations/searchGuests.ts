@@ -13,6 +13,7 @@ export const searchGuests = defineOperation({
   permission: "read",
   roles: ["support", "admin"],
   module: "crm.guests",
+  tags: ["guest", "customer", "find", "lookup", "email", "name", "profile"],
   list: { key: "guests", id: "guestId" },
   inputSchema: {
     query: ShortText().describe("Name or email search term"),

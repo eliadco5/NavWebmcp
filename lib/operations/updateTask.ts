@@ -14,6 +14,7 @@ export const updateTask = defineOperation({
   permission: "write",
   roles: ["support", "admin"],
   module: "tasks.management",
+  tags: ["task", "job", "assign", "reassign", "priority", "status", "change"],
   inputSchema: {
     taskId: Id().describe("ID of the task to update"),
     status: TaskStatus.optional().describe("New task status"),

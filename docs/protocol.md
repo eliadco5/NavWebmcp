@@ -1,6 +1,6 @@
 # NavWebMcp protocol guide
 
-How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.7.0** (`lib/protocol.ts`). What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
+How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.8.0** (`lib/protocol.ts`). What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
 
 ```
 WebMCP          W3C Web Machine Learning CG draft standard (document.modelContext)
@@ -146,7 +146,7 @@ sequenceDiagram
         Platform-->>Agent: { user: { id, displayName }, role, today: "2026-07-22", timezone: "UTC" }
     and
         Agent->>Platform: getCapabilities()
-        Platform-->>Agent: { protocolVersion: "2.7.0", capabilityHash: "3f2a1b4c", tools: [{ name, permission, requiresConfirmation, credits }] }
+        Platform-->>Agent: { protocolVersion: "2.8.0", capabilityHash: "3f2a1b4c", tools: [{ name, permission, requiresConfirmation, credits }] }
     end
 
     Note over Agent: Knows who the user is and what<br/>their role allows — before asking anything
@@ -231,7 +231,27 @@ explore({ "path": "reservation.*" })
 explore({ "path": ["reservation.booking", "crm.guests"] })
 ```
 
-**`search()` — discovery when you don't know the path:**
+**`search({ query })` — find an operation by what you want to do (≥ 2.8.0):**
+
+```json
+search({ "query": "refund a guest" })
+// → { functions: [{ name: "issueRefund", path: "finance/adjustments/issueRefund", score: 5.65,
+//                   matchedOn: ["name", "title", "tags", "description", "module"], … },
+//                 { name: "getGuest", score: 2.48, … }, …],
+//     modules: [{ path: "crm.guests", … }, { path: "finance.adjustments", … }, …] }
+```
+
+Operations are ranked with BM25 over each one's name (camelCase split), title, tags,
+description and module, with light stemming ("refunded" matches "refund"). Best match
+first, at most `limit` (default 10); `matchedOn` lists the fields the words matched.
+Results are role-scoped like the rest of discovery; the ranking itself doesn't depend on
+the role. Pass exactly one of `query` and `pattern`. On the committed query set
+(`tests/fixtures/intent-queries.json`) ranked search finds the right operation first 97 %
+of the time (glob: 32 %); on a held-out set that was never tuned on, 39 % first and 67 %
+in the top 3 (glob: 22 % and 33 %). Word matching can't connect "what does the guest like
+to eat" to preferences, so check the top few results, not only the first.
+
+**`search({ pattern })` — glob over paths:**
 
 Patterns are Linux-style globs matched against `module/path/functionName` strings. A bare keyword with no metacharacters is auto-expanded to `**/*keyword*`.
 
@@ -256,6 +276,16 @@ describe_tool({ "name": ["searchAvailability", "createReservation"] })
 ```
 
 `outputSchema` describes the success `data`, e.g. `searchAvailability` → `{ slots: Slot[], count, message }`, so an agent can plan the next call (here: pass a slot's `id` to `createReservation`) without a trial run. `describe_tool` also reports `credits` (the call's base cost), `parallelSafe`, `requiresConfirmation` and, on writes, `idempotent: true`.
+
+Since 2.8.0 it also says how to use the operation, one short line each (`lib/operations/guides.ts`):
+
+- `sideEffects`: what a write changes (every write has one; reads have none).
+- `preconditions`: what must be true first.
+- `nextSteps`: likely next calls, as `"operation: what to pass"`, e.g. `searchAvailability` → `"createReservation: slots[].id as slotId"`.
+- `compensatedBy`: the operation that undoes it, where one exists.
+- `examples` (with `examples: true`): one valid call and its data, recorded from a real call against the seed data, with arrays cut to one item. Off by default, since it roughly doubles the reply.
+
+The schemas no longer carry the `$schema` key (all are JSON Schema draft-07, as in `tools/list`).
 
 ## 5. Execute
 
@@ -482,6 +512,7 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 2.5.0 | Smaller connect cost: no output schemas for the always-on tools in `tools/list`, shorter descriptions |
 | 2.6.0 | Confirmation previews and one-use tokens (`CONFIRMATION_STALE`), MCP elicitation, `dryRun` on every write, opt-in `REQUIRE_CONFIRMATION_TOKEN` |
 | 2.7.0 | Optional paging (`limit`, `cursor`, `nextCursor`) and field selection (`fields`) on the list operations |
+| 2.8.0 | Ranked `search({ query })`; `describe_tool` side effects, preconditions, next steps, undo operation and opt-in examples |
 
 ## 10. WebMCP standard and polyfill
 

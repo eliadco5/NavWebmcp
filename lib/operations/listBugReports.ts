@@ -14,6 +14,7 @@ export const listBugReports = defineOperation({
   permission: "read",
   roles: ["admin"],
   module: "support.bugs",
+  tags: ["bug", "report", "issue", "problem", "feedback", "users"],
   list: { key: "reports", id: "id" },
   inputSchema: {
     status: BugStatus.optional().describe("Only reports with this status"),

@@ -13,6 +13,7 @@ export const getMyTasks = defineOperation({
   permission: "read",
   roles: ["customer", "support", "admin"],
   module: "tasks.assignments",
+  tags: ["task", "job", "todo", "mine", "assigned to me", "my list"],
   list: { key: "tasks", id: "taskId" },
   inputSchema: {},
   outputSchema: {

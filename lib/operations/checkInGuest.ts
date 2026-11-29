@@ -12,6 +12,7 @@ export const checkInGuest = defineOperation({
   permission: "write",
   roles: ["support", "admin"],
   module: "frontoffice.checkin",
+  tags: ["checkin", "arrival", "arrived", "seat", "table"],
   inputSchema: {
     reservationId: Id().describe("Reservation ID to check in"),
     tableId: Id().optional().describe("Table to assign; if omitted an available table with sufficient capacity is auto-assigned"),

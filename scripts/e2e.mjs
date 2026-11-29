@@ -302,6 +302,35 @@ console.log("confirmation previews, tokens and dry-run (2.6.0)");
   await Promise.all([a.close(), b.close(), cc.close()]);
 }
 
+console.log("2.8.0: ranked search and describe_tool guides");
+{
+  const cb = await mcp(bob.token);
+  const ca = await mcp(alice.token);
+  const call = async (client, name, args) => { const r = await client.callTool({ name, arguments: args }); return r.isError ? text(r) : r.structuredContent; };
+  const q = await call(cb, "search", { query: "refund a guest" });
+  check("search({ query }) ranks issueRefund first, with score and matchedOn",
+    q.functions?.[0]?.name === "issueRefund" && typeof q.functions[0].score === "number" && q.functions[0].matchedOn?.includes("name"), q.functions?.slice(0, 3));
+  const sorted = q.functions.every((f, i, a) => i === 0 || a[i - 1].score >= f.score);
+  check("results come best first", sorted, q.functions.map((f) => f.score));
+  const qa = await call(ca, "search", { query: "refund a guest" });
+  check("a customer's ranked search never lists admin-only operations", !qa.functions.some((f) => f.name === "issueRefund"), qa.functions.map((f) => f.name));
+  const lim = await call(cb, "search", { query: "reservation", limit: 2 });
+  check("limit caps ranked results", lim.functions?.length === 2, lim.functions?.length);
+  const glob = await call(cb, "search", { pattern: "*refund*" });
+  check("search({ pattern }) still works, unranked", glob.functions?.some((f) => f.name === "issueRefund") && glob.functions.every((f) => f.score === undefined), glob);
+  const both = await call(cb, "search", { query: "refund", pattern: "*refund*" });
+  check("query and pattern together → INVALID_INPUT", both.code === "INVALID_INPUT", both);
+  const d = await call(cb, "describe_tool", { name: "createReservation" });
+  check("describe_tool returns sideEffects, nextSteps, compensatedBy, and no $schema",
+    /reservation/i.test(d.sideEffects ?? "") && d.nextSteps?.length > 0 && d.compensatedBy === "cancelReservation" && d.inputSchema?.$schema === undefined && d.examples === undefined, d);
+  const dx = await call(cb, "describe_tool", { name: ["book", "issueRefund"], examples: true });
+  check("describe_tool({ examples: true }) adds one example per operation", dx.tools?.every((t) => t.examples?.length === 1 && typeof t.examples[0].input === "object"), dx.tools?.map((t) => t.examples?.length));
+  const ex = dx.tools?.find((t) => t.name === "book")?.examples?.[0]?.input;
+  const exRun = await call(cb, "invoke", { name: "book", args: { ...ex, date, time: free.at(-2) ?? "21:00", name: `E2E example ${run}` } });
+  check("an example's input is a call the server accepts", exRun.reservation?.id !== undefined || exRun.code === "NO_AVAILABILITY", exRun);
+  await Promise.all([cb.close(), ca.close()]);
+}
+
 console.log("2.7.0: optional paging and field selection");
 {
   const cb = await mcp(bob.token);
