@@ -14,6 +14,7 @@ export const createGuest = defineOperation({
   permission: "write",
   roles: ["support", "admin"],
   module: "crm.guests",
+  tags: ["guest", "customer", "profile", "new", "register"],
   inputSchema: {
     name: ShortText(100).min(1).describe("Full name of the guest"),
     email: ShortText(254).email().describe("Guest email address"),

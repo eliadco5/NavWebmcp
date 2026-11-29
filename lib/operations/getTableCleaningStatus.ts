@@ -13,6 +13,7 @@ export const getTableCleaningStatus = defineOperation({
   permission: "read",
   roles: ["support", "admin"],
   module: "housekeeping.status",
+  tags: ["housekeeping", "cleaning", "clean", "dirty", "tables"],
   inputSchema: {},
   outputSchema: {
     tables: z.array(TableCleaningSchema),

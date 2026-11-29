@@ -16,7 +16,7 @@ export const hostVipGuestOp = defineOperation({
   credits: { weight: 7 }, // runs 7 operations (lib/core/hostVipGuest.ts)
   roles: ["support", "admin"],
   module: "frontoffice.checkin",
-  tags: ["checkin", "frontoffice", "crm"],
+  tags: ["checkin", "frontoffice", "crm", "vip", "welcome", "usual", "special guest"],
   inputSchema: {
     reservationId: Id().describe("Reservation ID to check in"),
     guestId: Id().describe("The unique guest identifier"),

@@ -12,6 +12,7 @@ export const updateBugReportStatus = defineOperation({
   permission: "write",
   roles: ["admin"],
   module: "support.bugs",
+  tags: ["bug", "report", "triage", "fixed", "status"],
   inputSchema: {
     id: Id().describe("Bug report id (bug_…)"),
     status: BugStatus.describe("New status"),

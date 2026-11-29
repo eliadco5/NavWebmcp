@@ -13,6 +13,7 @@ export const getOccupancy = defineOperation({
   permission: "read",
   roles: ["support", "admin"],
   module: "frontoffice.occupancy",
+  tags: ["tables", "occupied", "available", "free", "floor", "now"],
   inputSchema: {},
   outputSchema: {
     tables: z.array(z.object({

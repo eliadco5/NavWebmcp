@@ -15,7 +15,7 @@ export const bookOp = defineOperation({
   credits: { weight: 4 }, // runs 4 operations (lib/core/book.ts)
   roles: ["customer", "support", "admin"],
   module: "reservation.booking",
-  tags: ["booking"],
+  tags: ["booking", "reserve", "table", "dinner", "people"],
   inputSchema: {
     date: IsoDate().describe("Date in YYYY-MM-DD format"),
     time: TimeHHMM().describe("Desired time slot in 24-hour HH:MM, e.g. '18:00'"),

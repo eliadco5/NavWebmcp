@@ -1,0 +1,1857 @@
+{
+ "addLoyaltyPoints": {
+  "input": {
+   "guestId": "g_004",
+   "points": 5000,
+   "reason": "Anniversary dinner"
+  },
+  "output": {
+   "loyalty": {
+    "guestId": "g_004",
+    "tier": "silver",
+    "pointBalance": 5320,
+    "lifetimePoints": 5320,
+    "redemptionHistory": [],
+    "lastModifiedBy": {
+     "at": "2026-11-29T06:45:31.826Z",
+     "actorType": "system",
+     "userId": "u_bob",
+     "role": "admin",
+     "channel": "internal"
+    }
+   },
+   "pointsAdded": 5000,
+   "previousTier": "bronze",
+   "currentTier": "silver",
+   "tierUpgrade": true
+  }
+ },
+ "addShiftNote": {
+  "input": {
+   "note": "POS ok",
+   "author": "carol"
+  },
+  "output": {
+   "id": "sn_003",
+   "note": "POS ok",
+   "author": "carol",
+   "createdAt": "2026-11-29T06:45:32.082Z",
+   "date": "2026-11-29",
+   "createdBy": {
+    "at": "2026-11-29T06:45:32.082Z",
+    "actorType": "system",
+    "userId": "u_bob",
+    "role": "admin",
+    "channel": "internal"
+   }
+  }
+ },
+ "applyNoShowFee": {
+  "input": {
+   "reservationId": "res_002",
+   "feeAmount": 25,
+   "reason": "Did not show up",
+   "confirm": true
+  },
+  "output": {
+   "adjustmentId": "adj_1795934732408",
+   "reservationId": "res_002",
+   "feeAmount": 25,
+   "timestamp": "2026-11-29T06:45:32.408Z"
+  }
+ },
+ "book": {
+  "input": {
+   "date": "2026-11-30",
+   "time": "18:00",
+   "partySize": 2,
+   "name": "Dana"
+  },
+  "output": {
+   "reservation": {
+    "id": "dgel1ct3",
+    "slotId": "slot_2026-11-30_1800",
+    "name": "Dana",
+    "partySize": 2,
+    "date": "2026-11-30",
+    "time": "18:00",
+    "createdAt": "2026-11-29T06:45:31.651Z",
+    "userId": "u_bob",
+    "status": "pending",
+    "createdBy": {
+     "at": "2026-11-29T06:45:31.651Z",
+     "actorType": "system",
+     "userId": "u_bob",
+     "role": "admin",
+     "channel": "internal",
+     "auditId": "b4b5c7c3-f8cf-4e4a-bf7b-eeba478dec1a",
+     "requestId": "79c2331f-8921-4140-a237-ed9c3050f238"
+    }
+   },
+   "validated": true
+  }
+ },
+ "cancelAnyReservation": {
+  "input": {
+   "reservationId": "res_002",
+   "confirm": true
+  },
+  "output": {
+   "cancelled": true,
+   "reservationId": "res_002"
+  }
+ },
+ "cancelReservation": {
+  "input": {
+   "reservationId": "bu2ono42",
+   "confirm": true
+  },
+  "output": {
+   "cancelled": true,
+   "reservationId": "bu2ono42"
+  }
+ },
+ "checkInGuest": {
+  "input": {
+   "reservationId": "res_003",
+   "tableId": "t_03"
+  },
+  "output": {
+   "reservationId": "res_003",
+   "tableId": "t_03",
+   "guestName": "Carol Diaz",
+   "partySize": 3,
+   "seatedAt": "2026-11-29T06:45:31.878Z"
+  }
+ },
+ "checkOutGuest": {
+  "input": {
+   "reservationId": "res_001",
+   "confirm": true
+  },
+  "output": {
+   "reservationId": "res_001",
+   "tableId": "t_02",
+   "items": [
+    {
+     "name": "Grilled Salmon",
+     "qty": 1,
+     "price": 28.5
+    }
+   ],
+   "subtotal": 42.5,
+   "tax": 4.25,
+   "total": 46.75,
+   "generatedAt": "2026-11-29T06:45:31.940Z"
+  }
+ },
+ "completeTask": {
+  "input": {
+   "taskId": "task_002"
+  },
+  "output": {
+   "task": {
+    "taskId": "task_002",
+    "title": "Fix AC in Room 312",
+    "department": "maintenance",
+    "priority": "high",
+    "status": "completed",
+    "assigneeId": "u_bob",
+    "createdAt": "2026-11-28T09:00:00.000Z",
+    "updatedAt": "2026-11-29T06:45:32.210Z",
+    "lastModifiedBy": {
+     "at": "2026-11-29T06:45:32.210Z",
+     "actorType": "system",
+     "userId": "u_bob",
+     "role": "admin",
+     "channel": "internal"
+    }
+   }
+  }
+ },
+ "createGuest": {
+  "input": {
+   "name": "Dana R",
+   "email": "dana@example.com",
+   "phone": "+1-555-0999"
+  },
+  "output": {
+   "guest": {
+    "guestId": "g_006",
+    "name": "Dana R",
+    "email": "dana@example.com",
+    "phone": "+1-555-0999",
+    "createdAt": "2026-11-29T06:45:31.701Z",
+    "createdBy": {
+     "at": "2026-11-29T06:45:31.701Z",
+     "actorType": "system",
+     "userId": "u_bob",
+     "role": "admin",
+     "channel": "internal"
+    }
+   }
+  }
+ },
+ "createReservation": {
+  "input": {
+   "slotId": "slot_2026-11-30_1800",
+   "name": "Dana",
+   "partySize": 2
+  },
+  "output": {
+   "reservation": {
+    "id": "vteore1n",
+    "slotId": "slot_2026-11-30_1800",
+    "name": "Dana",
+    "partySize": 2,
+    "date": "2026-11-30",
+    "time": "18:00",
+    "createdAt": "2026-11-29T06:45:31.494Z",
+    "userId": "u_bob",
+    "status": "pending",
+    "createdBy": {
+     "at": "2026-11-29T06:45:31.494Z",
+     "actorType": "system",
+     "userId": "u_bob",
+     "role": "admin",
+     "channel": "internal"
+    }
+   }
+  }
+ },
+ "createTask": {
+  "input": {
+   "title": "Fix lamp",
+   "department": "maintenance",
+   "priority": "low",
+   "reservationId": "res_002"
+  },
+  "output": {
+   "task": {
+    "taskId": "task_006",
+    "title": "Fix lamp",
+    "department": "maintenance",
+    "priority": "low",
+    "status": "open",
+    "reservationId": "res_002",
+    "createdAt": "2026-11-29T06:45:32.131Z",
+    "updatedAt": "2026-11-29T06:45:32.131Z",
+    "createdBy": {
+     "at": "2026-11-29T06:45:32.131Z",
+     "actorType": "system",
+     "userId": "u_bob",
+     "role": "admin",
+     "channel": "internal"
+    }
+   }
+  }
+ },
+ "deleteTask": {
+  "input": {
+   "taskId": "task_003",
+   "confirm": true
+  },
+  "output": {
+   "deleted": true,
+   "taskId": "task_003"
+  }
+ },
+ "describe_tool": {
+  "input": {
+   "name": "getGuest"
+  },
+  "output": {
+   "name": "getGuest",
+   "title": "Get Guest",
+   "description": "Retrieve a guest profile by guest ID.",
+   "permission": "read",
+   "roles": [
+    "support"
+   ],
+   "module": "crm.guests",
+   "requiresConfirmation": false,
+   "parallelSafe": true,
+   "credits": 2,
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "guestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "The unique guest identifier"
+     }
+    },
+    "required": [
+     "guestId"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "guest": {
+      "type": "object",
+      "properties": {
+       "createdBy": {
+        "type": "object",
+        "properties": {
+         "at": {
+          "type": "string"
+         },
+         "actorType": {
+          "type": "string",
+          "enum": [
+           "human"
+          ],
+          "description": "human = a person in the app; agent = an AI agent acting for userId"
+         },
+         "userId": {
+          "type": "string",
+          "description": "Accountable user (for agents, the user who authorised it)"
+         },
+         "role": {
+          "type": "string",
+          "enum": [
+           "customer"
+          ]
+         },
+         "channel": {
+          "type": "string",
+          "enum": [
+           "ui"
+          ]
+         },
+         "agentClientId": {
+          "type": "string"
+         },
+         "agentName": {
+          "type": "string",
+          "description": "Self-reported agent software name"
+         },
+         "sessionId": {
+          "type": "string"
+         },
+         "auditId": {
+          "type": "string",
+          "description": "Audit event with the full details of this change"
+         },
+         "requestId": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "at"
+        ],
+        "additionalProperties": false,
+        "description": "Who created this record; absent on seed/legacy data"
+       },
+       "lastModifiedBy": {
+        "type": "object",
+        "properties": {
+         "at": {
+          "type": "string"
+         },
+         "actorType": {
+          "type": "string",
+          "enum": [
+           "human"
+          ],
+          "description": "human = a person in the app; agent = an AI agent acting for userId"
+         },
+         "userId": {
+          "type": "string",
+          "description": "Accountable user (for agents, the user who authorised it)"
+         },
+         "role": {
+          "type": "string",
+          "enum": [
+           "customer"
+          ]
+         },
+         "channel": {
+          "type": "string",
+          "enum": [
+           "ui"
+          ]
+         },
+         "agentClientId": {
+          "type": "string"
+         },
+         "agentName": {
+          "type": "string",
+          "description": "Self-reported agent software name"
+         },
+         "sessionId": {
+          "type": "string"
+         },
+         "auditId": {
+          "type": "string",
+          "description": "Audit event with the full details of this change"
+         },
+         "requestId": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "at"
+        ],
+        "additionalProperties": false,
+        "description": "Who last changed this record"
+       },
+       "guestId": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       },
+       "email": {
+        "type": "string"
+       },
+       "phone": {
+        "type": "string"
+       },
+       "createdAt": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "guestId"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "required": [
+     "guest"
+    ],
+    "additionalProperties": false
+   },
+   "nextSteps": [
+    "getGuestPreferences: guestId"
+   ]
+  }
+ },
+ "explore": {
+  "input": {},
+  "output": {
+   "app": "AgentBridge Hospitality",
+   "description": "A full-service hospitality platform covering reservations, CRM, front-office operations, task management, housekeeping, and finance. Use explore() to navigate the module tree and discover available functions.",
+   "modules": [
+    {
+     "path": "reservation",
+     "title": "Reservation",
+     "description": "Create and manage table reservations, search availability, and handle cancellations."
+    }
+   ]
+  }
+ },
+ "getBillSummary": {
+  "input": {
+   "reservationId": "res_001"
+  },
+  "output": {
+   "reservationId": "res_001",
+   "status": "open",
+   "guestName": "Alice Martin",
+   "items": [],
+   "total": 0,
+   "note": "Bill will be generated at checkout"
+  }
+ },
+ "getBugReport": {
+  "input": {
+   "id": "bug_37be1e50"
+  },
+  "output": {
+   "report": {
+    "category": "wrong-value",
+    "description": "Party size should be 2, not 4",
+    "expected": "2",
+    "actual": "4 guests",
+    "page": {
+     "url": "http://localhost:3000/#reservations",
+     "tab": "reservations",
+     "viewport": {
+      "width": 1280,
+      "height": 800
+     },
+     "userAgent": "vitest",
+     "storeVersion": 3
+    },
+    "element": {
+     "selector": "div:nth-of-type(2) > span:nth-of-type(3)",
+     "tag": "span",
+     "classes": [],
+     "text": "4 guests",
+     "outerHTML": "<span data-bug-source=\"listReservations\">4 guests</span>",
+     "rect": {
+      "x": 10,
+      "y": 20,
+      "width": 60,
+      "height": 16
+     },
+     "styles": {
+      "color": "rgb(107, 114, 128)"
+     },
+     "a11y": {},
+     "componentStack": [
+      "ReservationList"
+     ],
+     "component": "ReservationList",
+     "provenance": {
+      "op": "listReservations",
+      "field": "reservations[].partySize",
+      "entity": "res_001",
+      "params": {},
+      "apiValue": 4,
+      "apiValueFound": true,
+      "uiText": "4 guests"
+     }
+    },
+    "console": [
+     {
+      "level": "error",
+      "ts": "2026-11-22T10:00:00.000Z",
+      "message": "Something broke"
+     }
+    ],
+    "network": [
+     {
+      "method": "POST",
+      "url": "/api/call",
+      "status": 200,
+      "durationMs": 12,
+      "ts": "2026-11-22T10:00:00.000Z",
+      "requestBody": "{\"name\":\"listReservations\",\"params\":{}}",
+      "responseBody": "{\"success\":true,\"data\":{\"reservations\":[]}}",
+      "op": {
+       "name": "listReservations",
+       "params": {},
+       "success": true
+      }
+     }
+    ],
+    "recentAudit": [
+     {
+      "timestamp": "2026-11-22T10:00:00.000Z",
+      "operation": "listReservations",
+      "success": true,
+      "source": "ui",
+      "input": {}
+     }
+    ],
+    "scenario": {
+     "startedAt": "2026-11-22T09:59:50.000Z",
+     "durationMs": 12000,
+     "startUrl": "http://localhost:3000/#reservations",
+     "steps": [
+      {
+       "index": 0,
+       "ts": "2026-11-22T09:59:52.000Z",
+       "tOffsetMs": 2000,
+       "kind": "input",
+       "target": {
+        "selector": "#party",
+        "tag": "input",
+        "text": "",
+        "label": "Party Size",
+        "inputType": "number"
+       },
+       "value": "4",
+       "calls": []
+      }
+     ],
+     "truncated": false
+    },
+    "id": "bug_37be1e50",
+    "createdAt": "2026-11-29T06:45:32.501Z",
+    "reporter": {
+     "userId": "u_alice",
+     "role": "customer",
+     "displayName": "Alice"
+    },
+    "status": "open",
+    "calls": [
+     {
+      "name": "listReservations",
+      "params": {},
+      "success": true
+     }
+    ],
+    "sinks": [
+     {
+      "sink": "store",
+      "ok": true,
+      "ref": "bug_37be1e50"
+     }
+    ],
+    "attachments": [
+     {
+      "kind": "screenshot",
+      "mime": "image/jpeg",
+      "bytes": 10
+     }
+    ],
+    "finalized": false,
+    "repro": {
+     "invoke": [
+      {
+       "name": "searchAvailability",
+       "args": {
+        "date": "2026-11-23",
+        "partySize": 4
+       }
+      }
+     ],
+     "playwright": "import { test, expect } from \"@playwright/test\";\n\n// Draft generated from a bug report scenario — review selectors before relying on it.\n// Report: Party size should be 2, not 4\ntest(\"bug scenario (3 steps)\", async ({ page }) => {\n  await page.goto(\"/#reservations\");\n  // step 1: input\n  await page.getByLabel(\"Party Size\", { exact: true }).fill(\"4\");\n  // step 2: click \"Search\" → searchAvailability\n  const res2 = page.waitForResponse((r) => r.url().includes(\"/api/call\") && r.request().postData()?.includes(\"\\\"name\\\":\\\"searchAvailability\\\"\") === true);\n  await page.getByRole(\"button\", { name: \"Search\", exact: true }).click();\n  await res2;\n  // step 3: navigate → issueRefund ✗ FORBIDDEN\n  await page.goto(\"/#frontdesk\");\n  // expected: 2 — actual: 4 guests\n  // await expect(page.getByText(\"2\")).toBeVisible();\n});\n"
+    },
+    "hasScreenshot": true
+   }
+  }
+ },
+ "getCapabilities": {
+  "input": {},
+  "output": {
+   "protocolVersion": "2.8.0",
+   "capabilityHash": "c4cd5293",
+   "count": 73,
+   "tools": [
+    {
+     "name": "explore",
+     "title": "Explore",
+     "permission": "read",
+     "roles": [
+      "customer"
+     ],
+     "requiresConfirmation": false,
+     "credits": 2
+    }
+   ]
+  }
+ },
+ "getCheckinStatus": {
+  "input": {
+   "reservationId": "res_001"
+  },
+  "output": {
+   "reservationId": "res_001",
+   "guestName": "Alice Martin",
+   "guestId": "g_001",
+   "partySize": 2,
+   "status": "checked-in",
+   "tableId": "t_02",
+   "seatedAt": "2026-11-29T06:00:31.880Z",
+   "minutesSeated": 45
+  }
+ },
+ "getContext": {
+  "input": {},
+  "output": {
+   "page": null,
+   "authenticated": true,
+   "locale": "en-US",
+   "user": {
+    "id": "u_bob",
+    "displayName": "Bob"
+   },
+   "role": "admin",
+   "now": "2026-11-29T06:45:30.998Z",
+   "today": "2026-11-29",
+   "timezone": "UTC"
+  }
+ },
+ "getCreditLedgers": {
+  "input": {},
+  "output": {
+   "count": 0,
+   "ledgers": []
+  }
+ },
+ "getDailyRevenueSummary": {
+  "input": {
+   "date": "2026-11-28"
+  },
+  "output": {
+   "date": "2026-11-28",
+   "totalRevenue": 205.5,
+   "totalCovers": 5,
+   "transactionCount": 2,
+   "adjustmentTotal": -210,
+   "netRevenue": -4.5,
+   "byCategory": {
+    "food": 120.5,
+    "beverage": 85
+   },
+   "byMethod": {
+    "credit_card": 120.5,
+    "cash": 85
+   }
+  }
+ },
+ "getEntityHistory": {
+  "input": {
+   "type": "reservation",
+   "id": "res_contract"
+  },
+  "output": {
+   "target": {
+    "type": "reservation",
+    "id": "res_contract"
+   },
+   "createdBy": {
+    "at": "2026-11-29T06:45:32.583Z",
+    "actorType": "agent",
+    "userId": "u_alice",
+    "channel": "mcp",
+    "agentClientId": "c_contract",
+    "agentName": "Claude",
+    "action": "createReservation",
+    "auditId": "call_c"
+   },
+   "count": 1,
+   "events": [
+    {
+     "v": 1,
+     "id": "call_c",
+     "ts": "2026-11-29T06:45:32.583Z",
+     "category": "operation",
+     "action": "createReservation",
+     "outcome": "success",
+     "actor": {
+      "type": "agent",
+      "userId": "u_alice",
+      "role": "customer",
+      "assurance": "verified",
+      "agent": {
+       "clientId": "c_contract",
+       "name": "Claude"
+      }
+     },
+     "channel": "mcp",
+     "requestId": "req_c",
+     "callId": "call_c",
+     "target": {
+      "type": "reservation",
+      "id": "res_contract"
+     },
+     "input": {
+      "slotId": "x"
+     },
+     "output": {
+      "reservation": {
+       "id": "res_contract"
+      }
+     },
+     "durationMs": 3,
+     "seq": 1,
+     "prevHash": "",
+     "hash": "305c96b2f07feb5df2a5ba25519fc902ca9024e18a189aea98452422a8266778"
+    }
+   ],
+   "truncated": false
+  }
+ },
+ "getGuest": {
+  "input": {
+   "guestId": "g_001"
+  },
+  "output": {
+   "guest": {
+    "guestId": "g_001",
+    "name": "Alice Hartman",
+    "email": "alice.hartman@email.com",
+    "phone": "+1-555-0101",
+    "createdAt": "2024-01-15T10:00:00Z"
+   }
+  }
+ },
+ "getGuestPreferences": {
+  "input": {
+   "guestId": "g_001"
+  },
+  "output": {
+   "preferences": {
+    "guestId": "g_001",
+    "dietaryRestrictions": [
+     "gluten-free"
+    ],
+    "seatingPreference": "window",
+    "specialNotes": "Prefers quiet seating away from the bar",
+    "updatedAt": "2024-06-01T10:00:00Z"
+   }
+  }
+ },
+ "getLoyaltyStatus": {
+  "input": {
+   "guestId": "g_001"
+  },
+  "output": {
+   "loyalty": {
+    "guestId": "g_001",
+    "tier": "gold",
+    "pointBalance": 4200,
+    "lifetimePoints": 12500,
+    "redemptionHistory": [
+     {
+      "date": "2024-05-10",
+      "pointsRedeemed": 500,
+      "description": "Free dessert"
+     }
+    ]
+   }
+  }
+ },
+ "getMyTasks": {
+  "input": {},
+  "output": {
+   "tasks": [
+    {
+     "taskId": "task_002",
+     "title": "Fix AC in Room 312",
+     "department": "maintenance",
+     "priority": "high",
+     "status": "in_progress",
+     "assigneeId": "u_bob",
+     "createdAt": "2026-11-28T09:00:00.000Z",
+     "updatedAt": "2026-11-28T09:30:00.000Z"
+    }
+   ],
+   "total": 1
+  }
+ },
+ "getOccupancy": {
+  "input": {},
+  "output": {
+   "tables": [
+    {
+     "tableId": "t_01",
+     "status": "available",
+     "capacity": 2,
+     "reservationId": null,
+     "seatedAt": null,
+     "minutesSeated": null,
+     "estimatedAvailableIn": null
+    }
+   ],
+   "summary": {
+    "total": 5,
+    "available": 3,
+    "occupied": 1,
+    "reserved": 1
+   }
+  }
+ },
+ "getPaymentRecord": {
+  "input": {
+   "paymentId": "pay_001"
+  },
+  "output": {
+   "payment": {
+    "paymentId": "pay_001",
+    "date": "2026-11-28",
+    "amount": 120.5,
+    "method": "credit_card",
+    "category": "food",
+    "reservationId": "res_001",
+    "guestId": "g_001",
+    "covers": 2,
+    "status": "completed",
+    "timestamp": "2026-11-28T12:30:00.000Z"
+   },
+   "adjustments": []
+  }
+ },
+ "getReservation": {
+  "input": {
+   "reservationId": "hztwxr9l"
+  },
+  "output": {
+   "reservation": {
+    "id": "hztwxr9l",
+    "slotId": "slot_2026-11-30_1800",
+    "name": "Dana",
+    "partySize": 2,
+    "date": "2026-11-30",
+    "time": "18:00",
+    "createdAt": "2026-11-29T06:45:31.579Z",
+    "userId": "u_bob",
+    "status": "pending",
+    "createdBy": {
+     "at": "2026-11-29T06:45:31.579Z",
+     "actorType": "system",
+     "userId": "u_bob",
+     "role": "admin",
+     "channel": "internal"
+    }
+   }
+  }
+ },
+ "getTableCleaningStatus": {
+  "input": {},
+  "output": {
+   "tables": [
+    {
+     "tableId": "t_01",
+     "status": "clean",
+     "lastUpdated": "2026-11-29T08:00:00.000Z",
+     "updatedBy": "staff_maria"
+    }
+   ],
+   "summary": {
+    "clean": 2,
+    "dirty": 2,
+    "inProgress": 1
+   }
+  }
+ },
+ "getTodaySchedule": {
+  "input": {},
+  "output": {
+   "scheduleItems": [
+    {
+     "id": "sched_001",
+     "tableId": "t_01",
+     "scheduledTime": "08:00",
+     "assignee": "staff_maria",
+     "task": "Full sanitize",
+     "done": true,
+     "completedAt": "2026-11-29T08:12:00.000Z"
+    }
+   ],
+   "total": 5,
+   "completed": 1,
+   "pending": 4
+  }
+ },
+ "getUsageMetrics": {
+  "input": {},
+  "output": {
+   "range": {
+    "from": "2026-11-28T06:45:32.643Z",
+    "to": "2026-11-29T06:45:32.643Z",
+    "resolution": "hour"
+   },
+   "totals": {
+    "calls": 1,
+    "topLevelCalls": 1,
+    "writes": 1,
+    "errors": 0,
+    "denials": 0,
+    "errorRate": 0,
+    "denialRate": 0,
+    "callsPerRequest": 1
+   },
+   "adoption": {
+    "activeUsers": 1,
+    "activeAgentClients": 1,
+    "agentShareOfWrites": 1,
+    "agentShareOfCalls": 1
+   },
+   "byActorType": {
+    "human": {
+     "calls": 0,
+     "writes": 0,
+     "errors": 0,
+     "denials": 0,
+     "avgMs": null,
+     "p50Ms": null,
+     "p95Ms": null,
+     "p99Ms": null
+    },
+    "agent": {
+     "calls": 1,
+     "writes": 1,
+     "errors": 0,
+     "denials": 0,
+     "avgMs": 3,
+     "p50Ms": 5,
+     "p95Ms": 5,
+     "p99Ms": 5
+    },
+    "system": {
+     "calls": 0,
+     "writes": 0,
+     "errors": 0,
+     "denials": 0,
+     "avgMs": null,
+     "p50Ms": null,
+     "p95Ms": null,
+     "p99Ms": null
+    }
+   },
+   "byChannel": {
+    "mcp": {
+     "calls": 1,
+     "writes": 1,
+     "errors": 0,
+     "denials": 0
+    }
+   },
+   "operations": [
+    {
+     "operation": "createReservation",
+     "kind": "write",
+     "calls": 1,
+     "errors": 0,
+     "denials": 0,
+     "byActorType": {
+      "human": 0,
+      "agent": 1,
+      "system": 0
+     },
+     "avgMs": 3,
+     "p50Ms": 5,
+     "p95Ms": 5,
+     "p99Ms": 5
+    }
+   ],
+   "latency": {
+    "avgMs": 3,
+    "p50Ms": 5,
+    "p95Ms": 5,
+    "p99Ms": 5,
+    "sloMs": 200,
+    "sloMet": true
+   },
+   "connections": {
+    "humanSessions": 1,
+    "agentClients": 0
+   },
+   "series": [
+    {
+     "t": "2026-11-28T06:00:00.000Z",
+     "human": 0,
+     "agent": 0,
+     "system": 0,
+     "errors": 0,
+     "denials": 0
+    }
+   ]
+  }
+ },
+ "getWaitTime": {
+  "input": {
+   "partySize": 2
+  },
+  "output": {
+   "partySize": 2,
+   "estimatedWaitMinutes": 0,
+   "tableAvailable": true,
+   "message": "A table is available now"
+  }
+ },
+ "getWeeklyRevenueSummary": {
+  "input": {
+   "weekStartDate": "2026-11-28"
+  },
+  "output": {
+   "weekStartDate": "2026-11-28",
+   "weekEndDate": "2026-12-04",
+   "totalRevenue": 450.5,
+   "netRevenue": 240.5,
+   "totalCovers": 11,
+   "totalTransactions": 4,
+   "days": [
+    {
+     "date": "2026-11-28",
+     "totalRevenue": 205.5,
+     "totalCovers": 5,
+     "transactionCount": 2,
+     "adjustmentTotal": -210,
+     "netRevenue": -4.5
+    }
+   ]
+  }
+ },
+ "hostVipGuest": {
+  "input": {
+   "reservationId": "res_003",
+   "guestId": "g_003",
+   "pointsToAward": 100,
+   "visitNote": "Anniversary"
+  },
+  "output": {
+   "preferences": {
+    "guestId": "g_003",
+    "dietaryRestrictions": [
+     "nut-allergy"
+    ],
+    "seatingPreference": "outdoor",
+    "specialNotes": "Severe nut allergy — kitchen alert required on every visit",
+    "updatedAt": "2024-06-03T09:00:00Z"
+   },
+   "loyaltyBefore": {
+    "guestId": "g_003",
+    "tier": "platinum",
+    "pointBalance": 9800,
+    "lifetimePoints": 35000,
+    "redemptionHistory": [
+     {
+      "date": "2024-04-22",
+      "pointsRedeemed": 2000,
+      "description": "Complimentary dinner for two"
+     }
+    ]
+   },
+   "loyaltyAfter": {
+    "guestId": "g_003",
+    "tier": "platinum",
+    "pointBalance": 9900,
+    "lifetimePoints": 35100,
+    "redemptionHistory": [
+     {
+      "date": "2024-04-22",
+      "pointsRedeemed": 2000,
+      "description": "Complimentary dinner for two"
+     }
+    ],
+    "lastModifiedBy": {
+     "at": "2026-11-29T06:45:32.113Z",
+     "actorType": "system",
+     "userId": "u_bob",
+     "role": "admin",
+     "channel": "internal",
+     "auditId": "973d9068-b79e-4797-b50e-f923f9c77503",
+     "requestId": "cad122b5-d7b3-48da-b49c-64da104db2a5"
+    }
+   },
+   "tierUpgrade": false,
+   "validated": true
+  }
+ },
+ "invoke": {
+  "input": {
+   "name": "getGuest",
+   "args": {
+    "guestId": "g_001"
+   }
+  },
+  "output": {
+   "guest": {
+    "guestId": "g_001",
+    "name": "Alice Hartman",
+    "email": "alice.hartman@email.com",
+    "phone": "+1-555-0101",
+    "createdAt": "2024-01-15T10:00:00Z"
+   }
+  }
+ },
+ "issueRefund": {
+  "input": {
+   "paymentId": "pay_001",
+   "reason": "Cold food",
+   "amount": 10,
+   "confirm": true
+  },
+  "output": {
+   "adjustmentId": "adj_1795934732391",
+   "paymentId": "pay_001",
+   "refundAmount": 10,
+   "isPartial": true,
+   "timestamp": "2026-11-29T06:45:32.391Z"
+  }
+ },
+ "listAgentClients": {
+  "input": {},
+  "output": {
+   "count": 1,
+   "clients": [
+    {
+     "clientId": "c_contract",
+     "userId": "u_alice",
+     "role": "customer",
+     "kind": "connected",
+     "createdAt": "2026-11-29T06:45:32.708Z",
+     "connected": false
+    }
+   ]
+  }
+ },
+ "listAllReservations": {
+  "input": {},
+  "output": {
+   "reservations": [
+    {
+     "id": "res_001",
+     "guestId": "g_001",
+     "name": "Alice Martin",
+     "partySize": 2,
+     "tableId": "t_02",
+     "status": "checked-in",
+     "createdAt": "2026-11-29T06:00:31.583Z"
+    }
+   ],
+   "count": 3
+  }
+ },
+ "listBugReports": {
+  "input": {},
+  "output": {
+   "count": 1,
+   "reports": [
+    {
+     "id": "bug_39abaab1",
+     "createdAt": "2026-11-29T06:45:32.447Z",
+     "category": "wrong-value",
+     "status": "open",
+     "description": "Party size should be 2, not 4",
+     "reporterRole": "customer",
+     "op": "listReservations",
+     "field": "reservations[].partySize"
+    }
+   ]
+  }
+ },
+ "listCommunications": {
+  "input": {
+   "guestId": "g_001"
+  },
+  "output": {
+   "communications": [
+    {
+     "commId": "comm_002",
+     "guestId": "g_001",
+     "type": "email",
+     "subject": "Birthday dinner confirmation",
+     "body": "Sent confirmation email for birthday dinner on June 20. Cake arranged with kitchen.",
+     "agentId": "staff_02",
+     "createdAt": "2024-06-11T09:30:00Z"
+    }
+   ],
+   "total": 2
+  }
+ },
+ "listFrontDeskReservations": {
+  "input": {},
+  "output": {
+   "reservations": [
+    {
+     "reservationId": "res_001",
+     "guestName": "Alice Martin",
+     "partySize": 2,
+     "status": "checked-in",
+     "tableId": "t_02"
+    }
+   ],
+   "count": 3
+  }
+ },
+ "listInspections": {
+  "input": {},
+  "output": {
+   "inspections": [
+    {
+     "id": "insp_002",
+     "tableId": "t_02",
+     "inspector": "admin_paula",
+     "result": "fail",
+     "notes": "Sticky residue under edge, needs re-clean.",
+     "timestamp": "2026-11-29T09:05:00.000Z"
+    }
+   ],
+   "total": 3
+  }
+ },
+ "listPayments": {
+  "input": {
+   "date": "2026-11-28"
+  },
+  "output": {
+   "date": "2026-11-28",
+   "method": null,
+   "count": 3,
+   "total": 205.5,
+   "payments": [
+    {
+     "paymentId": "pay_001",
+     "date": "2026-11-28",
+     "amount": 120.5,
+     "method": "credit_card",
+     "category": "food",
+     "reservationId": "res_001",
+     "guestId": "g_001",
+     "covers": 2,
+     "status": "completed",
+     "timestamp": "2026-11-28T12:30:00.000Z"
+    }
+   ]
+  }
+ },
+ "listReservations": {
+  "input": {},
+  "output": {
+   "reservations": [],
+   "count": 0
+  }
+ },
+ "listShiftNotes": {
+  "input": {},
+  "output": {
+   "date": "2026-11-29",
+   "count": 2,
+   "notes": [
+    {
+     "id": "sn_001",
+     "note": "VIP guest at t_02, allergic to nuts.",
+     "author": "support_jane",
+     "createdAt": "2026-11-29T04:45:32.064Z",
+     "date": "2026-11-29"
+    }
+   ]
+  }
+ },
+ "listUserSessions": {
+  "input": {},
+  "output": {
+   "count": 1,
+   "sessions": [
+    {
+     "sid": "s_contract",
+     "userId": "u_alice",
+     "role": "customer",
+     "startedAt": "2026-11-29T06:45:32.668Z",
+     "lastSeenAt": "2026-11-29T06:45:32.668Z",
+     "connected": true
+    }
+   ]
+  }
+ },
+ "load_tools": {
+  "input": {
+   "names": [
+    "getGuest"
+   ]
+  },
+  "output": {
+   "results": [
+    {
+     "name": "getGuest",
+     "status": "LOADED"
+    }
+   ],
+   "message": "Loaded 1 tool(s). Re-fetch tools/list to see the promoted tools."
+  }
+ },
+ "logCommunication": {
+  "input": {
+   "guestId": "g_001",
+   "type": "note",
+   "subject": "Hi",
+   "body": "Called back"
+  },
+  "output": {
+   "communication": {
+    "createdBy": {
+     "at": "2026-11-29T06:45:31.859Z",
+     "actorType": "system",
+     "userId": "u_bob",
+     "role": "admin",
+     "channel": "internal"
+    },
+    "commId": "comm_006",
+    "guestId": "g_001",
+    "type": "note",
+    "subject": "Hi",
+    "body": "Called back",
+    "agentId": "u_bob",
+    "createdAt": "2026-11-29T06:45:31.859Z"
+   }
+  }
+ },
+ "logInspection": {
+  "input": {
+   "tableId": "t_01",
+   "inspector": "admin_paula",
+   "result": "pass",
+   "notes": "Clean"
+  },
+  "output": {
+   "inspection": {
+    "id": "insp_004",
+    "tableId": "t_01",
+    "inspector": "admin_paula",
+    "result": "pass",
+    "notes": "Clean",
+    "timestamp": "2026-11-29T06:45:32.304Z",
+    "createdBy": {
+     "at": "2026-11-29T06:45:32.304Z",
+     "actorType": "system",
+     "userId": "u_bob",
+     "role": "admin",
+     "channel": "internal"
+    }
+   }
+  }
+ },
+ "logManualAdjustment": {
+  "input": {
+   "amount": -15,
+   "reason": "Comp dessert",
+   "reasonCode": "COMP"
+  },
+  "output": {
+   "adjustmentId": "adj_1795934732424",
+   "amount": -15,
+   "reasonCode": "COMP",
+   "timestamp": "2026-11-29T06:45:32.424Z"
+  }
+ },
+ "markScheduleItemDone": {
+  "input": {
+   "scheduleId": "sched_002"
+  },
+  "output": {
+   "scheduleItem": {
+    "id": "sched_002",
+    "tableId": "t_02",
+    "scheduledTime": "09:00",
+    "assignee": "staff_jose",
+    "task": "Wipe and reset",
+    "done": true,
+    "completedAt": "2026-11-29T06:45:32.275Z",
+    "lastModifiedBy": {
+     "at": "2026-11-29T06:45:32.275Z",
+     "actorType": "system",
+     "userId": "u_bob",
+     "role": "admin",
+     "channel": "internal"
+    }
+   }
+  }
+ },
+ "queryAudit": {
+  "input": {},
+  "output": {
+   "count": 1,
+   "events": [
+    {
+     "v": 1,
+     "id": "call_c",
+     "ts": "2026-11-29T06:45:32.538Z",
+     "category": "operation",
+     "action": "createReservation",
+     "outcome": "success",
+     "actor": {
+      "type": "agent",
+      "userId": "u_alice",
+      "role": "customer",
+      "assurance": "verified",
+      "agent": {
+       "clientId": "c_contract",
+       "name": "Claude"
+      }
+     },
+     "channel": "mcp",
+     "requestId": "req_c",
+     "callId": "call_c",
+     "target": {
+      "type": "reservation",
+      "id": "res_contract"
+     },
+     "input": {
+      "slotId": "x"
+     },
+     "output": {
+      "reservation": {
+       "id": "res_contract"
+      }
+     },
+     "durationMs": 3,
+     "seq": 1,
+     "prevHash": "",
+     "hash": "ecbeb7049502d5f2d71b2f5e312b30daaa67e43a843c8bbf839c88f79c9b40dd"
+    }
+   ]
+  }
+ },
+ "revokeAgentClient": {
+  "input": {
+   "clientId": "c_contract",
+   "confirm": true
+  },
+  "output": {
+   "clientId": "c_contract",
+   "revoked": true
+  }
+ },
+ "revokeSession": {
+  "input": {
+   "sessionId": "s_contract",
+   "confirm": true
+  },
+  "output": {
+   "sessionId": "s_contract",
+   "revoked": true
+  }
+ },
+ "search": {
+  "input": {
+   "pattern": "reservation"
+  },
+  "output": {
+   "functions": [
+    {
+     "name": "createReservation",
+     "title": "Create Reservation",
+     "description": "Book a specific available slot. Requires a slotId from searchAvailability, the guest name, and party size.",
+     "permission": "write",
+     "parallelSafe": false,
+     "credits": 3,
+     "module": "reservation.booking",
+     "path": "reservation/booking/createReservation"
+    }
+   ],
+   "modules": [
+    {
+     "path": "reservation",
+     "title": "Reservation",
+     "description": "Create and manage table reservations, search availability, and handle cancellations."
+    }
+   ]
+  }
+ },
+ "searchAvailability": {
+  "input": {
+   "date": "2026-11-30",
+   "partySize": 2
+  },
+  "output": {
+   "slots": [
+    {
+     "id": "slot_2026-11-30_1000",
+     "date": "2026-11-30",
+     "time": "10:00",
+     "capacity": 4,
+     "available": true
+    }
+   ],
+   "count": 5,
+   "message": "5 slot(s) available."
+  }
+ },
+ "searchGuests": {
+  "input": {
+   "query": "a"
+  },
+  "output": {
+   "guests": [
+    {
+     "guestId": "g_001",
+     "name": "Alice Hartman",
+     "email": "alice.hartman@email.com",
+     "phone": "+1-555-0101",
+     "createdAt": "2024-01-15T10:00:00Z"
+    }
+   ],
+   "total": 5
+  }
+ },
+ "searchTasks": {
+  "input": {
+   "department": "housekeeping"
+  },
+  "output": {
+   "tasks": [
+    {
+     "taskId": "task_001",
+     "title": "Clean Room 205",
+     "department": "housekeeping",
+     "priority": "high",
+     "status": "open",
+     "assigneeId": "u_carol",
+     "createdAt": "2026-11-28T08:00:00.000Z",
+     "updatedAt": "2026-11-28T08:00:00.000Z"
+    }
+   ],
+   "total": 2
+  }
+ },
+ "seatGuest": {
+  "input": {
+   "reservationId": "res_003"
+  },
+  "output": {
+   "checkin": {
+    "reservationId": "res_003",
+    "tableId": "t_03",
+    "guestName": "Carol Diaz",
+    "partySize": 3,
+    "seatedAt": "2026-11-29T06:45:32.098Z"
+   },
+   "validated": true
+  }
+ },
+ "setClientCreditPolicy": {
+  "input": {
+   "kind": "agent",
+   "id": "c_contract",
+   "maxWindow": 8,
+   "confirm": true
+  },
+  "output": {
+   "principal": "a:c_contract",
+   "override": {
+    "maxWindow": 8,
+    "by": "u_bob",
+    "at": "2026-11-29T06:45:32.804Z"
+   }
+  }
+ },
+ "ui_action": {
+  "input": {
+   "componentId": "demo.table",
+   "action": "reset"
+  },
+  "output": {
+   "componentId": "demo.table",
+   "action": "reset",
+   "state": {
+    "filters": {},
+    "sort": []
+   },
+   "version": 1
+  }
+ },
+ "ui_get_state": {
+  "input": {
+   "componentId": "demo.table"
+  },
+  "output": {
+   "componentId": "demo.table",
+   "kind": "table",
+   "state": {
+    "filters": {},
+    "sort": []
+   },
+   "version": 1,
+   "view": {
+    "total": 3,
+    "shown": 3
+   }
+  }
+ },
+ "ui_list": {
+  "input": {},
+  "output": {
+   "tabId": "tab_test",
+   "activeTab": "tasks",
+   "openTabs": 1,
+   "components": [
+    {
+     "id": "demo.table",
+     "kind": "table",
+     "title": "Demo",
+     "stateSchema": {
+      "type": "object",
+      "properties": {
+       "filters": {
+        "type": "object",
+        "properties": {
+         "status": {
+          "type": "string",
+          "enum": [
+           "open"
+          ],
+          "description": "Status"
+         }
+        },
+        "additionalProperties": false,
+        "description": "Active filters; an absent key means 'any'"
+       },
+       "sort": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "column": {
+           "type": "string",
+           "enum": [
+            "title"
+           ]
+          },
+          "direction": {
+           "type": "string",
+           "enum": [
+            "asc"
+           ]
+          }
+         },
+         "required": [
+          "column"
+         ],
+         "additionalProperties": false
+        },
+        "maxItems": 1,
+        "description": "Sort keys in priority order (max 1); [] for the default order"
+       }
+      },
+      "required": [
+       "filters"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+     },
+     "state": {
+      "filters": {},
+      "sort": []
+     },
+     "version": 1,
+     "actions": [
+      {
+       "name": "reset",
+       "description": "Reset"
+      }
+     ],
+     "view": {
+      "total": 3,
+      "shown": 3
+     }
+    }
+   ]
+  }
+ },
+ "ui_set_state": {
+  "input": {
+   "componentId": "demo.table",
+   "patch": {
+    "filters": {
+     "status": "open"
+    }
+   }
+  },
+  "output": {
+   "componentId": "demo.table",
+   "state": {
+    "filters": {
+     "status": "open"
+    },
+    "sort": []
+   },
+   "version": 2
+  }
+ },
+ "unload_tools": {
+  "input": {
+   "names": [
+    "getGuest"
+   ]
+  },
+  "output": {
+   "removed": [
+    "getGuest"
+   ],
+   "message": "Unloaded 1 tool(s). Re-fetch tools/list to confirm removal."
+  }
+ },
+ "updateBugReportStatus": {
+  "input": {
+   "id": "bug_d1814f85",
+   "status": "triaged"
+  },
+  "output": {
+   "id": "bug_d1814f85",
+   "status": "triaged"
+  }
+ },
+ "updateGuest": {
+  "input": {
+   "guestId": "g_001",
+   "phone": "+1-555-1111"
+  },
+  "output": {
+   "guest": {
+    "guestId": "g_001",
+    "name": "Alice Hartman",
+    "email": "alice.hartman@email.com",
+    "phone": "+1-555-1111",
+    "createdAt": "2024-01-15T10:00:00Z",
+    "lastModifiedBy": {
+     "at": "2026-11-29T06:45:31.722Z",
+     "actorType": "system",
+     "userId": "u_bob",
+     "role": "admin",
+     "channel": "internal"
+    }
+   }
+  }
+ },
+ "updateGuestPreferences": {
+  "input": {
+   "guestId": "g_004",
+   "specialNotes": "Likes jazz"
+  },
+  "output": {
+   "preferences": {
+    "guestId": "g_004",
+    "dietaryRestrictions": [],
+    "seatingPreference": "no preference",
+    "specialNotes": "Likes jazz",
+    "updatedAt": "2026-11-29T06:45:31.792Z",
+    "lastModifiedBy": {
+     "at": "2026-11-29T06:45:31.792Z",
+     "actorType": "system",
+     "userId": "u_bob",
+     "role": "admin",
+     "channel": "internal"
+    }
+   }
+  }
+ },
+ "updateTableStatus": {
+  "input": {
+   "tableId": "t_01",
+   "status": "dirty",
+   "updatedBy": "staff_maria"
+  },
+  "output": {
+   "table": {
+    "tableId": "t_01",
+    "status": "dirty",
+    "lastUpdated": "2026-11-29T06:45:32.243Z",
+    "updatedBy": "staff_maria",
+    "lastModifiedBy": {
+     "at": "2026-11-29T06:45:32.243Z",
+     "actorType": "system",
+     "userId": "u_bob",
+     "role": "admin",
+     "channel": "internal"
+    }
+   }
+  }
+ },
+ "updateTask": {
+  "input": {
+   "taskId": "task_001",
+   "status": "in_progress"
+  },
+  "output": {
+   "task": {
+    "taskId": "task_001",
+    "title": "Clean Room 205",
+    "department": "housekeeping",
+    "priority": "high",
+    "status": "in_progress",
+    "assigneeId": "u_carol",
+    "createdAt": "2026-11-28T08:00:00.000Z",
+    "updatedAt": "2026-11-29T06:45:32.143Z",
+    "lastModifiedBy": {
+     "at": "2026-11-29T06:45:32.143Z",
+     "actorType": "system",
+     "userId": "u_bob",
+     "role": "admin",
+     "channel": "internal"
+    }
+   }
+  }
+ },
+ "verifyAuditChain": {
+  "input": {},
+  "output": {
+   "ok": true,
+   "checked": 1,
+   "firstSeq": 1,
+   "lastSeq": 1,
+   "durable": false
+  }
+ }
+}

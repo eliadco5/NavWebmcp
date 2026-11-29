@@ -9,8 +9,22 @@ import { inputObject, outputObject, toJsonSchema } from "@/lib/schema";
 import { ShortText, DescribedToolSchema } from "./schemas";
 import { creditCost } from "@/lib/credits/policy";
 import { isIdempotentOp } from "@/lib/idempotency/port";
+import { GUIDES } from "./guides";
 
-function describeOne(name: string, role: Role): z.infer<typeof DescribedToolSchema> {
+type Example = { input: Record<string, unknown>; output: unknown };
+// Loaded on first use: the registry is bundled into the browser, the examples needn't be.
+let examplesFile: Promise<Record<string, Example>> | undefined;
+const loadExamples = () => (examplesFile ??= import("./examples.json").then((m) => (m.default ?? m) as unknown as Record<string, Example>));
+
+/** Our schemas are draft-07 throughout; the `$schema` key is noise in every reply
+ *  (tools/list already leaves it out). */
+function bare(schema: Record<string, unknown>): Record<string, unknown> {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { $schema: _dialect, ...rest } = schema;
+  return rest;
+}
+
+function describeOne(name: string, role: Role, examples?: Record<string, Example>): z.infer<typeof DescribedToolSchema> {
   const op = getOpByName().get(name);
   if (!op) {
     const suggestions = suggestOpNames(name, role);
@@ -24,8 +38,10 @@ function describeOne(name: string, role: Role): z.infer<typeof DescribedToolSche
     parallelSafe: op.parallelSafe ?? (op.permission === "read"),
     ...(isIdempotentOp(op) && { idempotent: true as const }),
     credits: creditCost(op),
-    inputSchema: toJsonSchema(inputObject(op.inputSchema)),
-    outputSchema: toJsonSchema(outputObject(op.outputSchema, op.openOutput)),
+    inputSchema: bare(toJsonSchema(inputObject(op.inputSchema))),
+    outputSchema: bare(toJsonSchema(outputObject(op.outputSchema, op.openOutput))),
+    ...GUIDES[op.name],
+    ...(examples?.[op.name] && { examples: [examples[op.name]] }),
   };
 }
 
@@ -33,7 +49,8 @@ export const describeTool = defineOperation({
   name: "describe_tool",
   title: "Describe Tool",
   description:
-    "Full input and output schemas, and metadata, for one or more functions. Call before invoking one you haven't used.",
+    "Full input and output schemas, side effects, next steps and the undo operation for one or more functions. " +
+    "Call before invoking one you haven't used.",
   permission: "read",
   roles: ["customer", "support", "admin"],
   alwaysOn: true,
@@ -41,14 +58,16 @@ export const describeTool = defineOperation({
     name: z
       .union([ShortText(128).min(1), z.array(ShortText(128).min(1)).max(50)])
       .describe("A function name, or an array of names"),
+    examples: z.boolean().optional().describe("Also return a valid example call"),
   },
   // A single name returns one entry at the top level; an array returns { tools }.
   outputSchema: {
     ...DescribedToolSchema.partial().shape,
     tools: z.array(DescribedToolSchema).optional().describe("Present when an array of names was requested"),
   },
-  async handler({ name }, ctx) {
-    if (typeof name === "string") return ok(describeOne(name, ctx.role));
-    return ok({ tools: name.map((n) => describeOne(n, ctx.role)) });
+  async handler({ name, examples }, ctx) {
+    const ex = examples ? await loadExamples() : undefined;
+    if (typeof name === "string") return ok(describeOne(name, ctx.role, ex));
+    return ok({ tools: name.map((n) => describeOne(n, ctx.role, ex)) });
   },
 });

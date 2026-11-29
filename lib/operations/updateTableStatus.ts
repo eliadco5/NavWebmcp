@@ -14,6 +14,7 @@ export const updateTableStatus = defineOperation({
   permission: "write",
   roles: ["support", "admin"],
   module: "housekeeping.status",
+  tags: ["housekeeping", "cleaning", "clean", "dirty", "mark", "table"],
   inputSchema: {
     tableId: Id().describe("The ID of the table to update (e.g. t_01)."),
     status: z.enum(["clean", "dirty", "in-progress"]).describe("New cleaning status for the table."),

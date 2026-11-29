@@ -12,6 +12,7 @@ export const listFrontDeskReservations = defineOperation({
   permission: "read",
   roles: ["support", "admin"],
   module: "frontoffice.checkin",
+  tags: ["front desk", "today", "arrivals", "checkin", "queue"],
   list: { key: "reservations", id: "reservationId" },
   inputSchema: {},
   outputSchema: {

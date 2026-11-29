@@ -116,6 +116,7 @@ export const queryAuditOp = defineOperation({
   permission: "read",
   roles: ["admin"],
   module: "admin.audit",
+  tags: ["audit", "trail", "log", "who", "history", "search"],
   inputSchema: AuditQueryShape,
   outputSchema: {
     count: z.number().int(),
@@ -143,6 +144,7 @@ export const getEntityHistory = defineOperation({
   permission: "read",
   roles: ["admin"],
   module: "admin.audit",
+  tags: ["audit", "history", "who", "changed", "created", "record"],
   inputSchema: {
     type: z.string().min(1).max(40).describe("Record type: reservation, guest, task, payment, adjustment, session, agentClient, …"),
     id: Id().describe("Record id"),
@@ -208,6 +210,7 @@ export const verifyAuditChain = defineOperation({
   permission: "read",
   roles: ["admin"],
   module: "admin.audit",
+  tags: ["audit", "integrity", "tamper", "verify", "chain"],
   inputSchema: {},
   outputSchema: {
     ok: z.boolean(),
@@ -240,6 +243,7 @@ export const getUsageMetrics = defineOperation({
   permission: "read",
   roles: ["admin"],
   module: "admin.monitoring",
+  tags: ["usage", "metrics", "monitoring", "traffic", "latency", "agents"],
   inputSchema: UsageQueryShape,
   outputSchema: {
     range: z.object({ from: z.string(), to: z.string(), resolution: z.enum(["minute", "hour"]) }),
@@ -282,6 +286,7 @@ export const listUserSessions = defineOperation({
   permission: "read",
   roles: ["admin"],
   module: "admin.access",
+  tags: ["sessions", "sign-in", "login", "users", "connected"],
   inputSchema: {
     userId: Id().optional().describe("Only this user's"),
     connectedOnly: z.boolean().optional().describe("Only sessions active in the last 5 minutes"),
@@ -306,6 +311,7 @@ export const listAgentClients = defineOperation({
   permission: "read",
   roles: ["admin"],
   module: "admin.access",
+  tags: ["agents", "ai", "mcp", "clients", "connections"],
   inputSchema: {
     userId: Id().optional().describe("Only this user's"),
     connectedOnly: z.boolean().optional().describe("Only agents active in the last 5 minutes"),
@@ -337,6 +343,7 @@ export const revokeAgentClient = defineOperation({
   permission: "write",
   roles: ["admin"],
   module: "admin.access",
+  tags: ["agent", "ai", "mcp", "disconnect", "revoke", "block"],
   requiresConfirmation: true,
   inputSchema: {
     clientId: z.string().min(1).max(100).describe("Agent client id (from listAgentClients)"),
@@ -366,6 +373,7 @@ export const revokeSession = defineOperation({
   permission: "write",
   roles: ["admin"],
   module: "admin.access",
+  tags: ["session", "sign out", "logout", "revoke", "kick"],
   requiresConfirmation: true,
   inputSchema: {
     sessionId: Id().describe("Session id (from listUserSessions)"),
@@ -422,6 +430,7 @@ export const getCreditLedgers = defineOperation({
   permission: "read",
   roles: ["admin"],
   module: "admin.access",
+  tags: ["credits", "rate limit", "agents", "usage", "hammering", "flood"],
   inputSchema: {
     kind: z.enum(["agent", "human"]).optional().describe("Only agents, or only people"),
   },
@@ -445,6 +454,7 @@ export const setClientCreditPolicy = defineOperation({
   permission: "write",
   roles: ["admin"],
   module: "admin.access",
+  tags: ["credits", "rate limit", "throttle", "freeze", "cap", "reset"],
   requiresConfirmation: true,
   inputSchema: {
     kind: z.enum(["agent", "human"]).describe("agent = an agent client id; human = a user id"),

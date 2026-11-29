@@ -13,6 +13,7 @@ export const getLoyaltyStatus = defineOperation({
   permission: "read",
   roles: ["customer", "support", "admin"],
   module: "crm.loyalty",
+  tags: ["loyalty", "points", "tier", "balance", "rewards"],
   inputSchema: {
     guestId: Id().describe("The unique guest identifier"),
   },

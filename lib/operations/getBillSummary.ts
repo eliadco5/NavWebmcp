@@ -11,6 +11,7 @@ export const getBillSummary = defineOperation({
   permission: "read",
   roles: ["customer", "support", "admin"],
   module: "frontoffice.checkout",
+  tags: ["bill", "check", "invoice", "total"],
   inputSchema: {
     reservationId: Id().describe("Reservation ID to retrieve bill for"),
   },

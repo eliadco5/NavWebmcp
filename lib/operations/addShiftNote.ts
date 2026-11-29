@@ -12,6 +12,7 @@ export const addShiftNote = defineOperation({
   permission: "write",
   roles: ["support", "admin"],
   module: "frontoffice.shifts",
+  tags: ["shift", "handover", "note", "next shift", "leave"],
   inputSchema: {
     note: LongText().min(1).max(1000).describe("Handover note content"),
     author: ShortText(100).min(1).describe("Name or ID of the staff member adding the note"),

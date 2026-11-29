@@ -1,0 +1,334 @@
+{
+  "about": "Intent queries for search({ query }) (NavWebMcp 2.8.0). Each lists the operations that are a right answer; the first is the best one. Scored by tests/unit/discovery.test.ts as admin (who can see every operation). Written from how staff and guests phrase a task, before the ranking was tuned; don't edit a query to make it pass. `heldOut` was written after the tags and descriptions were tuned on `queries`, and is never tuned on: it measures how well the ranking generalises.",
+  "queries": [
+    {
+      "query": "refund a guest",
+      "expect": [
+        "issueRefund"
+      ]
+    },
+    {
+      "query": "book a table for two tomorrow at 7pm",
+      "expect": [
+        "book",
+        "createReservation",
+        "searchAvailability"
+      ]
+    },
+    {
+      "query": "is there a free table tonight for 4 people",
+      "expect": [
+        "searchAvailability",
+        "getOccupancy"
+      ]
+    },
+    {
+      "query": "cancel my reservation",
+      "expect": [
+        "cancelReservation"
+      ]
+    },
+    {
+      "query": "cancel someone else's booking as an admin",
+      "expect": [
+        "cancelAnyReservation"
+      ]
+    },
+    {
+      "query": "seat the guest who just arrived",
+      "expect": [
+        "seatGuest",
+        "checkInGuest"
+      ]
+    },
+    {
+      "query": "has this reservation checked in yet",
+      "expect": [
+        "getCheckinStatus"
+      ]
+    },
+    {
+      "query": "close the table and print the bill",
+      "expect": [
+        "checkOutGuest",
+        "getBillSummary"
+      ]
+    },
+    {
+      "query": "how long is the wait for walk-ins",
+      "expect": [
+        "getWaitTime"
+      ]
+    },
+    {
+      "query": "which tables are occupied right now",
+      "expect": [
+        "getOccupancy"
+      ]
+    },
+    {
+      "query": "find a guest by email",
+      "expect": [
+        "searchGuests"
+      ]
+    },
+    {
+      "query": "new guest profile",
+      "expect": [
+        "createGuest"
+      ]
+    },
+    {
+      "query": "change a guest's phone number",
+      "expect": [
+        "updateGuest"
+      ]
+    },
+    {
+      "query": "guest allergies and dietary restrictions",
+      "expect": [
+        "getGuestPreferences",
+        "updateGuestPreferences"
+      ]
+    },
+    {
+      "query": "how many loyalty points does this guest have",
+      "expect": [
+        "getLoyaltyStatus"
+      ]
+    },
+    {
+      "query": "award points after a visit",
+      "expect": [
+        "addLoyaltyPoints"
+      ]
+    },
+    {
+      "query": "log a phone call with a guest",
+      "expect": [
+        "logCommunication"
+      ]
+    },
+    {
+      "query": "welcome a VIP and give them their usual table",
+      "expect": [
+        "hostVipGuest"
+      ]
+    },
+    {
+      "query": "leave a note for the next shift",
+      "expect": [
+        "addShiftNote"
+      ]
+    },
+    {
+      "query": "assign a maintenance job to someone",
+      "expect": [
+        "createTask",
+        "updateTask"
+      ]
+    },
+    {
+      "query": "what tasks are on my list",
+      "expect": [
+        "getMyTasks"
+      ]
+    },
+    {
+      "query": "mark my task as done",
+      "expect": [
+        "completeTask"
+      ]
+    },
+    {
+      "query": "which tables still need cleaning",
+      "expect": [
+        "getTableCleaningStatus",
+        "getTodaySchedule"
+      ]
+    },
+    {
+      "query": "mark table 3 as dirty",
+      "expect": [
+        "updateTableStatus"
+      ]
+    },
+    {
+      "query": "record a failed inspection",
+      "expect": [
+        "logInspection"
+      ]
+    },
+    {
+      "query": "how much revenue did we make yesterday",
+      "expect": [
+        "getDailyRevenueSummary"
+      ]
+    },
+    {
+      "query": "sales for the whole week",
+      "expect": [
+        "getWeeklyRevenueSummary"
+      ]
+    },
+    {
+      "query": "charge a guest who didn't show up",
+      "expect": [
+        "applyNoShowFee"
+      ]
+    },
+    {
+      "query": "all card payments today",
+      "expect": [
+        "listPayments"
+      ]
+    },
+    {
+      "query": "comp a dessert on the books",
+      "expect": [
+        "logManualAdjustment"
+      ]
+    },
+    {
+      "query": "who cancelled this reservation",
+      "expect": [
+        "getEntityHistory",
+        "queryAudit"
+      ]
+    },
+    {
+      "query": "disconnect a misbehaving AI agent",
+      "expect": [
+        "revokeAgentClient"
+      ]
+    },
+    {
+      "query": "which agent is hammering the server",
+      "expect": [
+        "getCreditLedgers",
+        "getUsageMetrics"
+      ]
+    },
+    {
+      "query": "bug reports from users",
+      "expect": [
+        "listBugReports"
+      ]
+    }
+  ],
+  "heldOut": [
+    {
+      "query": "give the customer their money back",
+      "expect": [
+        "issueRefund"
+      ]
+    },
+    {
+      "query": "reserve a spot for six on friday",
+      "expect": [
+        "book",
+        "createReservation",
+        "searchAvailability"
+      ]
+    },
+    {
+      "query": "what does the guest like to eat",
+      "expect": [
+        "getGuestPreferences"
+      ]
+    },
+    {
+      "query": "guest is vegetarian, save that",
+      "expect": [
+        "updateGuestPreferences"
+      ]
+    },
+    {
+      "query": "show me the check for table 5",
+      "expect": [
+        "getBillSummary"
+      ]
+    },
+    {
+      "query": "who is working on the broken AC",
+      "expect": [
+        "searchTasks",
+        "getMyTasks"
+      ]
+    },
+    {
+      "query": "delete a task",
+      "expect": [
+        "deleteTask"
+      ]
+    },
+    {
+      "query": "today's cleaning rota",
+      "expect": [
+        "getTodaySchedule"
+      ]
+    },
+    {
+      "query": "did table 2 pass inspection",
+      "expect": [
+        "listInspections"
+      ]
+    },
+    {
+      "query": "look up payment pay_001",
+      "expect": [
+        "getPaymentRecord"
+      ]
+    },
+    {
+      "query": "is the audit log tamper free",
+      "expect": [
+        "verifyAuditChain"
+      ]
+    },
+    {
+      "query": "how many people are using the app",
+      "expect": [
+        "getUsageMetrics",
+        "listUserSessions"
+      ]
+    },
+    {
+      "query": "log someone out remotely",
+      "expect": [
+        "revokeSession"
+      ]
+    },
+    {
+      "query": "slow down an agent that sends too many requests",
+      "expect": [
+        "setClientCreditPolicy",
+        "getCreditLedgers"
+      ]
+    },
+    {
+      "query": "mark the bug as fixed",
+      "expect": [
+        "updateBugReportStatus"
+      ]
+    },
+    {
+      "query": "emails we sent this guest",
+      "expect": [
+        "listCommunications"
+      ]
+    },
+    {
+      "query": "front desk list of today's arrivals",
+      "expect": [
+        "listFrontDeskReservations"
+      ]
+    },
+    {
+      "query": "what happened during the last shift",
+      "expect": [
+        "listShiftNotes"
+      ]
+    }
+  ]
+}

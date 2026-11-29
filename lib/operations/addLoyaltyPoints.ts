@@ -14,6 +14,7 @@ export const addLoyaltyPoints = defineOperation({
   permission: "write",
   roles: ["support", "admin"],
   module: "crm.loyalty",
+  tags: ["loyalty", "points", "award", "rewards", "visit"],
   inputSchema: {
     guestId: Id().describe("The unique guest identifier"),
     points: Points().describe("Number of points to add"),

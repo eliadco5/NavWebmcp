@@ -34,6 +34,7 @@ export const checkOutGuest = defineOperation({
   requiresConfirmation: true,
   roles: ["support", "admin"],
   module: "frontoffice.checkout",
+  tags: ["checkout", "close", "table", "bill", "leave", "pay"],
   inputSchema: {
     reservationId: Id().describe("Reservation ID to check out"),
     confirm: Confirm(),

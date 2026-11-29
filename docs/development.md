@@ -69,6 +69,11 @@ registry.push(yourOp);
 
 3. **Add a happy-path case to `tests/unit/output-contract.test.ts`.** That test fails until every registered op has one, and it checks that the returned `data` matches `outputSchema` exactly. This matters because the MCP SDK rejects a non-matching `structuredContent` at runtime.
 
+4. **Help agents find and use it (≥ 2.8.0).**
+   - Give it `tags` with the words people use for the task ("refund", "money back"): `search({ query })` ranks on them, along with the name, title and description.
+   - Add an entry to `GUIDES` in `lib/operations/guides.ts`: `sideEffects` (required for a write), and where they apply `preconditions`, `nextSteps` (`"operation: what to pass"`) and `compensatedBy`.
+   - Run `npm run gen:examples`. It records the contract case from step 3 as the operation's example in `lib/operations/examples.json`. `tests/unit/discovery.test.ts` fails until the guide and the example exist and the example validates.
+
 The operation automatically appears on both surfaces with full RBAC, audit logging, progressive disclosure, input/output schemas and annotations. To add a new module to the tree, append an entry to `MODULE_DEFS` in `lib/modules.ts`.
 
 **Audit and attribution come for free, with two things to know:**

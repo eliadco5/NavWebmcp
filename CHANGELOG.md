@@ -23,6 +23,28 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 2.8.0
+
+Discovery quality: find the right operation from the task, and call it right the first
+time. Additive; `search({ pattern })` and every existing `describe_tool` field are unchanged.
+
+- **`search({ query })`.** Plain words describing the task (`"refund a guest"`) return
+  operations ranked by BM25 over their name, title, tags, description and module, best
+  first, each with `score` and `matchedOn`. Optional `limit` (default 10, max 50).
+  `pattern` keeps working; pass exactly one of the two (neither or both is
+  `INVALID_INPUT`). Role-scoped like the rest of discovery.
+- **`describe_tool` says how to use an operation**, one line each: `sideEffects` (every
+  write), `preconditions`, `nextSteps` (`"operation: what to pass"`) and `compensatedBy`
+  (the undo operation), where they apply.
+- **`describe_tool({ examples: true })`** adds `examples`: one valid call and its data per
+  operation, recorded from a real call against the seed data, arrays cut to one item.
+- `describe_tool`'s `inputSchema` and `outputSchema` no longer carry the `$schema` key
+  (draft-07 throughout, as in `tools/list`).
+- Business operations gain search `tags`; `capabilityHash` changes for every role.
+- Measured on the committed intent queries: top-1 97 % (glob 32 %) on the tuned set,
+  39 % top-1 / 67 % top-3 (glob 22 % / 33 %) on a held-out set. Connect cost 2,003 → 2,088
+  tokens.
+
 ## 2.7.0
 
 Optional pagination and field selection on list operations, so a long list no longer has

@@ -2,6 +2,7 @@ import type { Role } from "@/lib/auth";
 import { roleSatisfies } from "@/lib/auth";
 import type { Operation } from "@/lib/operations/types";
 import { creditCost } from "@/lib/credits/policy";
+import { buildIndex, rank, type SearchField, type SearchIndex } from "@/lib/search/rank";
 
 export interface ModuleNode {
   path: string;
@@ -207,7 +208,7 @@ export function globToRegExp(pattern: string): RegExp {
 }
 
 export interface SearchResult {
-  functions: (FnSummary & { module: string; path: string })[];
+  functions: (FnSummary & { module: string; path: string; score?: number; matchedOn?: SearchField[] })[];
   modules: ModuleNode[];
 }
 
@@ -243,4 +244,74 @@ export function platformManifest(role: Role, ops: Operation<any, any>[]): Platfo
     ops.some((op) => op.module && isChildOf(op.module, m.path) && !op.alwaysOn && roleSatisfies(role, op.roles))
   );
   return { ...APP_INFO, modules: visible };
+}
+
+// ── Ranked search (2.8.0) ────────────────────────────────────────────────────
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const opIndexCache = new WeakMap<Operation<any, any>[], SearchIndex>();
+let moduleIndex: SearchIndex | undefined;
+
+/** The text a module contributes to its operations' search document: its own
+ *  title and description, and its top-level module's title. */
+function moduleText(path: string): string {
+  const own = MODULE_DEFS.find((m) => m.path === path);
+  const top = MODULE_DEFS.find((m) => m.path === path.split(".")[0]);
+  return [own?.title, own?.description, top && top !== own ? top.title : undefined].filter(Boolean).join(". ");
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function opIndex(ops: Operation<any, any>[]): SearchIndex {
+  let idx = opIndexCache.get(ops);
+  if (!idx) {
+    idx = buildIndex(ops.filter((op) => !op.alwaysOn && op.module).map((op) => ({
+      id: op.name,
+      fields: {
+        name: op.name,
+        title: op.title,
+        tags: (op.tags ?? []).join(" "),
+        description: op.description,
+        module: moduleText(op.module!),
+      },
+    })));
+    opIndexCache.set(ops, idx);
+  }
+  return idx;
+}
+
+/** search({ query }): operations ranked by how well they match an intent, with
+ *  the fields each matched on; only those the role may call. The ranking itself
+ *  doesn't depend on the role. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function rankedSearch(query: string, role: Role, ops: Operation<any, any>[], limit = 10): SearchResult {
+  const byName = new Map(ops.map((op) => [op.name, op]));
+  const visible = (name: string) => {
+    const op = byName.get(name);
+    return op !== undefined && roleSatisfies(role, op.roles);
+  };
+  const functions = rank(opIndex(ops), query, Number.MAX_SAFE_INTEGER)
+    .filter((h) => visible(h.id))
+    .slice(0, limit)
+    .map((h) => {
+      const op = byName.get(h.id)!;
+      return {
+        ...fnSummary(op),
+        module: op.module!,
+        path: `${op.module!.replace(/\./g, "/")}/${op.name}`,
+        score: Math.round(h.score * 100) / 100,
+        matchedOn: h.matchedOn,
+      };
+    });
+  moduleIndex ??= buildIndex(MODULE_DEFS.map((m) => ({ id: m.path, fields: { title: m.title, description: m.description } })));
+  const grouped = groupByModule(ops);
+  const modules = rank(moduleIndex, query, MODULE_DEFS.length)
+    .map((h) => MODULE_DEFS.find((m) => m.path === h.id)!)
+    .filter((m) => {
+      for (const [modPath, bucket] of grouped) {
+        if (isChildOf(modPath, m.path) && bucket.some((op) => roleSatisfies(role, op.roles))) return true;
+      }
+      return false;
+    })
+    .slice(0, 3);
+  return { functions, modules };
 }

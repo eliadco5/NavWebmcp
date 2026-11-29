@@ -32,8 +32,8 @@ This prevents chatty back-and-forth: gather first, act once.
 ## Navigation
 - explore() with no args → platform overview.
 - explore("module.path") → sub-modules and available functions. Accepts wildcards ("x.*", "*") and arrays of paths.
-- search("**/*x*") → find functions/modules by path glob, anywhere in the tree (use when you know *what* but not *where*).
-- describe_tool(name) → full input and output schema before invoking. Accepts an array of names.
+- search({ query: "refund a guest" }) → functions ranked by how well they fit the task; check the top 3. search({ pattern: "**/*x*" }) → by path glob.
+- describe_tool(name) → input and output schema, sideEffects, nextSteps and compensatedBy (the undo) before invoking; examples: true adds an example call. Accepts an array of names.
 
 ## Invocation
 - invoke({ name, args }) → call any function without loading it first (stateless, default choice). Returns exactly what the function returns.

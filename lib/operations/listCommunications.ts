@@ -13,6 +13,7 @@ export const listCommunications = defineOperation({
   permission: "read",
   roles: ["support", "admin"],
   module: "crm.communications",
+  tags: ["guest", "communication", "history", "calls", "emails", "notes"],
   list: { key: "communications", id: "commId" },
   inputSchema: {
     guestId: Id().describe("The unique guest identifier"),

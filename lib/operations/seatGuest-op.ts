@@ -15,7 +15,7 @@ export const seatGuestOp = defineOperation({
   credits: { weight: 4 }, // runs 4 operations (lib/core/seatGuest.ts)
   roles: ["support", "admin"],
   module: "frontoffice.checkin",
-  tags: ["checkin", "frontoffice"],
+  tags: ["checkin", "frontoffice", "seat", "arrived", "table"],
   inputSchema: {
     reservationId: Id().describe("Reservation ID to check in"),
     tableId: Id().optional().describe("Table to assign; if omitted an available table with sufficient capacity is auto-assigned"),

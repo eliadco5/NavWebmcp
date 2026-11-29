@@ -14,6 +14,7 @@ export const completeTask = defineOperation({
   permission: "write",
   roles: ["customer", "support", "admin"],
   module: "tasks.assignments",
+  tags: ["task", "job", "done", "finish", "complete"],
   inputSchema: {
     taskId: Id().describe("ID of the task to mark as completed"),
   },

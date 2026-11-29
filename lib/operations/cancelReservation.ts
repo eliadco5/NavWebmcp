@@ -15,7 +15,7 @@ export const cancelReservation = defineOperation({
   roles: ["customer", "support", "admin"],
   requiresConfirmation: true,
   module: "reservation.booking",
-  tags: ["booking", "reservation"],
+  tags: ["booking", "reservation", "cancel", "own"],
   inputSchema: {
     reservationId: Id().describe("ID of the reservation to cancel"),
     confirm: Confirm(),

@@ -14,6 +14,7 @@ export const getDailyRevenueSummary = defineOperation({
   permission: "read",
   roles: ["admin"],
   module: "finance.revenue",
+  tags: ["revenue", "sales", "money", "income", "takings", "day", "yesterday", "today"],
   inputSchema: {
     date: IsoDate().describe("Date in YYYY-MM-DD format"),
   },

@@ -14,6 +14,7 @@ export const logInspection = defineOperation({
   permission: "write",
   roles: ["admin"],
   module: "housekeeping.inspections",
+  tags: ["inspection", "quality", "pass", "fail", "record"],
   inputSchema: {
     tableId: Id().describe("The ID of the table or area being inspected (e.g. t_03)."),
     inspector: Id().describe("Staff ID of the inspector logging the result."),

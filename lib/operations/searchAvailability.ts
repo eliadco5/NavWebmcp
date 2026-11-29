@@ -13,7 +13,7 @@ export const searchAvailability = defineOperation({
   permission: "read",
   roles: ["customer", "support", "admin"],
   module: "reservation.availability",
-  tags: ["booking", "availability"],
+  tags: ["booking", "availability", "free", "open", "table", "slot", "time", "tonight", "people", "party"],
   list: { key: "slots", id: "id" },
   inputSchema: {
     date: IsoDate().describe("Date to search in YYYY-MM-DD format"),

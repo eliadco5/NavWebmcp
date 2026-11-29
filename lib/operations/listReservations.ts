@@ -11,7 +11,7 @@ export const listReservations = defineOperation({
   permission: "read",
   roles: ["customer", "support", "admin"],
   module: "reservation.search",
-  tags: ["booking", "reservation"],
+  tags: ["booking", "reservation", "mine", "upcoming"],
   list: { key: "reservations", id: "id" },
   inputSchema: {
     status: ReservationStatus.optional().describe("Only reservations with this status"),

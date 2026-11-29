@@ -13,6 +13,7 @@ export const getGuest = defineOperation({
   permission: "read",
   roles: ["support", "admin"],
   module: "crm.guests",
+  tags: ["guest", "customer", "profile", "details"],
   inputSchema: {
     guestId: Id().describe("The unique guest identifier"),
   },

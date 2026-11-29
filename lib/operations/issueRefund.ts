@@ -18,6 +18,7 @@ export const issueRefund = defineOperation({
   requiresConfirmation: true,
   roles: ["admin"],
   module: "finance.adjustments",
+  tags: ["refund", "money back", "payment", "reimburse"],
   inputSchema: {
     paymentId: Id().describe("ID of the payment to refund"),
     reason: LongText().min(5).describe("Reason for the refund"),
