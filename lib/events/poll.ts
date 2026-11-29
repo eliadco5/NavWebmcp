@@ -1,0 +1,247 @@
+// events/list and events/poll (NavWebMcp 2.9.0, MCP Events poll delivery).
+//
+// Poll keeps no state per client on the server: the cursor carries everything.
+// It is HMAC'd with the confirmation-token key and bound to the caller, the
+// event type and the subscription's arguments, so it can't be forged, shared or
+// replayed against another filter. It holds two things: the last log position
+// the client was shown (`p`) and the time up to which it has seen the whole log
+// (`t`). A cursor whose `t` is older than the retention (or than the client's
+// own maxAgeMs) may have missed trimmed events: the poll then answers
+// `truncated: true` and resumes from the oldest point it can serve.
+import { z } from "zod";
+import { roleSatisfies, type Role } from "@/lib/auth";
+import { confirmationPort } from "@/lib/confirmation/port";
+import { canonicalArgs, sha256Hex } from "@/lib/idempotency/port";
+import { inputObject, toJsonSchema } from "@/lib/schema";
+import { wrappedSchema, wrapUntrusted } from "@/lib/untrusted";
+import { comparePos, eventLog, eventsRetentionMs, posMs, type LogPosition } from "./port";
+import { EVENT_TYPES, EVENT_TYPE_BY_NAME, type EventType } from "./types";
+
+export const EVENTS_EXTENSION_ID = "io.modelcontextprotocol/events";
+
+/** JSON-RPC error codes from the Events extension (and the JSON-RPC base). */
+export const EVENTS_ERRORS = {
+  InvalidParams: -32602,
+  HeaderMismatch: -32020,
+  NotFound: -32023,
+  Forbidden: -32024,
+  ResourceExhausted: -32025,
+  Unsupported: -32026,
+} as const;
+
+export class EventsError extends Error {
+  constructor(readonly code: number, message: string, readonly data?: Record<string, unknown>) {
+    super(message);
+  }
+}
+
+export interface Viewer {
+  userId: string;
+  role: Role;
+  /** The agent client the token identifies; "" when none. */
+  clientId: string;
+}
+
+/** Recommended wait between polls (EVENTS_POLL_MS, default 5 s). */
+export function nextPollMs(): number {
+  const n = Number(process.env.EVENTS_POLL_MS);
+  return Number.isFinite(n) && n >= 1000 ? n : 5000;
+}
+
+const DEFAULT_MAX_EVENTS = 50;
+const MAX_MAX_EVENTS = 100;
+/** Log entries looked at per poll at most (filtered ones included), so one poll stays cheap. */
+const SCAN_LIMIT = 1000;
+const SCAN_BATCH = 200;
+
+function jsonSchema(shape: z.ZodRawShape, strict: boolean): Record<string, unknown> {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { $schema: _dialect, ...rest } = toJsonSchema(strict ? inputObject(shape) : wrappedSchema(z.object(shape)));
+  return rest;
+}
+
+const descriptorCache = new Map<string, Record<string, unknown>>();
+
+function descriptor(t: EventType): Record<string, unknown> {
+  let d = descriptorCache.get(t.name);
+  if (!d) {
+    d = {
+      name: t.name,
+      description: t.description,
+      delivery: ["poll"],
+      inputSchema: jsonSchema(t.args, true),
+      payloadSchema: jsonSchema(t.payload, false),
+    };
+    descriptorCache.set(t.name, d);
+  }
+  return d;
+}
+
+/** events/list: the event types this caller's role may subscribe to. */
+export function listEventTypes(role: Role): Record<string, unknown>[] {
+  return EVENT_TYPES.filter((t) => roleSatisfies(role, t.roles)).map(descriptor);
+}
+
+// ── Cursors ──────────────────────────────────────────────────────────────────
+
+const VERSION = "e1";
+
+interface CursorBody {
+  n: string; // event type
+  u: string; // user
+  c: string; // agent client
+  h: string; // hash of the subscription arguments
+  p: LogPosition;
+  t: number; // seen the whole log up to this time (ms)
+}
+
+function b64url(s: string): string {
+  let bin = "";
+  for (const b of new TextEncoder().encode(s)) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromB64url(s: string): string {
+  const pad = s.length % 4 === 0 ? "" : "=".repeat(4 - (s.length % 4));
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + pad);
+  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+}
+
+function equalStrings(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+const argsHash = async (args: Record<string, unknown>) => (await sha256Hex(canonicalArgs(args))).slice(0, 32);
+
+async function mintCursor(body: CursorBody): Promise<string> {
+  const encoded = b64url(JSON.stringify(body));
+  // The "e1." prefix is signed too, so a confirmation token or a list cursor
+  // (same key) can never pass for an events cursor.
+  return `${VERSION}.${encoded}.${await confirmationPort().sign(`${VERSION}.${encoded}`)}`;
+}
+
+function badCursor(message: string): EventsError {
+  return new EventsError(EVENTS_ERRORS.InvalidParams, message, { field: "cursor", hint: "Poll with cursor: null to start from now." });
+}
+
+async function openCursor(cursor: string, bind: Omit<CursorBody, "p" | "t">): Promise<CursorBody> {
+  const parts = cursor.split(".");
+  let body: CursorBody | undefined;
+  if (parts.length === 3 && parts[0] === VERSION) {
+    try {
+      body = JSON.parse(fromB64url(parts[1])) as CursorBody;
+    } catch {
+      body = undefined;
+    }
+  }
+  const sig = body && (await confirmationPort().sign(`${parts[0]}.${parts[1]}`));
+  if (!body || !sig || !equalStrings(sig, parts[2]) || typeof body.p !== "string" || !/^\d+-\d+$/.test(body.p) || !Number.isFinite(body.t)) {
+    throw badCursor("Not an events cursor this server issued.");
+  }
+  if (body.n !== bind.n) throw badCursor(`This cursor belongs to '${body.n}', not '${bind.n}'.`);
+  if (body.u !== bind.u || body.c !== bind.c) throw badCursor("This cursor was issued to another caller.");
+  if (body.h !== bind.h) throw badCursor("This cursor belongs to a subscription with other arguments; send the same arguments.");
+  return body;
+}
+
+// ── Poll ─────────────────────────────────────────────────────────────────────
+
+const PollParams = z.object({
+  name: z.string().min(1).max(128),
+  arguments: z.record(z.unknown()).optional(),
+  cursor: z.string().max(2048).nullable().optional(),
+  maxAgeMs: z.number().int().min(0).optional(),
+  maxEvents: z.number().int().min(1).optional(),
+}).passthrough();
+
+export type PollParams = z.infer<typeof PollParams>;
+
+export interface PollResult {
+  resultType: "complete";
+  events: { eventId: string; name: string; timestamp: string; data: Record<string, unknown> }[];
+  cursor: string;
+  truncated: boolean;
+  hasMore: boolean;
+  nextPollMs: number;
+}
+
+function issues(error: z.ZodError, prefix: string) {
+  return error.issues.map((i) => ({ path: [prefix, ...i.path].filter((p) => p !== "").join("."), message: i.message }));
+}
+
+/** The event type `name`, if this caller may subscribe to it with `args`. */
+export function checkSubscription(name: string, args: unknown, viewer: Viewer): { type: EventType; args: Record<string, unknown> } {
+  const type = EVENT_TYPE_BY_NAME.get(name);
+  if (!type) throw new EventsError(EVENTS_ERRORS.NotFound, `No event type named '${name}'. Call events/list.`, { kind: "event" });
+  if (!roleSatisfies(viewer.role, type.roles)) {
+    throw new EventsError(EVENTS_ERRORS.Forbidden, `Role '${viewer.role}' may not subscribe to '${name}'.`, { reason: "role" });
+  }
+  const parsed = inputObject(type.args).safeParse(args ?? {});
+  if (!parsed.success) {
+    throw new EventsError(EVENTS_ERRORS.InvalidParams, `The arguments don't match ${name}'s inputSchema.`, { details: issues(parsed.error, "arguments") });
+  }
+  return { type, args: parsed.data as Record<string, unknown> };
+}
+
+/** Whether `viewer` may see this occurrence: role at delivery, then ownership. */
+function visible(type: EventType, viewer: Viewer, owner: string | undefined): boolean {
+  if (!roleSatisfies(viewer.role, type.roles)) return false;
+  if (type.ownerScoped && !roleSatisfies(viewer.role, ["support"])) return owner !== undefined && owner === viewer.userId;
+  return true;
+}
+
+export async function pollEvents(raw: unknown, viewer: Viewer, now = Date.now()): Promise<PollResult> {
+  const p = PollParams.safeParse(raw ?? {});
+  if (!p.success) throw new EventsError(EVENTS_ERRORS.InvalidParams, "Invalid events/poll params.", { details: issues(p.error, "") });
+  const params = p.data;
+  const { type, args } = checkSubscription(params.name, params.arguments, viewer);
+  const bind = { n: type.name, u: viewer.userId, c: viewer.clientId, h: await argsHash(args) };
+  const log = eventLog();
+  const base = { resultType: "complete" as const, nextPollMs: nextPollMs() };
+
+  // No cursor: start from now. No events, and a cursor at the log's end.
+  if (params.cursor === null || params.cursor === undefined) {
+    return { ...base, events: [], cursor: await mintCursor({ ...bind, p: await log.head(type.name), t: now }), truncated: false, hasMore: false };
+  }
+
+  const opened = await openCursor(params.cursor, bind);
+  // Replay starts at the later of the retention floor and the client's own maxAgeMs.
+  let floor = now - eventsRetentionMs();
+  if (params.maxAgeMs !== undefined) floor = Math.max(floor, now - params.maxAgeMs);
+  const truncated = opened.t < floor;
+  const fromMs = truncated ? floor : 0;
+
+  const max = Math.min(params.maxEvents ?? DEFAULT_MAX_EVENTS, MAX_MAX_EVENTS);
+  const events: PollResult["events"] = [];
+  let pos = opened.p;
+  let scanned = 0;
+  let exhausted = false;
+  while (events.length < max && scanned < SCAN_LIMIT) {
+    const batch = await log.read(type.name, pos, fromMs, Math.min(SCAN_BATCH, SCAN_LIMIT - scanned));
+    if (batch.length === 0) {
+      exhausted = true;
+      break;
+    }
+    for (const entry of batch) {
+      scanned++;
+      pos = entry.pos;
+      const e = entry.event;
+      if (visible(type, viewer, e.owner) && type.matches(args, e.data)) {
+        events.push({ eventId: e.eventId, name: e.name, timestamp: e.timestamp, data: wrapUntrusted(z.object(type.payload), e.data) as Record<string, unknown> });
+        if (events.length >= max) break;
+      }
+    }
+  }
+  // Stopped early (a full batch or the scan limit): there may be more. Check
+  // cheaply, so a client isn't told to poll again for nothing.
+  let hasMore = false;
+  if (!exhausted) hasMore = (await log.read(type.name, pos, fromMs, 1)).length > 0;
+  // Seen everything up to now if the log ran out; otherwise up to the last entry read.
+  const t = hasMore ? posMs(pos) : now;
+  // A truncated poll that found nothing still moves the position past the gap.
+  if (truncated && comparePos(pos, opened.p) === 0 && events.length === 0) pos = `${Math.max(posMs(opened.p), floor)}-0`;
+  return { ...base, events, cursor: await mintCursor({ ...bind, p: pos, t }), truncated, hasMore };
+}

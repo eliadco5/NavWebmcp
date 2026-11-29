@@ -10,6 +10,7 @@ import { ShortText, DescribedToolSchema } from "./schemas";
 import { creditCost } from "@/lib/credits/policy";
 import { isIdempotentOp } from "@/lib/idempotency/port";
 import { GUIDES } from "./guides";
+import { wrapUntrusted, wrappedShape } from "@/lib/untrusted";
 
 type Example = { input: Record<string, unknown>; output: unknown };
 // Loaded on first use: the registry is bundled into the browser, the examples needn't be.
@@ -24,13 +25,17 @@ function bare(schema: Record<string, unknown>): Record<string, unknown> {
   return rest;
 }
 
-function describeOne(name: string, role: Role, examples?: Record<string, Example>): z.infer<typeof DescribedToolSchema> {
+/** `wrap`: the caller's connection wraps people's free text (2.9.0), so the
+ *  output schema and the example say what it will actually receive. */
+function describeOne(name: string, role: Role, examples?: Record<string, Example>, wrap = false): z.infer<typeof DescribedToolSchema> {
   const op = getOpByName().get(name);
   if (!op) {
     const suggestions = suggestOpNames(name, role);
     return { name, error: "UNKNOWN_TOOL", message: `No operation named '${name}'.`, ...(suggestions.length > 0 ? { suggestions } : {}) };
   }
   if (!roleSatisfies(role as never, op.roles)) return { name, error: "FORBIDDEN", message: `Role '${role}' cannot access '${name}'.` };
+  const out = wrap ? wrappedShape(op.outputSchema) : op.outputSchema;
+  const example = examples?.[op.name];
   return {
     name: op.name, title: op.title, description: op.description,
     permission: op.permission, roles: op.roles, module: op.module,
@@ -39,9 +44,11 @@ function describeOne(name: string, role: Role, examples?: Record<string, Example
     ...(isIdempotentOp(op) && { idempotent: true as const }),
     credits: creditCost(op),
     inputSchema: bare(toJsonSchema(inputObject(op.inputSchema))),
-    outputSchema: bare(toJsonSchema(outputObject(op.outputSchema, op.openOutput))),
+    outputSchema: bare(toJsonSchema(outputObject(out, op.openOutput))),
     ...GUIDES[op.name],
-    ...(examples?.[op.name] && { examples: [examples[op.name]] }),
+    ...(example && {
+      examples: [wrap ? { ...example, output: wrapUntrusted(outputObject(op.outputSchema, true), example.output) } : example],
+    }),
   };
 }
 
@@ -67,7 +74,8 @@ export const describeTool = defineOperation({
   },
   async handler({ name, examples }, ctx) {
     const ex = examples ? await loadExamples() : undefined;
-    if (typeof name === "string") return ok(describeOne(name, ctx.role, ex));
-    return ok({ tools: name.map((n) => describeOne(n, ctx.role, ex)) });
+    const wrap = ctx.meta?.untrusted === "wrap";
+    if (typeof name === "string") return ok(describeOne(name, ctx.role, ex, wrap));
+    return ok({ tools: name.map((n) => describeOne(n, ctx.role, ex, wrap)) });
   },
 });

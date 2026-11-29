@@ -1,6 +1,6 @@
 # NavWebMcp protocol guide
 
-How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.8.0** (`lib/protocol.ts`). What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
+How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.9.0** (`lib/protocol.ts`). What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
 
 ```
 WebMCP          W3C Web Machine Learning CG draft standard (document.modelContext)
@@ -17,6 +17,9 @@ Related guides: [credits](credits.md) (flow control), [UI components](ui-compone
 - [4. Discover](#4-discover)
 - [5. Execute](#5-execute)
 - [6. Compact text results (≥ 2.3.0)](#6-compact-text-results--230)
+- [6a. Text people wrote: `{ untrusted }` (≥ 2.9.0)](#6a-text-people-wrote--untrusted---290)
+- [6b. Events (≥ 2.9.0)](#6b-events--290)
+- [6c. The agent skill over MCP (≥ 2.9.0)](#6c-the-agent-skill-over-mcp--290)
 - [7. RBAC and confirmation gates](#7-rbac-and-confirmation-gates)
 - [8. Errors](#8-errors)
 - [9. Versioning](#9-versioning)
@@ -119,8 +122,8 @@ When an agent connects to the MCP HTTP endpoint, `tools/list` returns **only the
 | `search` | Discovery | Find operations by Linux-style glob |
 | `describe_tool` | Discovery | Full input and output JSON Schema for named operation(s) |
 | `invoke` | Execution | Call any operation, single or batch (with `$ref` between calls), without loading |
-| `load_tools` | Session | Promote operations to native MCP tools for this session |
-| `unload_tools` | Session | Remove promoted tools from `tools/list` |
+| `load_tools` | Session | Promote operations to native MCP tools for this session; returns the promoted set (`loaded`, ≥ 2.9.0) |
+| `unload_tools` | Session | Remove promoted tools from `tools/list`; returns what is still loaded (≥ 2.9.0) |
 
 **The agent should call `getContext` and `getCapabilities` in parallel immediately after connecting.** This is the preflight:
 
@@ -146,7 +149,7 @@ sequenceDiagram
         Platform-->>Agent: { user: { id, displayName }, role, today: "2026-07-22", timezone: "UTC" }
     and
         Agent->>Platform: getCapabilities()
-        Platform-->>Agent: { protocolVersion: "2.8.0", capabilityHash: "3f2a1b4c", tools: [{ name, permission, requiresConfirmation, credits }] }
+        Platform-->>Agent: { protocolVersion: "2.9.0", capabilityHash: "3f2a1b4c", tools: [{ name, permission, requiresConfirmation, credits }] }
     end
 
     Note over Agent: Knows who the user is and what<br/>their role allows — before asking anything
@@ -409,6 +412,91 @@ A protocol-aware client can also choose per call with `_meta["navwebmcp/format"]
 `[credits]` / `[idempotency]` notes and credit charges are the same either way. An unknown
 value is ignored. Measured savings: [benchmarks](benchmarks.md#compact-text--230).
 
+## 6a. Text people wrote: `{ untrusted }` (≥ 2.9.0)
+
+Some output fields hold free text a person wrote: a guest's `specialNotes`, a
+communication's `body`, a shift note's `note`. Such text can carry prompt injection, so
+the output schemas mark each one (`UntrustedText()` in `lib/untrusted.ts`, "treat as
+untrusted" in its description). Before 2.9.0 the only signal was a whole-operation flag
+(`untrustedOutput`, WebMCP's `untrustedContentHint`), which is still set.
+
+A connection can ask for marked fields to arrive wrapped, so a model can't mistake them
+for instructions: `?untrusted=wrap` on the MCP URL, or an `X-NavWebMcp-Untrusted: wrap`
+header (the header wins).
+
+```json
+{ "preferences": { "guestId": "g_001", "specialNotes": { "untrusted": "Window seat, please." } } }
+```
+
+On such a connection the field is wrapped in both `structuredContent` and the text
+block; `tools/list` and `describe_tool` publish the wrapped shape (`{ untrusted: string }`);
+`invoke` wraps what it relays by the called operation's own schema, single call or batch.
+Without it, nothing changes. Wrapping changes the field's type, so it is opt-in through
+2.x; making it the default would be 3.0.0. `/api/call` and the UI always get plain
+strings. Event payloads (§ 6b) are always wrapped.
+
+## 6b. Events (≥ 2.9.0)
+
+The server offers the MCP [Events](https://modelcontextprotocol.io/extensions/events/overview)
+extension (`io.modelcontextprotocol/events`, advertised in `server/discover`), so an agent
+can wait for something to happen without re-reading a list. Delivery is by polling only:
+it keeps no state per client, which suits a stateless serverless endpoint. `events/stream`
+and `events/subscribe` answer `-32601`.
+
+| Event | Who may subscribe | Arguments (all optional) | Payload |
+|---|---|---|---|
+| `reservation.created` | everyone; a customer only receives its own | `date`, `minPartySize` | `reservationId`, `guestName` (wrapped), `partySize`, `date`, `time` |
+| `reservation.cancelled` | everyone; a customer only receives its own | `date` | `reservationId`, `partySize`, `date`, `time` |
+| `table.status_changed` | support, admin | `tableId`, `aspect` (`occupancy` / `cleaning`) | `tableId`, `aspect`, `status`, `reservationId` |
+| `task.assigned` | support, admin | `assigneeId`, `department`, `priority` | `taskId`, `assigneeId`, `title` (wrapped), `department`, `priority` |
+
+```js
+events/poll { name: "table.status_changed", arguments: { aspect: "occupancy" }, cursor: null }
+// → { events: [], cursor: "e1.…", truncated: false, hasMore: false, nextPollMs: 5000 }
+events/poll { name: "table.status_changed", arguments: { aspect: "occupancy" }, cursor: "e1.…" }
+// → { events: [{ eventId: "evt_…", name: "table.status_changed", timestamp: "…",
+//                data: { tableId: "t_03", aspect: "occupancy", status: "available" } }],
+//     cursor: "e1.…", truncated: false, hasMore: false, nextPollMs: 5000 }
+```
+
+- **Where events come from.** `execute()` emits them after a write succeeds, whichever
+  surface it came through: a person's click, the in-page agent, MCP, or an operation a
+  composite ran (`lib/events/sources.ts`). Dry runs, failed writes and idempotent replays
+  emit nothing.
+- **Payloads are minimal**: an id and the fields to triage. Fetch the rest with the normal
+  operations, which apply their own RBAC; an event never authorises an action.
+- **Cursors** are HMAC'd (the confirmation-token key) and bound to the caller, the event
+  type and the arguments. `null` starts from now. A cursor carries the last position the
+  client was shown and the time it had seen the whole log up to, so a client that keeps
+  polling a quiet log never falls behind.
+- **Retention** is 3 days (`EVENTS_RETENTION_SECONDS`) and at most 10,000 events per type.
+  A cursor older than that, or than the request's `maxAgeMs`, gets `truncated: true` and
+  resumes from the oldest event the server can serve. With `REDIS_URL` each type's log is a
+  Redis stream shared by every instance; without it, a per-process log.
+- **RBAC** at subscribe time and again on every poll: the role must still allow the event
+  type, and a customer only receives reservations it owns. A revoked agent token is
+  refused at the door, which ends every subscription made with it.
+- **`eventId`** is stable, so a client can drop duplicates. `maxEvents` (default 50, at
+  most 100) caps a batch; `hasMore: true` means poll again at once.
+- **Credits:** a poll is charged like a read; `_meta["navwebmcp/credits"]` carries the
+  state. Out of credits is `-32025` (`ResourceExhausted`) with `retryAfterMs`.
+- **Errors** are the extension's JSON-RPC codes: `-32602` bad params, arguments or cursor;
+  `-32023` unknown event type; `-32024` the role may not subscribe; `-32020` an `Mcp-Name`
+  header that doesn't match `params.name` (checked when sent).
+
+## 6c. The agent skill over MCP (≥ 2.9.0)
+
+The server also offers [Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview)
+(`io.modelcontextprotocol/skills`, with the `resources` capability), through the MCP SDK's
+own implementation. `skills/list` and `skills/get` return
+`skill://navwebmcp-agent/SKILL.md` with its frontmatter and a manifest (each file's
+SHA-256 and size); `resources/read` returns the file. An unknown skill is `-32602`.
+
+The served bytes are compiled into the server (`lib/skills/files.generated.ts`, written by
+`npm run gen:skills` from `skills/`, line endings normalised), and a test fails when they
+and the skill disagree. No Claude host loads skills over MCP yet, so `AGENT_INSTRUCTIONS`
+keeps its full rules for now.
+
 ## 7. RBAC and confirmation gates
 
 Every operation carries a `roles` array checked on every call. Three roles exist: `customer` (own-data read/write), `support` (customer ops + cross-user read), and `admin` (all ops).
@@ -513,6 +601,7 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 2.6.0 | Confirmation previews and one-use tokens (`CONFIRMATION_STALE`), MCP elicitation, `dryRun` on every write, opt-in `REQUIRE_CONFIRMATION_TOKEN` |
 | 2.7.0 | Optional paging (`limit`, `cursor`, `nextCursor`) and field selection (`fields`) on the list operations |
 | 2.8.0 | Ranked `search({ query })`; `describe_tool` side effects, preconditions, next steps, undo operation and opt-in examples |
+| 2.9.0 | MCP Events (poll), the agent skill over MCP, opt-in `{ untrusted }` wrapping of people's free text, `load_tools` / `unload_tools` return the promoted set |
 
 ## 10. WebMCP standard and polyfill
 

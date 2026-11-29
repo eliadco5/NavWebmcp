@@ -1,6 +1,8 @@
 import { createMcpHandler, withMcpAuth } from "mcp-handler";
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { formatFromRequest, formatText, registerMcpTools, withMcpAuthRole } from "@/lib/adapters/mcp";
+import { registerEvents } from "@/lib/adapters/mcp-events";
+import { attachSkills } from "@/lib/skills";
 import { scopesForRole } from "@/lib/auth";
 import type { Role } from "@/lib/auth";
 import { authenticateAgentToken, requestInfo } from "@/lib/management/auth";
@@ -23,9 +25,14 @@ export const maxDuration = 60;
 // Streamable HTTP clients from the same handler, through the SDK's stateless
 // fallback. A new server is built per request, so registerMcpTools sees this
 // request's caller and loaded tools. The old HTTP+SSE transport is gone.
+// Since 2.9.0 it also serves two MCP extensions, advertised in server/discover:
+// Events (events/list, events/poll) and Skills (skills/list, skills/get and the
+// skill's files through resources/read).
 const mcpHandler = createMcpHandler(
-  (server) => {
+  async (server) => {
     registerMcpTools(server);
+    registerEvents(server);
+    await attachSkills(server);
   },
   {
     serverInfo: {
@@ -33,8 +40,8 @@ const mcpHandler = createMcpHandler(
       version: PROTOCOL_VERSION,
     },
     instructions: AGENT_INSTRUCTIONS,
-    // No subscriptions/listen streams: nothing here pushes yet (Events is Day 7),
-    // and a held-open stream would pin a serverless function for its lifetime.
+    // No subscriptions/listen streams: a held-open stream would pin a serverless
+    // function for its lifetime. Events are delivered by polling (events/poll).
     maxSubscriptions: 0,
   }
 );
@@ -90,7 +97,7 @@ async function gatedMcp(req: Request): Promise<Response> {
     "agent",
     async () => {
       const messages = await bodyMessages(req);
-      if (messages.some((m) => m.method === "tools/call")) {
+      if (messages.some((m) => m.method === "tools/call" || m.method === "events/poll")) {
         const refused = await quickRefusal(key, "agent");
         if (refused) return refusal(messages, refused.hint ?? "Out of credits; retry later.", refused.retryAfterMs, formatFromRequest(req));
       }
@@ -124,6 +131,10 @@ function refusal(messages: RpcMessage[], message: string, retryAfterMs?: number,
           _meta: { "navwebmcp/credits": { ...(retryAfterMs !== undefined && { retryAfterMs }), hint: message } },
         },
       };
+    }
+    // events/poll: the Events extension's ResourceExhausted, which clients back off on.
+    if (msg.method === "events/poll") {
+      return { jsonrpc: "2.0", id: msg.id, error: { code: -32025, message, data: { limit: "credits", ...(retryAfterMs !== undefined && { retryAfterMs }) } } };
     }
     return { jsonrpc: "2.0", id: msg.id, error: { code: -32000, message } };
   };

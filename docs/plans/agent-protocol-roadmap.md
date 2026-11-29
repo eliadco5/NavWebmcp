@@ -26,8 +26,8 @@ instead of inventing our own versions of them.
 | Upstream | Status | Where it lands here |
 |---|---|---|
 | Spec **2026-07-28** (stateless; `server/discover`; protocol version in each request's `_meta`) | Current revision | Day 6, shipped in 2.4.0 (`mcp-handler` 2.4, `@modelcontextprotocol/server` 2.4) |
-| [Events](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`, SEP-3415) | Beta | Day 7, replaces our own push plan |
-| [Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview) (`io.modelcontextprotocol/skills`, SEP-2640) | Spec final; SDK and app support still being built | Day 7, serves `skills/navwebmcp-agent` |
+| [Events](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`, SEP-3415) | Beta; not in the TypeScript SDK 2.4 (re-checked 2026-11-29) | Day 7, replaces our own push plan; built on the SDK's custom request handlers |
+| [Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview) (`io.modelcontextprotocol/skills`, SEP-2640) | Spec final; the TypeScript SDK 2.4 ships it (`@modelcontextprotocol/server/ext/skills`); host support still being built | Day 7, serves `skills/navwebmcp-agent` |
 | Token binding to the client ([#1932](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1932)), agent identity for cloud agents ([#1933](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1933)) | Drafts | Day 8 aligns with them |
 | Enterprise-Managed Authorization | Stable | Day 8b, option C |
 | File uploads | Prototype | Not relevant to this app |
@@ -72,9 +72,9 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | — | 2.5.0 | Shipped (PR #29) | Slim always-on tools (not in the plan) | Connect cost ~6,600 → ~2,000 tokens |
 | 3 | 2.6.0 | Shipped (PR #30) | Confirmation previews, tokens, dry-run, elicitation | Real human-in-the-loop; check a plan before asking |
 | 4 | 2.7.0 | Shipped (PR #31) | Optional pagination, filters, field selection | Lists stop eating the context window |
-| 5 | 2.8.0 | This PR | Discovery quality | Find the right operation, and call it right, first time |
-| 7 | 2.9.0 | Next | Events, skills over MCP, output safety | No polling; the skill comes from the server; prompt-injection-aware output |
-| 8 | 2.10.0 | | Least-privilege agent tokens | Safe to hand an agent a token |
+| 5 | 2.8.0 | Shipped (PR #33) | Discovery quality | Find the right operation, and call it right, first time |
+| 7 | 2.9.0 | This PR | Events, skills over MCP, output safety | No polling; the skill comes from the server; prompt-injection-aware output |
+| 8 | 2.10.0 | Next | Least-privilege agent tokens | Safe to hand an agent a token |
 | 8b | 2.11.0 | | Organisation sign-in (SSO / IdP) | Companies with an IdP connect agents under their own identity and permissions |
 | 9–10 | — | | Spec, conformance kit, package | NavWebMcp usable outside this repo |
 | Later | — | | Code mode, second implementation, real-LLM benchmark | Proof the protocol carries the claim |
@@ -313,53 +313,74 @@ latency regression from the migration.
 
 ## Day 7: Events, skills over MCP and output safety (2.9.0)
 
-Builds on Day 6. Both extensions are opt-in: a server advertises them in
-`server/discover`, a client declares them per request, and nothing changes for a client
-that doesn't.
+Builds on Day 6. Both extensions are advertised in `server/discover`; nothing changes for
+a client that doesn't use them.
 
-**Design**
-- **Events** (`io.modelcontextprotocol/events`). This replaces the earlier plan for our
-  own push channel, and the open question about whether `mcp-handler` can push.
-  - Event types in `events/list`, each with an `inputSchema` for subscription arguments
-    and a `payloadSchema`: `reservation.created`, `reservation.cancelled`,
-    `table.status_changed`, `task.assigned`. This covers PRD §7.5.
-  - **Poll first** (`events/poll`). It keeps no per-client state on the server, which
-    fits Next.js and our shared state. The cursor is an HMAC'd position in a per-type
-    event log kept in shared state (Redis when configured), with a bounded retention;
-    past it, `truncated: true`. Push (`events/stream`) only if `mcp-handler` 2.x supports
-    long-lived requests; webhooks later.
-  - `eventId` stays stable for deduplication. Payloads are minimal (an id and the fields
-    needed to triage), and the agent fetches the rest with normal operations.
-  - RBAC at subscribe time and again at delivery: a customer only sees their own
-    reservations. A revoked agent's subscriptions end.
-  - Credits: a poll is charged like a read.
-- **Skills over MCP** (`io.modelcontextprotocol/skills`).
-  - `skills/list` and `skills/get` serve `skill://navwebmcp-agent/SKILL.md` with its
-    manifest (every file's SHA-256 and size), and `resources/read` serves the files.
-    Needs the `resources` capability.
-  - The digests are computed from the bytes at build time, and a test fails if the
-    manifest and the file disagree.
-  - Once hosts load the skill from the server, `AGENT_INSTRUCTIONS` can shrink to the
-    rules that must be in every handshake, pointing at the skill for the rest. Measure
-    before shrinking, since today no Claude host loads skills over MCP.
-- **Field-level untrusted content:** outputs mark user-written fields (`specialNotes`,
-  `body`, `note`) individually instead of flagging the whole operation with
-  `untrustedOutput`. On the wire they become `{ "untrusted": "..." }`, so agents quote
-  them as data. A schema helper does it, and a test checks every free-text field is
-  wrapped. Event payloads use the same helper, as the Events spec requires.
-- **`load_tools` returns the new tool list inline**, so agents stop re-fetching
-  `tools/list` blindly. Stateless MCP only gets `list_changed` over a `subscriptions/listen`
-  stream, which agents may not hold.
+**Design (as built)**
+- **Events** (`io.modelcontextprotocol/events`), poll delivery only. The SDK has no Events
+  support yet, so `events/list` and `events/poll` are custom request handlers
+  (`lib/adapters/mcp-events.ts`); `events/stream` and `events/subscribe` answer `-32601`.
+  - Four event types (`lib/events/types.ts`): `reservation.created`,
+    `reservation.cancelled`, `table.status_changed` (occupancy or cleaning) and
+    `task.assigned`, each with an `inputSchema` of optional filters and a minimal
+    `payloadSchema`. This covers PRD §7.5.
+  - **Emitted by `execute()`** after a write succeeds (`lib/events/sources.ts`), so a
+    person's click, the in-page agent, MCP and a composite's nested calls all emit, and dry
+    runs, failures and idempotent replays don't. A cancel captures the reservation before
+    the handler removes it.
+  - **Log:** one Redis stream per type when `REDIS_URL` is set (XADD trims past the
+    retention; the stream id is the position), an in-process log otherwise.
+  - **Cursor:** HMAC'd, bound to the caller, the event type and a hash of the arguments.
+    It holds the last position shown and the time the client had seen the whole log up
+    to, so a client that keeps polling a quiet log never truncates, and one that stopped
+    for longer than the retention (or its `maxAgeMs`) gets `truncated: true` and resumes
+    from the oldest event kept.
+  - **Retention: 3 days** (`EVENTS_RETENTION_SECONDS`, open question 7), at most 10,000
+    events per type.
+  - RBAC at subscribe time and on every poll: the role must still allow the type, and a
+    customer only receives reservations it owns. A revoked token is refused at the door.
+  - A poll is charged like a read, and the route's out-of-credits gate answers it with
+    `-32025` (`ResourceExhausted`).
+- **Skills over MCP** through the SDK's own `SkillsExtension`: `skills/list`, `skills/get`
+  and `resources/read` on `skill://navwebmcp-agent/SKILL.md`. The bytes are compiled in
+  (`lib/skills/files.generated.ts`, `npm run gen:skills`, line endings normalised);
+  `tests/unit/skills.test.ts` fails when they and `skills/` disagree, and the manifest is
+  computed from the served bytes. `AGENT_INSTRUCTIONS` keeps its full rules: no Claude host
+  loads skills over MCP yet.
+- **Field-level untrusted content, opt-in in 2.x.** `UntrustedText()` (`lib/untrusted.ts`)
+  marks `specialNotes`, `body` and `note`. A connection with `?untrusted=wrap` (or the
+  `X-NavWebMcp-Untrusted` header) gets them as `{ "untrusted": "..." }` in
+  `structuredContent` and the text block, and the wrapped schema in `tools/list` and
+  `describe_tool`; `invoke` wraps relayed results by each called operation's schema.
+  Opt-in because it changes the field's type (wrapping by default is a 3.0.0 change);
+  `/api/call` and the UI always get strings. Event payloads are always wrapped.
+- **`load_tools` / `unload_tools` return `loaded`**, the promoted set, inline. Returning
+  the loaded tools' input schemas too was tried and dropped: it added 350 to 1,500 tokens
+  into each `load_tools` result in the benchmark's native lanes, repeating what the host
+  already receives in `tools/list`.
 
-**Tests:** subscribe, poll and resume from a cursor; `truncated` past retention;
-duplicates share an `eventId`; RBAC at delivery (another user's reservation is never
-delivered); skill digests match the served bytes; `skills/get` for an unknown URI is
-`-32602`; untrusted wrapping round-trips, and existing UI consumers unwrap correctly.
-Use the MCP Inspector (it has partial Skills support) as a second, independent client.
+**Tests:** `tests/unit/events.test.ts` (from now, resume, `maxEvents`/`hasMore`, filters,
+RBAC at delivery, role lost, cursor binding and tampering, `truncated` past retention and
+`maxAgeMs`, a quiet log never truncating, what emits and what doesn't, payloads against
+their schemas), `tests/unit/mcp-extensions.test.ts` (both extensions over the SDK, error
+codes, wrapping on a `wrap` connection including `invoke`, `load_tools`),
+`tests/unit/untrusted.test.ts` (every field described as untrusted is marked; `/api/call`
+stays plain), `tests/unit/skills.test.ts`, and a Redis-live case (a write read back from
+the stream by another "instance"). e2e: 26 new checks over real MCP HTTP, including a UI
+write reaching an agent as an event. Not tested against the MCP Inspector: its Skills
+support is partial and it has no Events support.
 
-**Measure:** an agent loop that waits for `reservation.created` by polling events,
-against one that polls `listAllReservations`: calls, tokens and credits per detected
-change.
+**Measure** (`scripts/events-measure.mjs`, seed data, 10 quiet polls before each new
+reservation, 3 changes):
+
+| Waiting by | Calls per change | Tokens read per change | Credits per change |
+|---|---|---|---|
+| `events/poll` | 11 | 72 | 22 |
+| re-reading `listAllReservations` | 11 | 6,858 | 22 |
+
+The credits are equal because the seed list is still under the 4 KB size unit; the list
+loop's tokens (and, past 4 KB, its credits) grow with the number of reservations, the
+poll's don't. Connect cost: 2,088 → 2,096 tokens.
 
 ## Day 8: Least-privilege agent tokens (2.10.0)
 
@@ -497,8 +518,8 @@ a removed permission takes to stop an agent, against the cache setting.
 5. **Second implementation:** which stack, if any?
 6. **Order:** answered. Day 6 went before Day 3, so confirmation is built once, on the
    new SDK, with elicitation.
-7. **Events retention:** how far back may a cursor resume (planned: 24 h, like
-   idempotency records)? Longer means more Redis memory.
+7. **Events retention:** answered. 3 days, so an agent that was off over a weekend can
+   resume (`EVENTS_RETENTION_SECONDS`), capped at 10,000 events per type. Shipped in 2.9.0.
 8. **Enterprise-Managed Authorization:** answered. Part of Day 8b (option C), after Day 8.
 9. **Where an IdP user's permissions come from:** answered. A server setting
    (`IDP_PERMISSIONS_SOURCE`); the default is claims in the IdP token. Platforms without

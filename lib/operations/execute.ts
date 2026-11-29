@@ -21,6 +21,7 @@ import {
   IDEMPOTENCY_KEY_FIELD, canonicalArgs, idempotencyPendingTtlMs, idempotencyStore, idempotencyTtlMs,
   isIdempotentOp, scopeKey, sha256Hex, type IdempotencyRecord,
 } from "@/lib/idempotency/port";
+import { captureEvents } from "@/lib/events/port";
 
 /**
  * The single execution path for every operation call, whatever surface it came
@@ -339,6 +340,8 @@ export async function executeDetailed(
       if ("confirm" in op.inputSchema) data = { ...data, confirm: true };
     }
 
+    // 2.9.0 events: what a write emits once it succeeded (see lib/events/sources.ts).
+    const emit = op.permission === "write" ? captureEvents(op.name, data, callCtx) : undefined;
     const run = op.handler(data, callCtx) as Promise<Result<unknown>>;
     let result: Result<unknown>;
     try {
@@ -355,6 +358,7 @@ export async function executeDetailed(
       throw err;
     }
     if (result.success) checkOutput(op.name, op.listInfo?.strictOutput ?? op.outputSchema, result.data, op.openOutput);
+    if (result.success && emit) await emit(result.data);
     if (idem) {
       await settleIdempotency(idem, result);
       idem = undefined;

@@ -39,6 +39,9 @@ const SINGLETON_KEYS = [
   "__creditsRates",
   "__idempotencyMem",
   "__idempotencyPort",
+  "__eventsPort",
+  "__eventsMem",
+  "__eventsLastPos",
 ] as const;
 
 beforeEach(() => {

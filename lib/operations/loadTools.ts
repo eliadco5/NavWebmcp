@@ -2,7 +2,7 @@ import { z } from "zod";
 import { defineOperation } from "./types";
 import { ok } from "@/lib/result";
 import { roleSatisfies } from "@/lib/auth";
-import { addLoaded } from "@/lib/loadedTools";
+import { addLoaded, getLoaded } from "@/lib/loadedTools";
 import { getOpByName } from "./dispatch";
 import { ShortText } from "./schemas";
 
@@ -12,7 +12,7 @@ export const loadTools = defineOperation({
   name: "load_tools",
   title: "Load Tools",
   description:
-    "Add functions to tools/list as native tools, for ones you'll call often. Re-fetch tools/list after.",
+    "Add functions to tools/list as native tools, for ones you'll call often. Returns the loaded set; no need to re-fetch tools/list.",
   permission: "read",
   roles: ["customer", "support", "admin"],
   alwaysOn: true,
@@ -25,6 +25,7 @@ export const loadTools = defineOperation({
       status: LoadStatus,
       message: z.string().optional(),
     })),
+    loaded: z.array(z.string()).describe("Every function now in tools/list through load_tools (2.9.0)"),
     message: z.string(),
   },
   async handler({ names }, ctx) {
@@ -39,7 +40,15 @@ export const loadTools = defineOperation({
       results.push({ name, status: "LOADED" });
     }
     if (toLoad.length > 0) addLoaded(ctx.token, toLoad);
-    const loaded = results.filter((r) => r.status === "LOADED").length;
-    return ok({ results, message: loaded > 0 ? `Loaded ${loaded} tool(s). Re-fetch tools/list to see the promoted tools.` : "No new tools were loaded." });
+    // 2.9.0: the tool list inline, as names. A stateless server can only
+    // announce list_changed on a subscriptions/listen stream, which agents
+    // rarely hold, so they used to re-fetch tools/list just to see the result.
+    // The schemas are not repeated here: the host already gets them from
+    // tools/list, and describe_tool has them for anyone calling through invoke.
+    return ok({
+      results,
+      loaded: [...getLoaded(ctx.token)].sort(),
+      message: toLoad.length > 0 ? `Loaded ${toLoad.length} tool(s).` : "No new tools were loaded.",
+    });
   },
 });

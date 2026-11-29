@@ -23,6 +23,7 @@ import { executeDetailed, requestMeta } from "@/lib/operations/execute";
 import type { ConfirmationInfo, CreditInfo, IdempotencyInfo, ProtocolError, Result } from "@/lib/result";
 import { getOpByName } from "@/lib/operations/execute";
 import { FORMAT_HEADER, TEXT_FORMATS, type TextFormat } from "@/lib/constants";
+import { UNTRUSTED_HEADER, untrustedModeFrom, wrapUntrusted, wrappedShape, type UntrustedMode } from "@/lib/untrusted";
 import { creditCost } from "@/lib/credits/policy";
 import { isIdempotentOp } from "@/lib/idempotency/port";
 import { noteAgentSoftware } from "@/lib/management/sessions";
@@ -38,6 +39,8 @@ import "@/lib/credits";
 import "@/lib/idempotency";
 // ...and the shared key and one-use store for confirmation tokens (lib/confirmation/port.ts).
 import "@/lib/confirmation";
+// ...and the event log and the hooks that write to it (lib/events/port.ts).
+import "@/lib/events";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyOp = Operation<any, any>;
@@ -71,6 +74,16 @@ export function formatFromRequest(req: Request): TextFormat {
     fromUrl = new URL(req.url).searchParams.get("format");
   } catch { /* relative URL in a test: no query */ }
   return asFormat(req.headers.get(FORMAT_HEADER)) ?? asFormat(fromUrl) ?? "pretty";
+}
+
+/** A connection's untrusted-field mode (2.9.0): the X-NavWebMcp-Untrusted
+ *  header, else `?untrusted=wrap` on the MCP URL, else "plain". */
+export function untrustedFromRequest(req: Request): UntrustedMode {
+  let fromUrl: string | null = null;
+  try {
+    fromUrl = new URL(req.url).searchParams.get("untrusted");
+  } catch { /* relative URL in a test: no query */ }
+  return untrustedModeFrom(req.headers.get(UNTRUSTED_HEADER), fromUrl);
 }
 
 /** Per call: params._meta["navwebmcp/format"] overrides the connection's format. */
@@ -122,6 +135,8 @@ interface McpContext {
   token: string;
   /** How this connection wants text blocks written (formatFromRequest). */
   format?: TextFormat;
+  /** Whether people's free text goes out wrapped (untrustedFromRequest). */
+  untrusted?: UntrustedMode;
 }
 
 // Per-request ALS holding the caller's role and bearer token.
@@ -146,7 +161,7 @@ export function withMcpAuthRole(
   return (req: Request) => {
     const role = getRole(req) ?? ("customer" as Role);
     const token = getToken(req) ?? "";
-    return mcpContext.run({ role, token, format: formatFromRequest(req) }, () => handler(req));
+    return mcpContext.run({ role, token, format: formatFromRequest(req), untrusted: untrustedFromRequest(req) }, () => handler(req));
   };
 }
 
@@ -287,18 +302,43 @@ function isDryRunData(data: unknown): boolean {
  *  validator compilation are too slow to repeat for every tool on every call:
  *  done per request they cut throughput roughly ninefold. Operations are
  *  static, so the cache never goes stale. */
-const schemaCache = new WeakMap<AnyOp, { input: ReturnType<typeof sdkSchema>; output: ReturnType<typeof sdkSchema> }>();
+type SdkSchemas = { input: ReturnType<typeof sdkSchema>; output: ReturnType<typeof sdkSchema> };
+const schemaCache: Record<UntrustedMode, WeakMap<AnyOp, SdkSchemas>> = { plain: new WeakMap(), wrap: new WeakMap() };
 
-function sdkSchemasOf(op: AnyOp) {
-  let cached = schemaCache.get(op);
+/** On a "wrap" connection, the output schema says what goes out: each marked
+ *  free-text field as { untrusted: string }. */
+function sdkSchemasOf(op: AnyOp, mode: UntrustedMode = "plain"): SdkSchemas {
+  let cached = schemaCache[mode].get(op);
   if (!cached) {
+    const out = op.outputSchema as z.ZodRawShape;
     cached = {
       input: sdkSchema(toJsonSchema(inputObject(op.inputSchema as Record<string, z.ZodTypeAny>)), "input"),
-      output: sdkSchema(toJsonSchema(outputObject(op.outputSchema as Record<string, z.ZodTypeAny>, op.openOutput)), "output"),
+      output: sdkSchema(toJsonSchema(outputObject(mode === "wrap" ? wrappedShape(out) : out, op.openOutput)), "output"),
     };
-    schemaCache.set(op, cached);
+    schemaCache[mode].set(op, cached);
   }
   return cached;
+}
+
+/** An op's success data with its free text wrapped (a "wrap" connection, 2.9.0).
+ *  invoke relays other operations' data, so each is wrapped by its own schema. */
+export function wrapOutput(op: AnyOp, input: Record<string, unknown>, data: unknown): unknown {
+  const by = (name: unknown, d: unknown) => {
+    const called = typeof name === "string" ? getOpByName().get(name) : undefined;
+    return called && !called.dispatchesOps ? wrapUntrusted(outputObject(called.outputSchema as z.ZodRawShape, true), d) : d;
+  };
+  if (!op.dispatchesOps) return wrapUntrusted(outputObject(op.outputSchema as z.ZodRawShape, true), data);
+  if (typeof input.name === "string") return by(input.name, data);
+  const results = (data as { results?: unknown })?.results;
+  if (!Array.isArray(input.calls) || !Array.isArray(results)) return data;
+  const calls = input.calls as { name?: unknown }[];
+  return {
+    ...(data as Record<string, unknown>),
+    results: results.map((r, i) => {
+      const item = r as { success?: unknown; data?: unknown };
+      return item?.success === true && "data" in item ? { ...item, data: by(calls[i]?.name, item.data) } : r;
+    }),
+  };
 }
 
 export function registerMcpTools(server: McpServer) {
@@ -306,6 +346,7 @@ export function registerMcpTools(server: McpServer) {
   const callerRole: Role = ctx?.role ?? "customer";
   const token: string = ctx?.token ?? "";
   const connectionFormat: TextFormat = ctx?.format ?? "pretty";
+  const untrusted: UntrustedMode = ctx?.untrusted ?? "plain";
 
   // Determine which non-alwaysOn ops are currently loaded for this token
   const loaded = getLoaded(token);
@@ -323,12 +364,12 @@ export function registerMcpTools(server: McpServer) {
         title: op.title,
         description: op.description,
         // Strict object (additionalProperties: false), as execute() enforces it.
-        inputSchema: sdkSchemasOf(op).input,
+        inputSchema: sdkSchemasOf(op, untrusted).input,
         // The SDK requires structuredContent matching this on every non-error result.
         // Not published for the always-on tools (2.5.0): they're in every tools/list,
         // their results are self-describing, and their output schemas were most of
         // the connect cost. describe_tool still returns them on request.
-        ...(publishesOutputSchema(op) && { outputSchema: sdkSchemasOf(op).output }),
+        ...(publishesOutputSchema(op) && { outputSchema: sdkSchemasOf(op, untrusted).output }),
         annotations: mcpAnnotations(op),
         // The tool's credit cost on its own, for protocol-aware clients; the
         // same number explore/search/describe_tool/getCapabilities report.
@@ -353,6 +394,7 @@ export function registerMcpTools(server: McpServer) {
             ...mcpRequestMeta(sdkCtx?.http?.req?.headers),
             creditRequest: creditRequestOf(reqMeta),
             ...(elicitation && { elicitation }),
+            ...(untrusted === "wrap" && { untrusted }),
           };
           const format: TextFormat = asFormat(reqMeta?.[FORMAT_META_KEY]) ?? connectionFormat;
 
@@ -409,9 +451,10 @@ export function registerMcpTools(server: McpServer) {
           }
           const hinted = Boolean(result.credits?.hint);
           if (!result.success) return errorResult(result.error, credits, hinted, format);
+          const data = untrusted === "wrap" ? wrapOutput(op, input, result.data) : result.data;
           // The text block is kept for clients that predate structuredContent
           // (and for scripts/bench.mjs, which parses content[0].text).
-          const content = [{ type: "text" as const, text: formatText(result.data, format) }];
+          const content = [{ type: "text" as const, text: formatText(data, format) }];
           if (hinted && credits) content.push(hintBlock(credits));
           // A replay says so in a block the model reads; structuredContent stays the op's own data.
           if (result.idempotency) {
@@ -419,7 +462,7 @@ export function registerMcpTools(server: McpServer) {
           }
           return {
             content,
-            structuredContent: result.data as Record<string, unknown>,
+            structuredContent: data as Record<string, unknown>,
             ...creditsMeta(credits, result.idempotency),
           };
         } finally {

@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { defineOperation } from "./types";
 import { ok } from "@/lib/result";
-import { removeLoaded } from "@/lib/loadedTools";
+import { getLoaded, removeLoaded } from "@/lib/loadedTools";
 import { ShortText } from "./schemas";
 
 export const unloadTools = defineOperation({
   name: "unload_tools",
   title: "Unload Tools",
-  description: "Remove functions added by load_tools. Re-fetch tools/list after.",
+  description: "Remove functions added by load_tools. Returns what is still loaded.",
   permission: "read",
   roles: ["customer", "support", "admin"],
   alwaysOn: true,
@@ -16,10 +16,11 @@ export const unloadTools = defineOperation({
   },
   outputSchema: {
     removed: z.array(z.string()),
+    loaded: z.array(z.string()).describe("Every function still in tools/list through load_tools"),
     message: z.string(),
   },
   async handler({ names }, ctx) {
     removeLoaded(ctx.token, names);
-    return ok({ removed: names, message: `Unloaded ${names.length} tool(s). Re-fetch tools/list to confirm removal.` });
+    return ok({ removed: names, loaded: [...getLoaded(ctx.token)].sort(), message: `Unloaded ${names.length} tool(s).` });
   },
 });

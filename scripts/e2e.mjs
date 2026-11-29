@@ -302,6 +302,121 @@ console.log("confirmation previews, tokens and dry-run (2.6.0)");
   await Promise.all([a.close(), b.close(), cc.close()]);
 }
 
+console.log("2.9.0: events, the skill over MCP, untrusted text, load_tools inline");
+{
+  const { createHash } = await import("node:crypto");
+  const Any = { "~standard": { version: 1, vendor: "e2e", validate: (value) => ({ value }) } };
+  const ext = (client, method, params = {}) => client.request({ method, params }, Any);
+  // The JSON-RPC error code. On 2026-07-28 an unknown method also gets an HTTP
+  // error status, so the client throws an HTTP error that carries the body.
+  const code = (p) => p.then(() => "resolved", (e) => typeof e?.code === "number" ? e.code : Number(String(e?.message).match(/"code":(-?\d+)/)?.[1]));
+  const carol = await login("carol");
+  const ca = await mcp(alice.token);
+  const cb = await mcp(bob.token);
+  const cc = await mcp(carol.token);
+  const caps = cb.getServerCapabilities() ?? {};
+  check("server advertises the Events and Skills extensions, and resources",
+    Boolean(caps.extensions?.["io.modelcontextprotocol/events"]) && Boolean(caps.extensions?.["io.modelcontextprotocol/skills"]) && Boolean(caps.resources), caps);
+
+  const la = await ext(ca, "events/list");
+  const lb = await ext(cb, "events/list");
+  check("events/list is role-scoped (customer 2, admin 4), poll delivery",
+    la.events?.length === 2 && lb.events?.length === 4 && lb.events.every((e) => e.delivery?.join() === "poll" && e.inputSchema && e.payloadSchema), { a: la.events?.map((e) => e.name), b: lb.events?.map((e) => e.name) });
+
+  const startA = await ext(ca, "events/poll", { name: "reservation.created", arguments: {}, cursor: null });
+  const startB = await ext(cb, "events/poll", { name: "reservation.created", arguments: {}, cursor: null });
+  check("a null cursor starts from now: no events, a cursor, nextPollMs",
+    startA.events?.length === 0 && typeof startA.cursor === "string" && startA.truncated === false && startA.hasMore === false && startA.nextPollMs >= 1000, startA);
+  check("a poll is metered like a read (credits in _meta)", typeof startB._meta?.["navwebmcp/credits"]?.charged === "number", startB._meta);
+  // Three days out, so the slots later sections need on `date` stay free.
+  const evDate = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+  const slotsFor = async (client) => (await client.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: evDate, partySize: 2 } } })).structuredContent?.slots ?? [];
+  const sa = (await slotsFor(ca))[0];
+  const mine = await ca.callTool({ name: "invoke", arguments: { name: "createReservation", args: { slotId: sa?.id, name: `E2E event ${run}`, partySize: 2 } } });
+  const sc2 = (await slotsFor(cc))[0];
+  const theirs = await cc.callTool({ name: "invoke", arguments: { name: "createReservation", args: { slotId: sc2?.id, name: `E2E staff ${run}`, partySize: 2 } } });
+  const mineId = mine.structuredContent?.reservation?.id;
+  const theirsId = theirs.structuredContent?.reservation?.id;
+  const pa = await ext(ca, "events/poll", { name: "reservation.created", arguments: {}, cursor: startA.cursor });
+  const pb = await ext(cb, "events/poll", { name: "reservation.created", arguments: {}, cursor: startB.cursor });
+  const idsB = (pb.events ?? []).map((e) => e.data.reservationId);
+  check("the admin sees both new reservations, in order", Boolean(mineId && theirsId) && idsB.indexOf(mineId) >= 0 && idsB.indexOf(mineId) < idsB.indexOf(theirsId), { idsB, mineId, theirsId });
+  check("the customer sees only its own (RBAC at delivery)", pa.events?.length >= 1 && pa.events.every((e) => e.data.reservationId !== theirsId) && pa.events.some((e) => e.data.reservationId === mineId), pa.events);
+  const ev = pa.events?.find((e) => e.data.reservationId === mineId);
+  check("an occurrence has eventId, timestamp and the guest name wrapped as untrusted",
+    /^evt_/.test(ev?.eventId ?? "") && !Number.isNaN(Date.parse(ev?.timestamp)) && ev?.data?.guestName?.untrusted === `E2E event ${run}`, ev);
+  const again = await ext(ca, "events/poll", { name: "reservation.created", arguments: {}, cursor: startA.cursor });
+  check("re-polling the same cursor gives the same eventIds", again.events?.map((e) => e.eventId).join() === pa.events?.map((e) => e.eventId).join(), { again: again.events?.length });
+  const after = await ext(ca, "events/poll", { name: "reservation.created", arguments: {}, cursor: pa.cursor });
+  check("the next cursor has nothing new", after.events?.length === 0, after.events);
+
+  // A person's action in the UI (/api/call) is an event an agent sees over MCP.
+  const tStart = await ext(cb, "events/poll", { name: "table.status_changed", arguments: { aspect: "cleaning" }, cursor: null });
+  const apiCall = (cookie, name, params) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify({ name, params }) }).then((x) => x.json());
+  const ui = await apiCall(carol.cookie, "updateTableStatus", { tableId: "t_05", status: "dirty", updatedBy: "staff_e2e" });
+  const tNext = await ext(cb, "events/poll", { name: "table.status_changed", arguments: { aspect: "cleaning" }, cursor: tStart.cursor });
+  check("a write from the UI (/api/call) reaches an agent as an event",
+    ui.success === true && tNext.events?.some((e) => e.data.tableId === "t_05" && e.data.status === "dirty"), { ui: ui.success, events: tNext.events });
+
+  const kStart = await ext(cb, "events/poll", { name: "task.assigned", arguments: { assigneeId: "u_carol" }, cursor: null });
+  await cb.callTool({ name: "invoke", arguments: { name: "createTask", args: { title: `E2E assigned ${run}`, department: "Maintenance", priority: "high", assigneeId: "u_carol" } } });
+  await cb.callTool({ name: "invoke", arguments: { name: "createTask", args: { title: `E2E other ${run}`, department: "Maintenance", priority: "high", assigneeId: "u_bob" } } });
+  const kNext = await ext(cb, "events/poll", { name: "task.assigned", arguments: { assigneeId: "u_carol" }, cursor: kStart.cursor });
+  check("task.assigned honours the subscription's arguments", kNext.events?.length === 1 && kNext.events[0].data.title?.untrusted === `E2E assigned ${run}`, kNext.events);
+
+  check("a customer subscribing to task.assigned → -32024 Forbidden", (await code(ext(ca, "events/poll", { name: "task.assigned" }))) === -32024);
+  check("an unknown event type → -32023 NotFound", (await code(ext(cb, "events/poll", { name: "no.such" }))) === -32023);
+  check("bad arguments → -32602", (await code(ext(cb, "events/poll", { name: "reservation.created", arguments: { colour: "red" } }))) === -32602);
+  check("another caller's cursor → -32602", (await code(ext(cb, "events/poll", { name: "reservation.created", arguments: {}, cursor: pa.cursor }))) === -32602);
+  check("push and webhook delivery aren't offered → -32601", (await code(ext(cb, "events/stream", { name: "reservation.created" }))) === -32601 && (await code(ext(cb, "events/subscribe", { name: "reservation.created" }))) === -32601);
+
+  // The agent skill, served by the server.
+  const sk = await ext(ca, "skills/list");
+  const entry = sk.skills?.[0];
+  const file = await ca.readResource({ uri: "skill://navwebmcp-agent/SKILL.md" });
+  const bytes = Buffer.from(file.contents?.[0]?.text ?? "", "utf8");
+  const listed = entry?.resources?.find((x) => x.uri === "skill://navwebmcp-agent/SKILL.md");
+  check("skills/list serves the agent skill; its digest and size match resources/read",
+    entry?.uri === "skill://navwebmcp-agent/SKILL.md" && entry.frontmatter?.name === "navwebmcp-agent" && listed?.size === bytes.length && listed?.digest === `sha256:${createHash("sha256").update(bytes).digest("hex")}`, { entry, size: bytes.length });
+  check("the served skill is this protocol version", new RegExp(`^---\\nname: navwebmcp-agent\\nversion: ${VERSION.replace(/\./g, "\\.")}\\n`).test(bytes.toString()), bytes.toString().slice(0, 80));
+  check("skills/get for an unknown skill → -32602", (await code(ext(ca, "skills/get", { uri: "skill://nope/SKILL.md" }))) === -32602);
+
+  // People's free text, wrapped only on a connection that asks for it.
+  const prefs = { name: "invoke", arguments: { name: "getGuestPreferences", args: { guestId: "g_001" } } };
+  const plain = (await cc.callTool(prefs)).structuredContent;
+  const cw = await mcp(carol.token, { query: "?untrusted=wrap" });
+  const wrapped = await cw.callTool(prefs);
+  check("default connection: free text is a plain string", typeof plain?.preferences?.specialNotes === "string", plain);
+  check("?untrusted=wrap: the field is { untrusted } in structuredContent and the text block",
+    typeof wrapped.structuredContent?.preferences?.specialNotes?.untrusted === "string" && text(wrapped).preferences.specialNotes.untrusted === plain?.preferences?.specialNotes, wrapped.structuredContent);
+  const ch = await mcp(carol.token, { headers: { "X-NavWebMcp-Untrusted": "wrap" } });
+  const viaHeader = (await ch.callTool({ name: "invoke", arguments: { name: "listShiftNotes", args: {} } })).structuredContent;
+  check("the X-NavWebMcp-Untrusted header works too", (viaHeader?.notes ?? []).length > 0 && viaHeader.notes.every((n) => typeof n.note?.untrusted === "string"), viaHeader?.notes?.[0]);
+
+  // load_tools returns what it loaded.
+  const lt = (await cc.callTool({ name: "load_tools", arguments: { names: ["getGuest", "nope"] } })).structuredContent;
+  check("load_tools returns the loaded set inline", lt?.loaded?.includes("getGuest") && lt.results?.[1]?.status === "UNKNOWN_TOOL", lt);
+  const cl = await mcp(carol.token);
+  const { tools: after2 } = await cl.listTools();
+  await cl.close();
+  check("...and the next tools/list has it", after2.some((t) => t.name === "getGuest"), after2.map((t) => t.name));
+  const ut = (await cc.callTool({ name: "unload_tools", arguments: { names: ["getGuest"] } })).structuredContent;
+  check("unload_tools returns what is still loaded", Array.isArray(ut?.loaded) && !ut.loaded.includes("getGuest"), ut);
+
+  if (ERA === "modern") {
+    const res = await fetch(`${BASE}/api/mcp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${bob.token}`, "Mcp-Method": "events/poll", "Mcp-Name": "task.assigned", "MCP-Protocol-Version": MODERN },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "events/poll", params: { name: "reservation.created", _meta: { "io.modelcontextprotocol/protocolVersion": MODERN, "io.modelcontextprotocol/clientInfo": { name: "e2e-raw", version: "1.0.0" }, "io.modelcontextprotocol/clientCapabilities": {} } } }),
+    });
+    const t = await res.text();
+    const line = t.split("\n").find((l) => l.startsWith("data:"));
+    const body = JSON.parse(line ? line.slice(5) : t);
+    check("an Mcp-Name header that doesn't match params.name → -32020", body.error?.code === -32020, body);
+  }
+  await Promise.all([ca.close(), cb.close(), cc.close(), cw.close(), ch.close()]);
+}
+
 console.log("2.8.0: ranked search and describe_tool guides");
 {
   const cb = await mcp(bob.token);
