@@ -18,7 +18,8 @@
     "test:coverage": "vitest run --coverage tests/unit tests/integration",
     "bench": "node scripts/bench.mjs",
     "speedbase": "node scripts/speedbase.mjs",
-    "build-pptx": "node scripts/build-pptx.mjs"
+    "build-pptx": "node scripts/build-pptx.mjs",
+    "gen:skills": "node scripts/gen-skills.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",

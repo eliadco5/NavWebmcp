@@ -23,6 +23,50 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 2.9.0
+
+Events, the agent skill over MCP, and output safety. Additive: nothing changes for a
+client that uses none of it.
+
+- **MCP Events (`io.modelcontextprotocol/events`), by polling.** Advertised in
+  `server/discover`. `events/list` returns the event types the caller's role may
+  subscribe to: `reservation.created`, `reservation.cancelled`, `table.status_changed`,
+  `task.assigned`, each with an `inputSchema` (filters) and a `payloadSchema`.
+  `events/poll { name, arguments, cursor, maxAgeMs?, maxEvents? }` returns
+  `{ events, cursor, truncated, hasMore, nextPollMs }`. A null cursor starts from now.
+  Cursors are HMAC'd and bound to the caller, the event type and the arguments.
+  Events are emitted by `execute()` after a write succeeds, through whichever surface it
+  came (UI, in-page agent, MCP, a composite's nested call); dry runs, failed writes and
+  idempotent replays emit nothing. RBAC at subscribe time and on every poll (a customer
+  only receives its own reservations). Retention 3 days (`EVENTS_RETENTION_SECONDS`) and
+  10,000 events per type (`EVENTS_MAX_PER_TYPE`); an older cursor gets `truncated: true`.
+  With `REDIS_URL`, one Redis stream per type, shared by every instance. A poll costs like
+  a read. Errors are the extension's codes (`-32602`, `-32023`, `-32024`, `-32025`,
+  `-32020`); `events/stream` and `events/subscribe` are `-32601` (not offered).
+- **The agent skill over MCP (`io.modelcontextprotocol/skills`).** Through the MCP SDK's
+  Skills extension: `skills/list` and `skills/get` return
+  `skill://navwebmcp-agent/SKILL.md` with a manifest (SHA-256 and size per file), and
+  `resources/read` serves it. The bytes are compiled in (`npm run gen:skills`); a test
+  fails when they and `skills/` disagree. Adds the `resources` capability.
+- **People's free text, marked field by field.** `specialNotes`, `body` and `note` are
+  `UntrustedText()` in their schemas. A connection that sends `?untrusted=wrap` (or
+  `X-NavWebMcp-Untrusted: wrap`) gets them as `{ "untrusted": "..." }` in
+  `structuredContent` and the text block, and the wrapped shape in `tools/list` and
+  `describe_tool`; `invoke` wraps what it relays by each operation's own schema. Opt-in,
+  because it changes the field's type: the default output is unchanged, and wrapping by
+  default would be 3.0.0. Event payloads are always wrapped (`guestName`, a task's
+  `title`).
+- **`load_tools` and `unload_tools` return `loaded`**, every operation promoted for the
+  token, so an agent no longer re-fetches `tools/list` just to check. The schemas aren't
+  repeated (the host gets them from `tools/list`). Their descriptions no longer say to
+  re-fetch.
+- `AGENT_INSTRUCTIONS` and the skill: untrusted text, events, the new `load_tools` result.
+
+Measured (`scripts/events-measure.mjs`, waiting for a new reservation with 10 quiet polls
+before each change): polling `events/poll` reads 72 tokens per detected change, against
+6,858 for re-reading `listAllReservations` on the seed data, at the same calls and credits
+(22). Connect cost 2,088 → 2,096 tokens.
+
 ## 2.8.0
 
 Discovery quality: find the right operation from the task, and call it right the first

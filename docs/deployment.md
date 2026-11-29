@@ -53,11 +53,15 @@ Every environment variable the app reads. All are optional: with none set, the a
 | `OP_DEADLINE_MS` | `15000` | Handler deadline before `HANDLER_TIMEOUT` (an operation may set its own `deadlineMs`) |
 | `MAX_BODY_BYTES` | `65536` | JSON request body cap |
 | `IDEMPOTENCY_TTL_SECONDS` | `86400` | How long an idempotent result is kept for replay |
-| `CONFIRMATION_SECRET` | `AUTH_SECRET`, then an insecure built-in default | Signs confirmation tokens (2.6.0) and list cursors (2.7.0). Must be the same on every instance |
+| `CONFIRMATION_SECRET` | `AUTH_SECRET`, then an insecure built-in default | Signs confirmation tokens (2.6.0), list cursors (2.7.0) and event cursors (2.9.0). Must be the same on every instance |
 | `CONFIRMATION_TTL_SECONDS` | `300` | How long a confirmation token stays valid |
 | `REQUIRE_CONFIRMATION_TOKEN` | off | `true`: an agent's bare `confirm: true` is refused; it must use the preview's token (or MCP elicitation) |
 | `IDEMPOTENCY_PENDING_TTL_MS` | `300000` | How long a claim for a call still running blocks its key (covers an instance that died) |
 | `IDEMPOTENCY_REDIS_TIMEOUT_MS` | `500` | Longest an idempotency check waits on Redis before using memory |
+| `EVENTS_RETENTION_SECONDS` | `259200` (3 days) | How far back an `events/poll` cursor may resume (2.9.0); older cursors get `truncated: true`. Longer keeps more in Redis |
+| `EVENTS_MAX_PER_TYPE` | `10000` | Most events kept per event type, whatever their age |
+| `EVENTS_POLL_MS` | `5000` | The `nextPollMs` an `events/poll` recommends (at least 1000) |
+| `EVENTS_REDIS_TIMEOUT_MS` | `500` | Longest an event read or write waits on Redis before using memory |
 | `LOGIN_MAX_ATTEMPTS`, `LOGIN_WINDOW_S` | `10`, `300` | Sign-in throttle: failed attempts per IP and username per window |
 
 **Credits.** `CREDITS_ENABLED` (default on), the per-profile `CREDITS_AGENT_<FIELD>` and `CREDITS_HUMAN_<FIELD>` overrides, `CREDITS_MAX_INFLIGHT_AGENT` / `_HUMAN`, `CREDITS_CAPACITY`, `CREDITS_LAG_HIGH_MS` / `_LOW_MS`, `CREDITS_HOLD_STALE_MS`, `CREDITS_MEMORY_MAX_LEDGERS` and `CREDITS_REDIS_TIMEOUT_MS`: see [credits.md § 15](credits.md#15-configuration).

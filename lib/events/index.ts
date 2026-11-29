@@ -1,0 +1,105 @@
+// Server event log (NavWebMcp 2.9.0). Importing this module from a server entry
+// point installs it for execute() via ./port.ts, with the sources in ./sources.ts.
+//
+// With REDIS_URL, each event type's log is a Redis stream, so every instance
+// appends to and reads from the same log: the stream id is the cursor position,
+// and XADD trims entries older than the retention as it goes. Without Redis, or
+// while it is down, the per-process log in ./port.ts is used: the same fail-open
+// trade-off as the rest of shared state.
+import { getRedis } from "@/lib/shared-state/redis";
+import { EVENT_SOURCES } from "./sources";
+import {
+  eventsMaxPerType, eventsRetentionMs, installEvents, memoryEventLog,
+  type EventLog, type LogEntry, type StoredEvent,
+} from "./port";
+
+export * from "./port";
+
+function streamKey(name: string): string {
+  // Read at call time (not module load) so tests can namespace by VERCEL_ENV.
+  return `webmcp:events:${process.env.VERCEL_ENV ?? "dev"}:${name}`;
+}
+
+/** Longest one events command waits on Redis before using memory. */
+function redisTimeoutMs(): number {
+  const n = Number(process.env.EVENTS_REDIS_TIMEOUT_MS);
+  return Number.isFinite(n) && n > 0 ? n : 500;
+}
+
+function timed<T>(p: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const t = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`redis took over ${redisTimeoutMs()} ms`)), redisTimeoutMs());
+  });
+  return Promise.race([p, t]).finally(() => clearTimeout(timer));
+}
+
+function parse(raw: unknown): StoredEvent | null {
+  if (typeof raw !== "string") return null;
+  try {
+    const e = JSON.parse(raw) as StoredEvent;
+    return e && typeof e.eventId === "string" && typeof e.name === "string" && e.data && typeof e.data === "object" ? e : null;
+  } catch {
+    return null;
+  }
+}
+
+function warn(what: string, err: unknown) {
+  console.warn(`[events] redis ${what} failed, using the in-process log:`, (err as Error)?.message ?? err);
+}
+
+export const serverEventLog: EventLog = {
+  async append(event) {
+    const r = await getRedis().catch(() => null);
+    if (r) {
+      const key = streamKey(event.name);
+      try {
+        await timed(
+          r.multi()
+            .xAdd(key, "*", { e: JSON.stringify(event) }, { TRIM: { strategy: "MINID", strategyModifier: "~", threshold: Date.now() - eventsRetentionMs() } })
+            .xTrim(key, "MAXLEN", eventsMaxPerType(), { strategyModifier: "~" })
+            .pExpire(key, eventsRetentionMs())
+            .exec()
+        );
+        return;
+      } catch (err) {
+        warn("append", err);
+      }
+    }
+    await memoryEventLog.append(event);
+  },
+  async head(name) {
+    const r = await getRedis().catch(() => null);
+    if (r) {
+      try {
+        const last = await timed(r.xRevRange(streamKey(name), "+", "-", { COUNT: 1 }));
+        return last[0]?.id ?? "0-0";
+      } catch (err) {
+        warn("head", err);
+      }
+    }
+    return memoryEventLog.head(name);
+  },
+  async read(name, after, fromMs, count) {
+    const r = await getRedis().catch(() => null);
+    if (r) {
+      try {
+        // Exclusive of `after`, unless the floor is later: then from the floor.
+        const afterMs = Number(after.split("-")[0]);
+        const start = fromMs > afterMs ? `${fromMs}-0` : `(${after}`;
+        const rows = await timed(r.xRange(streamKey(name), start, "+", { COUNT: count }));
+        const out: LogEntry[] = [];
+        for (const row of rows) {
+          const event = parse((row.message as Record<string, unknown>).e);
+          if (event) out.push({ pos: row.id, event });
+        }
+        return out;
+      } catch (err) {
+        warn("read", err);
+      }
+    }
+    return memoryEventLog.read(name, after, fromMs, count);
+  },
+};
+
+installEvents({ log: serverEventLog, sources: EVENT_SOURCES });

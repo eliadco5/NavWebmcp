@@ -150,4 +150,27 @@ describe.skipIf(!URL)('against a real Redis', () => {
     expect(run.error.code).toBe('CONFIRMATION_STALE')
     expect(tasksStore().has(taskId)).toBe(true)
   })
+
+  it('events: writes land in a Redis stream that a poll on another "instance" reads, in order', async () => {
+    await import('@/lib/operations/index')
+    const { serverEventLog } = await import('@/lib/events')
+    const { pollEvents } = await import('@/lib/events/poll')
+    const { execute } = await import('@/lib/operations/execute')
+    const viewer = { userId: 'u_bob', role: 'admin' as const, clientId: 'c_live' }
+    const start = await pollEvents({ name: 'task.assigned' }, viewer)
+    const ctx = { userId: 'u_bob', role: 'admin' as const, token: '' }
+    for (const n of [1, 2, 3]) {
+      await execute('createTask', { title: `Live event ${n}`, department: 'Ops', priority: 'low', assigneeId: 'u_carol' }, ctx)
+    }
+    // Another instance: nothing in this process's memory.
+    globalThis.__eventsMem = undefined
+    const next = await pollEvents({ name: 'task.assigned', cursor: start.cursor }, viewer)
+    expect(next.events.map((e) => (e.data.title as { untrusted: string }).untrusted)).toEqual(['Live event 1', 'Live event 2', 'Live event 3'])
+    expect(await serverEventLog.head('task.assigned')).toMatch(/^\d+-\d+$/)
+    const { getRedis } = await import('@/lib/shared-state/redis')
+    const r = (await getRedis())!
+    const key = `webmcp:events:${NS}:task.assigned`
+    expect(await r.xLen(key)).toBe(3)
+    expect(await r.pTTL(key)).toBeGreaterThan(0)
+  })
 })

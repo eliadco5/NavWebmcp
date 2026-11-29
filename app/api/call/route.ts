@@ -18,6 +18,8 @@ import "@/lib/credits";
 // ...and the shared idempotency store for keyed writes (lib/idempotency/port.ts).
 import "@/lib/idempotency";
 import "@/lib/confirmation";
+// ...and the event log and the hooks that write to it (lib/events/port.ts).
+import "@/lib/events";
 import type { Actor } from "@/lib/operations/types";
 import { fail, type CreditInfo } from "@/lib/result";
 import { AGENT_HEADER, CHANNEL_HEADER, CREDIT_HEADERS } from "@/lib/constants";

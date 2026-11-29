@@ -1,6 +1,6 @@
 # Operations reference
 
-Every operation in the registry (73 at protocol 2.8.0: 8 navigation, 4 `ui_*` and 61 business operations), the module tree they live in, and how to call them from the browser console. How to discover and call them is in the [protocol guide](protocol.md); how to add one is in [development.md](development.md#adding-a-server-side-operation).
+Every operation in the registry (73 at protocol 2.9.0: 8 navigation, 4 `ui_*` and 61 business operations), the module tree they live in, and how to call them from the browser console. How to discover and call them is in the [protocol guide](protocol.md); how to add one is in [development.md](development.md#adding-a-server-side-operation).
 
 ## In-page WebMCP (browser console)
 
@@ -17,7 +17,7 @@ book.outputSchema   // anyOf: { success: true, data: { reservation, validated } 
 book.annotations    // { readOnlyHint: false, consequentialHint: false, untrustedContentHint: false }
 
 // Protocol version and instructions declared on this surface
-document.modelContext.protocolVersion   // "2.8.0"
+document.modelContext.protocolVersion   // "2.9.0"
 document.modelContext.instructions      // the AGENT_INSTRUCTIONS string
 
 // Call the composite book() tool

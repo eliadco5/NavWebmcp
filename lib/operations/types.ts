@@ -79,6 +79,9 @@ export interface CallMeta {
    *  nested calls, and each token still only matches the one call it was
    *  minted for. */
   elicitation?: { approved: boolean; tokens: readonly string[] };
+  /** "wrap" when the MCP connection asked for people's free text as
+   *  { untrusted } (2.9.0); describe_tool then shows that shape. */
+  untrusted?: "plain" | "wrap";
 }
 
 export interface OperationContext {

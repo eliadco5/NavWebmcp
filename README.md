@@ -8,7 +8,7 @@
 
 It comes with a demo hospitality app (reservations, front desk, CRM, tasks, housekeeping, finance), a management layer that tells people's actions from agents', and an [agent skill](skills/navwebmcp-agent/SKILL.md) for any agent talking to any NavWebMcp server.
 
-Protocol **2.5.0** · [Changelog](CHANGELOG.md) · [Roadmap](docs/plans/agent-protocol-roadmap.md) · Built on [Next.js](https://nextjs.org) and the [Model Context Protocol](https://modelcontextprotocol.io).
+Protocol **2.9.0** · [Changelog](CHANGELOG.md) · [Roadmap](docs/plans/agent-protocol-roadmap.md) · Built on [Next.js](https://nextjs.org) and the [Model Context Protocol](https://modelcontextprotocol.io).
 
 > This repo is also the implementation proof of the **AOD/ADD** methodology (AI-Oriented
 > Development / AI-Driven Development): its code and docs were produced by framing intent
@@ -46,6 +46,8 @@ Measured on the booking flow over real MCP HTTP, the composite uses **67 % fewer
 | Structured errors | `{ code, message, retryable, details, hint, suggestions, requestId, callId }` on every surface | [Protocol § 8](docs/protocol.md#8-errors) |
 | Safe retries (≥ 2.1.0) | `idempotencyKey` on every write: a retry never writes twice, across instances | [Protocol § 5](docs/protocol.md#5-execute) |
 | Dependent batches (≥ 2.2.0) | `{ "$ref": "0.data.slots[0].id" }` threads one call's result into the next | [Protocol § 5](docs/protocol.md#5-execute) |
+| Events (≥ 2.9.0) | MCP Events by polling: `reservation.created`, `reservation.cancelled`, `table.status_changed`, `task.assigned`, so agents stop re-reading lists to notice a change | [Protocol § 6b](docs/protocol.md#6b-events--290) |
+| Skill over MCP and untrusted text (≥ 2.9.0) | The agent skill served by the server (`skills/list`), and people's free text as `{ "untrusted": "…" }` on connections that ask (`?untrusted=wrap`) | [Protocol § 6a](docs/protocol.md#6a-text-people-wrote--untrusted---290) |
 | Intent search (≥ 2.8.0) | `search({ query: "refund a guest" })` ranks operations by the task; `describe_tool` adds side effects, next steps, the undo operation and example calls | [Protocol § 4](docs/protocol.md#4-discover) |
 | Paged lists (≥ 2.7.0) | Optional `limit`, `cursor` and `fields` on the 17 list operations; without them, the whole list as before | [Protocol § 5](docs/protocol.md#5-execute) |
 | Compact results (≥ 2.3.0) | `?format=compact` on the MCP URL: 16–40 % fewer tokens per flow | [Protocol § 6](docs/protocol.md#6-compact-text-results--230) |
