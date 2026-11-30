@@ -1,8 +1,9 @@
 // @vitest-environment node
 // Confirmation previews, tokens and dry-run (NavWebMcp 2.6.0): a destructive
 // call without approval answers CONFIRMATION_REQUIRED with a preview and a token
-// bound to (caller, operation, arguments, expiry), valid once. confirm: true
-// keeps working unless REQUIRE_CONFIRMATION_TOKEN=true. dryRun previews any
+// bound to (caller, operation, arguments, expiry), valid once. Since 3.0.0 an
+// agent's bare confirm: true is refused unless REQUIRE_CONFIRMATION_TOKEN=false
+// (a person in the UI is never affected). dryRun previews any
 // write at read cost and never writes. MCP clients that can elicit are asked
 // directly, and that approval is audited as "user-elicitation".
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
@@ -184,8 +185,9 @@ describe('token binding', () => {
   })
 })
 
-describe('confirm: true and REQUIRE_CONFIRMATION_TOKEN', () => {
-  it('by default confirm: true still runs (audited as asserted); a person in the UI as human', async () => {
+describe('confirm: true and REQUIRE_CONFIRMATION_TOKEN (tokens required by default since 3.0.0)', () => {
+  it('opted out (REQUIRE_CONFIRMATION_TOKEN=false): confirm: true runs (audited as asserted); a person in the UI as human', async () => {
+    process.env.REQUIRE_CONFIRMATION_TOKEN = 'false'
     const { execute } = await setup()
     const a = await myReservation()
     expect((await execute('cancelReservation', { reservationId: a, confirm: true }, agent(customerCtx)) as any).success).toBe(true)
@@ -195,8 +197,7 @@ describe('confirm: true and REQUIRE_CONFIRMATION_TOKEN', () => {
     expect(audited.at(-1)?.meta.approvedBy).toBe('human')
   })
 
-  it('enforced: an agent\'s bare confirm: true is refused with the preview and a token; people are not affected', async () => {
-    process.env.REQUIRE_CONFIRMATION_TOKEN = 'true'
+  it('by default: an agent\'s bare confirm: true is refused with the preview and a token; people are not affected', async () => {
     const { execute, store } = await setup()
     const id = await myReservation()
     const refused = await execute('cancelReservation', { reservationId: id, confirm: true }, agent(customerCtx)) as any
@@ -210,7 +211,6 @@ describe('confirm: true and REQUIRE_CONFIRMATION_TOKEN', () => {
   })
 
   it('a keyed retry of a call that already ran replays without asking again', async () => {
-    process.env.REQUIRE_CONFIRMATION_TOKEN = 'true'
     const { execute } = await setup()
     const id = await myReservation()
     const ask = await execute('cancelReservation', { reservationId: id }, agent(customerCtx)) as any

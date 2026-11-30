@@ -110,17 +110,20 @@ describe('skills over MCP', () => {
   })
 })
 
-describe('untrusted wrapping (opt-in)', () => {
+describe('untrusted wrapping (the default since 3.0.0)', () => {
   const PREFS = { name: 'getGuestPreferences', arguments: { guestId: 'g_001' } }
 
-  it('is off by default: free text stays a string', async () => {
-    await connect('support', 'u_carol', { loaded: ['getGuestPreferences'] })
+  it('?untrusted=plain opts out: free text stays a string, and tools/list says so', async () => {
+    await connect('support', 'u_carol', { url: 'http://localhost/api/mcp?untrusted=plain', loaded: ['getGuestPreferences'] })
     const r = await client.callTool(PREFS)
     expect(typeof (r.structuredContent as { preferences: { specialNotes: unknown } }).preferences.specialNotes).toBe('string')
+    const { tools } = await client.listTools()
+    const schema = tools.find((t) => t.name === 'getGuestPreferences')!.outputSchema as { properties: { preferences: { properties: { specialNotes: { type: string } } } } }
+    expect(schema.properties.preferences.properties.specialNotes.type).toBe('string')
   })
 
-  it('?untrusted=wrap wraps it in structuredContent and the text block, and tools/list says so', async () => {
-    await connect('support', 'u_carol', { url: 'http://localhost/api/mcp?untrusted=wrap', loaded: ['getGuestPreferences'] })
+  it('is on by default: free text is wrapped in structuredContent and the text block, and tools/list says so', async () => {
+    await connect('support', 'u_carol', { loaded: ['getGuestPreferences'] })
     const r = await client.callTool(PREFS)
     expect(r.isError).toBeFalsy()
     const notes = (r.structuredContent as { preferences: { specialNotes: unknown } }).preferences.specialNotes

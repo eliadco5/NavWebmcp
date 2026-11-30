@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:2.14.0:operations/search.output",
+  "$id": "urn:navwebmcp:spec:3.0.0:operations/search.output",
   "title": "search output (the success data)",
   "type": "object",
   "properties": {

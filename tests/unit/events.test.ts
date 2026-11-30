@@ -3,7 +3,7 @@
 // from a cursor, truncated past retention and maxAgeMs, RBAC at subscribe and
 // at delivery, stable eventIds, cursor binding, and the payloads' wrapped text.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { adminCtx, customerCtx, supportCtx } from '@/tests/helpers'
+import { adminCtx, customerCtx, supportCtx, executeApproved } from '@/tests/helpers'
 import type { OperationContext } from '@/lib/operations/types'
 
 const DATE = '2026-12-01'
@@ -218,11 +218,11 @@ describe('what emits', () => {
   it('cancelling (own or any) emits reservation.cancelled with what was removed', async () => {
     const { execute } = await setup()
     const id = await book(customerCtx, 'Gone', 3)
-    const events = await drain('reservation.cancelled', customerCtx, () => execute('cancelReservation', { reservationId: id, confirm: true }, customerCtx))
+    const events = await drain('reservation.cancelled', customerCtx, () => executeApproved(execute, 'cancelReservation', { reservationId: id }, customerCtx))
     expect(events).toHaveLength(1)
     expect(events[0].data).toEqual({ reservationId: id, partySize: 3, date: DATE, time: expect.any(String) })
     const id2 = await book(customerCtx, 'Gone too')
-    const byAdmin = await drain('reservation.cancelled', customerCtx, () => execute('cancelAnyReservation', { reservationId: id2, confirm: true }, adminCtx))
+    const byAdmin = await drain('reservation.cancelled', customerCtx, () => executeApproved(execute, 'cancelAnyReservation', { reservationId: id2 }, adminCtx))
     expect(byAdmin.map((e) => e.data.reservationId)).toEqual([id2])
   })
 
@@ -238,7 +238,7 @@ describe('what emits', () => {
     const seated = await drain('table.status_changed', supportCtx, () => execute('checkInGuest', { reservationId: 'res_003' }, supportCtx))
     expect(seated).toHaveLength(1)
     expect(seated[0].data).toMatchObject({ aspect: 'occupancy', status: 'occupied', reservationId: 'res_003' })
-    const left = await drain('table.status_changed', supportCtx, () => execute('checkOutGuest', { reservationId: 'res_003', confirm: true }, supportCtx))
+    const left = await drain('table.status_changed', supportCtx, () => executeApproved(execute, 'checkOutGuest', { reservationId: 'res_003' }, supportCtx))
     expect(left[0].data).toMatchObject({ tableId: seated[0].data.tableId, aspect: 'occupancy', status: 'available' })
     const cleaned = await drain('table.status_changed', supportCtx, () => execute('updateTableStatus', { tableId: 't_02', status: 'clean', updatedBy: 'staff_x' }, supportCtx))
     expect(cleaned[0].data).toEqual({ tableId: 't_02', aspect: 'cleaning', status: 'clean' })

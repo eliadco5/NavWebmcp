@@ -23,6 +23,28 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.0.0
+
+Safe by default. The two defaults parked through 2.x change; each has an opt-out, and
+nothing else on the wire changes.
+
+- **People's free text is wrapped by default on MCP.** Every `UntrustedText()` field
+  (`specialNotes`, `body`, `note`, …) arrives as `{ "untrusted": "..." }` in
+  `structuredContent` and the text block, and `tools/list` and `describe_tool` publish the
+  wrapped shape. **Breaking:** the field's type changes for clients that didn't opt in.
+  `?untrusted=plain` on the MCP URL, or `X-NavWebMcp-Untrusted: plain` (the header wins),
+  keeps plain strings. `?untrusted=wrap` is still accepted. `/api/call` and the UI keep
+  plain strings, and event payloads stay wrapped, as before.
+- **An agent's bare `confirm: true` is refused.** A destructive call needs the preview's
+  `confirmationToken` or the user's answer to MCP elicitation; `confirm: true` from an
+  agent answers `CONFIRMATION_REQUIRED` with the preview and a token, as a call without
+  approval does. **Breaking** for agents that self-approved. A person in the UI is not
+  affected, and the in-page WebMCP agent's `confirm: true` now opens the dialog.
+  `REQUIRE_CONFIRMATION_TOKEN=false` restores the 2.x behaviour, audited as `asserted`.
+- **Spec 3.0.0:** rule 9.2.1a (an agent's approval is the token or elicitation) and
+  10.3.1 (wrapped unless the connection opts out). The agent skill (revision 3.0.0) now
+  covers `>=2.0.0 <4.0.0` and marks what differs on 3.x.
+
 ## 2.14.0
 
 The specification, part 1 of Days 9–10. Additive: one new optional output field.

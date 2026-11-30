@@ -513,8 +513,8 @@ type Gate =
  *   1. a token the user approved through MCP elicitation (meta.elicitedTokens)
  *   2. a confirmationToken passed with the call: valid → run; anything else →
  *      CONFIRMATION_STALE with a fresh preview and token
- *   3. confirm: true: a person in the UI always; anyone else unless
- *      REQUIRE_CONFIRMATION_TOKEN=true
+ *   3. confirm: true: a person in the UI always; anyone else only when the
+ *      server opts out with REQUIRE_CONFIRMATION_TOKEN=false (3.0.0)
  *   4. otherwise CONFIRMATION_REQUIRED with the preview and a token
  * If the preview itself fails (NOT_FOUND, say), that failure is the answer.
  */

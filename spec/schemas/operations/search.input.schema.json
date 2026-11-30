@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:2.14.0:operations/search.input",
+  "$id": "urn:navwebmcp:spec:3.0.0:operations/search.input",
   "title": "search input",
   "type": "object",
   "properties": {

@@ -155,10 +155,9 @@ export class AgentBridge {
     // with a preview and a token; the dialog shows the preview, and an approval
     // re-sends the call with that token, which approves exactly these arguments.
     //
-    // An agent that self-declares confirm: true is trusted as before, unless the
-    // server requires tokens (REQUIRE_CONFIRMATION_TOKEN); then its call comes
-    // back CONFIRMATION_REQUIRED and the user is asked here. A genuinely
-    // autonomous in-page agent never hangs on a dialog nobody asked for.
+    // An agent's self-declared confirm: true is not enough (3.0.0): the call
+    // comes back CONFIRMATION_REQUIRED and the user is asked here. Only a server
+    // that opts out (REQUIRE_CONFIRMATION_TOKEN=false) trusts it as before.
     let result = await this.dispatch(reg, args, ctx, signal);
     const asked = reg.requiresConfirmation ? confirmationAsked(result) : undefined;
     if (asked) {
