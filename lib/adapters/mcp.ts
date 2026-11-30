@@ -11,7 +11,8 @@ import { z } from "zod";
 import { registry } from "@/lib/operations";
 import { auditLog } from "@/lib/auditlog";
 import { fail } from "@/lib/result";
-import { canAccess, type Access, type TokenScope } from "@/lib/scope";
+import { accessOf, canAccess, type Access, type TokenScope } from "@/lib/scope";
+import type { Principal } from "@/lib/access/types";
 import { getLoaded } from "@/lib/loadedTools";
 import { flushCurrentSharedState } from "@/lib/shared-state";
 import { inputObject, outputObject, toJsonSchema } from "@/lib/schema";
@@ -28,7 +29,7 @@ import { creditCost } from "@/lib/credits/policy";
 import { isIdempotentOp } from "@/lib/idempotency/port";
 import { noteAgentSoftware } from "@/lib/management/sessions";
 // Also turns on the SOC2 audit trail for every call execute() runs.
-import { auditOperation } from "@/lib/audit";
+import { auditOperation, idpOf } from "@/lib/audit";
 // ...and usage metrics / OpenTelemetry export.
 import { observeCall } from "@/lib/telemetry";
 // ...and the management service behind the admin.* operations.
@@ -141,6 +142,8 @@ interface McpContext {
   untrusted?: UntrustedMode;
   /** The bearer token's scope (2.10.0): tools/list only lists what it allows. */
   scope?: TokenScope;
+  /** The IdP principal's grants and denies (2.11.0), for tools/list too. */
+  principal?: Principal;
 }
 
 // Per-request ALS holding the caller's role and bearer token.
@@ -161,13 +164,18 @@ export function withMcpAuthRole(
   handler: (req: Request) => Promise<Response>,
   getRole: (req: Request) => Role | undefined,
   getToken: (req: Request) => string | undefined,
-  getScope: (req: Request) => TokenScope | undefined = () => undefined
+  getScope: (req: Request) => TokenScope | undefined = () => undefined,
+  getPrincipal: (req: Request) => Principal | undefined = () => undefined
 ): (req: Request) => Promise<Response> {
   return (req: Request) => {
     const role = getRole(req) ?? ("customer" as Role);
     const token = getToken(req) ?? "";
     const scope = getScope(req);
-    return mcpContext.run({ role, token, ...(scope && { scope }), format: formatFromRequest(req), untrusted: untrustedFromRequest(req) }, () => handler(req));
+    const principal = getPrincipal(req);
+    return mcpContext.run({
+      role, token, ...(scope && { scope }), ...(principal && { principal }),
+      format: formatFromRequest(req), untrusted: untrustedFromRequest(req),
+    }, () => handler(req));
   };
 }
 
@@ -350,7 +358,7 @@ export function wrapOutput(op: AnyOp, input: Record<string, unknown>, data: unkn
 export function registerMcpTools(server: McpServer) {
   const ctx = mcpContext.getStore();
   const callerRole: Role = ctx?.role ?? "customer";
-  const callerAccess: Access = ctx?.scope ? { role: callerRole, scope: ctx.scope } : callerRole;
+  const callerAccess: Access = accessOf({ role: callerRole, scope: ctx?.scope, principal: ctx?.principal });
   const token: string = ctx?.token ?? "";
   const connectionFormat: TextFormat = ctx?.format ?? "pretty";
   const untrusted: UntrustedMode = ctx?.untrusted ?? "plain";
@@ -397,6 +405,7 @@ export function registerMcpTools(server: McpServer) {
           const userId = authInfo?.extra?.userId as string | undefined;
           const role = authInfo?.extra?.role as Role | undefined;
           const scope = authInfo?.extra?.scope as TokenScope | undefined;
+          const principal = authInfo?.extra?.principal as Principal | undefined;
           const elicitation = elicitationAnswer(sdkCtx?.mcpReq);
           const meta: CallMeta = {
             ...mcpRequestMeta(sdkCtx?.http?.req?.headers),
@@ -442,6 +451,7 @@ export function registerMcpTools(server: McpServer) {
               name: client?.name,
               version: client?.version,
             },
+            ...idpOf(principal),
           };
           const bearerToken: string = authInfo?.token ?? "";
           // execute() re-checks the role on every call (defense-in-depth on
@@ -449,7 +459,7 @@ export function registerMcpTools(server: McpServer) {
           const { result, credits } = await executeDetailed(
             op.name,
             input,
-            { userId, role, token: bearerToken, ...(scope && { scope }), actor, meta }
+            { userId, role, token: bearerToken, ...(scope && { scope }), ...(principal && { principal }), actor, meta }
           );
           // A client that can elicit gets the approval question asked of its user
           // directly, instead of a CONFIRMATION_REQUIRED for the model to relay.

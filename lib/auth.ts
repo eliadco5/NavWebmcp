@@ -1,4 +1,5 @@
 import { SESSION_COOKIE } from "@/lib/constants";
+import type { Principal } from "@/lib/access/types";
 
 // Crypto-dependent exports (sessions, agent tokens, MCP_RESOURCE) live in
 // lib/auth-tokens.ts, not here — see that file's header comment for why. This
@@ -27,6 +28,9 @@ export interface User {
   username: string;
   displayName: string;
   role: Role;
+  /** Set for a person who signed in through the IdP (2.11.0): the per-operation
+   *  grants and denies on top of `role`, and their IdP identity. */
+  principal?: Principal;
 }
 
 // Seeded demo users. Passwords are plaintext — intentional for an in-memory demo only.

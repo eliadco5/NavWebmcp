@@ -7,6 +7,7 @@ import {
 } from "@/lib/confirmation/port";
 import { installList, type ListInfo, type ListSpec } from "./paging";
 import type { TokenScope } from "@/lib/scope";
+import type { IdpIdentity, Principal } from "@/lib/access/types";
 import { REASON_FIELD, ReasonSchema, markReasonInjected } from "@/lib/reason";
 
 export type { Role };
@@ -41,6 +42,10 @@ export interface Actor {
   /** The human sign-in session behind this call (lib/management/sessions.ts). */
   sessionId?: string;
   agent?: AgentIdentity;
+  /** For a person who signed in through the IdP (2.11.0): who they are there,
+   *  and the groups and per-operation grants and denies in force for this call,
+   *  so the audit trail ties every action to the organisation's identity. */
+  idp?: IdpIdentity & { grants?: string[]; denies?: string[] };
 }
 
 export interface CallMeta {
@@ -97,6 +102,10 @@ export interface OperationContext {
    *  and unscoped tokens. Nested calls inherit it with the rest of the context,
    *  so a composite or invoke can't reach past it. */
   scope?: TokenScope;
+  /** Who is calling once signed in (2.11.0): per-operation grants and denies
+   *  on top of `role`, and the IdP identity in idp mode. Absent for the
+   *  built-in users, whose access is the role alone. Inherited by nested calls. */
+  principal?: Principal;
   /** Filled by execute() when the caller didn't supply one (tests, scripts). */
   actor?: Actor;
   meta?: CallMeta;

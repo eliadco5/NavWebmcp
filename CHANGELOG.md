@@ -23,6 +23,43 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 2.11.0
+
+Organisation sign-in, part 1 of Day 8b. Additive: `AUTH_MODE=local` (the default)
+behaves exactly as before.
+
+- **`AUTH_MODE=idp`: sign in with the organisation's IdP**, by OIDC (authorization code
+  with PKCE, state and nonce, through `openid-client`) or SAML 2.0 (signed assertions,
+  through `@node-saml/node-saml`), or both. Routes: `/api/auth/oidc/start` and
+  `/callback`, `/api/auth/saml/start`, `/acs` and `/metadata`. The login page offers the
+  configured ones; password sign-in (`SSO_REQUIRED`) and the role switcher are off.
+- **Groups decide what a person may do.** `IDP_ROLE_MAP` maps groups to the three roles
+  (the highest wins; no mapped group means no access), and `IDP_PERMISSION_MAP` grants or
+  denies single operations on top (a deny always wins; the always-on tools can't be
+  denied). Every RBAC point (`execute()`, `tools/list`, `explore`, `search`,
+  `describe_tool`, `load_tools`, `getCapabilities`, token scopes) uses the result, so
+  `capabilityHash` is per access set.
+- **Re-resolved on every request.** Tokens and cookies carry identity, not permissions.
+  `IDP_PERMISSIONS_SOURCE=claims` (default) uses the groups of the last sign-in;
+  `platform` asks the organisation's permissions service (`IDP_PERMISSIONS_URL`, cached
+  `IDP_PERMISSIONS_CACHE_SECONDS`, default 60). A person it reports gone has every session
+  and agent client revoked; an unreachable service refuses the call with
+  `UNAUTHENTICATED` (`retryable: true`), never wider access.
+- **`getContext`** returns `signIn: { mode: "idp", protocol, issuer, groups, grants?,
+  denies? }` for an SSO user.
+- **Audit:** every event of an SSO user carries `actor.idp` (protocol, issuer, subject,
+  email, groups, grants, denies); sign-ins record the protocol, refusals why.
+- SAML hardening: the IdP's POST carries a signed, expiring RelayState instead of a
+  cookie; each assertion is accepted once across instances (Redis `SET NX`); every value
+  of a multi-valued attribute is read from the signed assertion (Keycloak sends one
+  `<Attribute>` per group).
+- `npm run test:idp` (`scripts/e2e-idp.mjs`): a real Keycloak in Docker
+  (`docker compose --profile idp`, realm in `scripts/keycloak/`), signed in through its
+  own login page by OIDC and SAML.
+
+Next in Day 8b: our own OAuth authorization server with refresh tokens (2.12.0), then
+Enterprise-Managed Authorization (2.13.0).
+
 ## 2.10.0
 
 Least-privilege agent tokens. Additive: a token without a scope behaves exactly as before.

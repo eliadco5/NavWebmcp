@@ -25,6 +25,8 @@ interface AuthUser {
   username: string;
   displayName: string;
   role: string;
+  /** "idp" when signed in through the organisation's SSO (2.11.0). */
+  signIn?: "idp";
 }
 
 export async function serverCall(

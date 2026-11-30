@@ -35,6 +35,26 @@ Every environment variable the app reads. All are optional: with none set, the a
 | `MCP_RESOURCE_URL` | `https://$VERCEL_PROJECT_PRODUCTION_URL/api/mcp`, else `http://localhost:3000/api/mcp` | The audience agent tokens are bound to (RFC 8707). Must match the URL agents connect to |
 | `DEMO_MODE` | unset | See [Demo mode](#demo-mode) |
 
+**Organisation sign-in** (2.11.0). With `AUTH_MODE=idp`, people sign in with the organisation's IdP and there are no app passwords or role switcher. Configure OIDC, SAML or both; the login page offers whichever is set.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `AUTH_MODE` | `local` | `local`: the built-in users and passwords, as before. `idp`: SSO sign-in |
+| `APP_BASE_URL` | the request's host | This app's public origin, for the OIDC callback and SAML ACS URLs |
+| `IDP_ISSUER`, `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | unset | OIDC: the issuer (discovery), and this app's client. Register `<APP_BASE_URL>/api/auth/oidc/callback` as the redirect URI |
+| `IDP_SCOPES` | `openid email profile` | Scopes asked for at sign-in |
+| `IDP_ROLES_CLAIM` | `groups` | The ID token (or userinfo) claim holding the person's groups |
+| `IDP_ALLOW_HTTP` | off | Allow a plain-http issuer other than localhost (never in production) |
+| `SAML_ENTRY_POINT`, `SAML_IDP_CERT` | unset | SAML: the IdP's single sign-on URL, and its signing certificate (PEM or base64; several separated by commas). Assertions must be signed |
+| `SAML_IDP_ISSUER` | `SAML_ENTRY_POINT` | The IdP's entity id, recorded as the identity's issuer |
+| `SAML_SP_ENTITY_ID` | `<APP_BASE_URL>/api/auth/saml/metadata` | This app's entity id. Its metadata (with the ACS URL `/api/auth/saml/acs`) is served at `/api/auth/saml/metadata` |
+| `SAML_GROUPS_ATTRIBUTE`, `SAML_EMAIL_ATTRIBUTE` | `groups`, `email` | Assertion attributes holding the groups and the email |
+| `IDP_ROLE_MAP` | `{}` | Group → role, e.g. `{"hotel-front-desk":"support","hotel-managers":"admin"}`. Several groups give the highest role; none mapped means no access |
+| `IDP_PERMISSION_MAP` | `{}` | Group → per-operation `grant` and `deny` lists, e.g. `{"finance-readers":{"grant":["listPayments"]},"contractors":{"deny":["issueRefund"]}}`. A deny always wins |
+| `IDP_PERMISSIONS_SOURCE` | `claims` | `claims`: the groups the IdP sent at the last sign-in. `platform`: ask `IDP_PERMISSIONS_URL` on every request (cached) |
+| `IDP_PERMISSIONS_URL`, `IDP_PERMISSIONS_TOKEN` | unset | The organisation's permissions service and its bearer token: `GET ?issuer=&subject=&email=` → `{ active, groups }` or `{ active, role, grants, denies }`; 404 or `active: false` deprovisions the person |
+| `IDP_PERMISSIONS_CACHE_SECONDS`, `IDP_PERMISSIONS_TIMEOUT_MS` | `60`, `2000` | How long an answer is reused, and how long to wait for one. Unreachable: the call is refused as retryable, never widened |
+
 **Shared state.**
 
 | Variable | Default | What it does |

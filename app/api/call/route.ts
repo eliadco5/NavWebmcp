@@ -4,6 +4,7 @@ import "@/lib/operations"; // populates the registry
 import { executeDetailed, requestMeta } from "@/lib/operations/execute";
 import type { ExecuteStage } from "@/lib/operations/execute";
 import { authenticateSession, requestInfo } from "@/lib/management/auth";
+import { idpOf } from "@/lib/audit";
 import { withSharedState } from "@/lib/shared-state";
 // Installs the UI relay for ui_* ops reached through invoke (lib/ui-relay/port.ts).
 import "@/lib/ui-relay/store";
@@ -52,10 +53,15 @@ function creditHeaders(c: CreditInfo | undefined): Record<string, string> {
 // and so does the request gate: a caller can only hold a few places in this
 // instance's queue (lib/credits/gate.ts). Only executing the call is locked.
 export async function POST(req: NextRequest) {
-  const { user, sid } = await authenticateSession(await cookies(), requestInfo(req.headers));
+  const auth = await authenticateSession(await cookies(), requestInfo(req.headers));
+  const { user, sid } = auth;
   if (!user) {
+    // 2.11.0: an IdP user's permissions platform being down is worth a retry.
+    if (auth.reason === "UNAVAILABLE") {
+      return Response.json(fail("UNAUTHENTICATED", auth.message ?? "Permissions unavailable; retry.", { retryable: true }), { status: 503, headers: { "Retry-After": "5" } });
+    }
     return Response.json(
-      fail("UNAUTHENTICATED", "Login required."),
+      fail("UNAUTHENTICATED", auth.message ?? "Login required."),
       { status: 401 }
     );
   }
@@ -107,8 +113,9 @@ const runLocked = withSharedState(async function runLocked(
         sessionId: sid,
         // One in-page agent per browser session.
         agent: { clientId: `webmcp-${sid}`, name: agentName, sessionId: sid },
+        ...idpOf(user.principal),
       }
-    : { type: "human", userId: user.id, role: user.role, assurance: "asserted", sessionId: sid };
+    : { type: "human", userId: user.id, role: user.role, assurance: "asserted", sessionId: sid, ...idpOf(user.principal) };
 
   const requested = Number(req.headers.get(CREDIT_HEADERS.request));
   const meta = {
@@ -119,7 +126,7 @@ const runLocked = withSharedState(async function runLocked(
   const { result, stage, credits } = await executeDetailed(
     typeof name === "string" ? name : "",
     params && typeof params === "object" ? (params as Record<string, unknown>) : {},
-    { userId: user.id, role: user.role, token: "", actor, meta }
+    { userId: user.id, role: user.role, token: "", ...(user.principal && { principal: user.principal }), actor, meta }
   );
 
   // Only gate failures change the HTTP status, as before; a handler's own

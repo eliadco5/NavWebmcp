@@ -12,6 +12,7 @@ import {
 import type { User } from "@/lib/auth";
 import { endRecord, getEnd, recordClient, recordSession, revokeRecord, touch } from "./sessions";
 import { auditAuth, humanActor } from "@/lib/audit";
+import { resolveUser, type ResolveFailure } from "@/lib/access/resolve";
 
 type CookieStore = Parameters<typeof getOrProvisionUser>[0] & {
   delete?(name: string): void;
@@ -32,7 +33,16 @@ export function requestInfo(headers?: Headers): RequestInfo {
 
 export type SessionAuth =
   | { user: User; sid: string; provisioned: boolean }
-  | { user: null; sid?: undefined; provisioned: false; reason: "NO_SESSION" | "SESSION_ENDED" };
+  | {
+      user: null;
+      sid?: undefined;
+      provisioned: false;
+      /** NO_ACCESS / DEPROVISIONED / UNAVAILABLE (2.11.0): an IdP user whose
+       *  organisation gives them no access now, removed them, or whose
+       *  permissions platform can't be reached (retry; never wider access). */
+      reason: "NO_SESSION" | "SESSION_ENDED" | ResolveFailure;
+      message?: string;
+    };
 
 /**
  * The cookie-session counterpart of getOrProvisionUser(), plus: a session that
@@ -40,7 +50,9 @@ export type SessionAuth =
  * still validly signed, and its cookie is cleared.
  */
 export async function authenticateSession(cookieStore: CookieStore, info: RequestInfo = {}): Promise<SessionAuth> {
-  const { user, provisioned, sid } = getOrProvisionUser(cookieStore);
+  const provisionedUser = getOrProvisionUser(cookieStore);
+  const { provisioned, sid } = provisionedUser;
+  let { user } = provisionedUser;
   if (!user || !sid) return { user: null, provisioned: false, reason: "NO_SESSION" };
 
   const end = provisioned ? null : await getEnd(sid);
@@ -60,6 +72,14 @@ export async function authenticateSession(cookieStore: CookieStore, info: Reques
     }
     return { user: null, provisioned: false, reason: "SESSION_ENDED" };
   }
+
+  // 2.11.0: an IdP user's role and grants are worked out again on every request.
+  const resolved = await resolveUser(user);
+  if (!resolved.ok) {
+    if (resolved.reason !== "UNAVAILABLE") cookieStore.delete?.(SESSION_COOKIE);
+    return { user: null, provisioned: false, reason: resolved.reason, message: resolved.message };
+  }
+  user = resolved.user;
 
   if (await touch(sid, info)) {
     await recordSession({
@@ -124,6 +144,24 @@ export async function authenticateAgentToken(
     });
     return null;
   }
+
+  // 2.11.0: an IdP user's role and grants come from their organisation now,
+  // not from when the token was minted.
+  const resolved = await resolveUser(claims.user);
+  if (!resolved.ok) {
+    if (resolved.reason === "UNAVAILABLE") return { ...claims, unavailable: resolved.message };
+    await auditAuth({
+      action: "auth.agent_token_rejected",
+      outcome: "denied",
+      errorCode: resolved.reason,
+      actor: { type: "agent", userId: claims.user.id, role: claims.user.role, assurance: "verified", sessionId: claims.sid, agent: { clientId: claims.clientId } },
+      channel: "mcp",
+      ...seen,
+      target: { type: "agentClient", id: claims.clientId },
+    });
+    return null;
+  }
+  claims.user = resolved.user;
 
   if (await touch(claims.clientId, seen)) {
     await recordClient({

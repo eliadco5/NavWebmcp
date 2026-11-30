@@ -8,7 +8,7 @@ import { getClient, listClients, recordClient } from "@/lib/management/sessions"
 import { auditAuth, humanActor } from "@/lib/audit";
 import { registry } from "@/lib/operations"; // populated registry, to check scopes against
 import { MODULE_DEFS } from "@/lib/modules";
-import { TOKEN_TTL_S, TokenScopeSchema, checkScope, normaliseScope } from "@/lib/scope";
+import { TOKEN_TTL_S, TokenScopeSchema, accessOf, checkScope, normaliseScope } from "@/lib/scope";
 
 // Self-service agent connections for the signed-in user:
 //   GET    → the caller's own agent clients, with last-seen / revoked state
@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
   }
   const scope = normaliseScope(parsed.data.scope);
   if (scope) {
-    const problems = checkScope(scope, user.role, registry, MODULE_DEFS.map((m) => m.path));
+    const problems = checkScope(scope, accessOf({ role: user.role, principal: user.principal }), registry, MODULE_DEFS.map((m) => m.path));
     if (problems.length) return invalid(problems.map((p) => `${p.path}: ${p.message}`).join("; "), problems);
   }
   const expiresIn = parsed.data.expiresIn;

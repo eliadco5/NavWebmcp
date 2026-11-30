@@ -3,11 +3,19 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-export function LoginForm() {
+interface LoginFormProps {
+  /** "idp" (2.11.0): people sign in with the organisation's SSO, no passwords. */
+  mode?: "local" | "idp";
+  sso?: { oidc: boolean; saml: boolean };
+  /** A sign-in error to show, from an SSO round trip. */
+  error?: string;
+}
+
+export function LoginForm({ mode = "local", sso = { oidc: false, saml: false }, error: initialError }: LoginFormProps) {
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError ?? null);
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -40,6 +48,24 @@ export function LoginForm() {
         Sign in to book and manage reservations.
       </p>
 
+      {mode === "idp" ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {sso.oidc && (
+            <a href="/api/auth/oidc/start" className="sso-button" data-sso="oidc"
+              style={{ display: "block", textAlign: "center", padding: "10px 16px", borderRadius: 6, background: "#4f46e5", color: "#fff", textDecoration: "none", fontSize: 14 }}>
+              Sign in with your organisation
+            </a>
+          )}
+          {sso.saml && (
+            <a href="/api/auth/saml/start" className="sso-button" data-sso="saml"
+              style={{ display: "block", textAlign: "center", padding: "10px 16px", borderRadius: 6, background: sso.oidc ? "#f3f4f6" : "#4f46e5", color: sso.oidc ? "#374151" : "#fff", textDecoration: "none", fontSize: 14 }}>
+              {sso.oidc ? "Sign in with SAML" : "Sign in with your organisation"}
+            </a>
+          )}
+          {!sso.oidc && !sso.saml && <p style={{ fontSize: 13, color: "#b91c1c" }}>Single sign-on isn&apos;t configured on this server.</p>}
+          {error && <p role="alert" style={{ fontSize: 13, color: "#b91c1c" }}>{error}</p>}
+        </div>
+      ) : (
       <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <div>
           <label style={{ fontSize: 13, color: "#374151", display: "block", marginBottom: 4 }}>
@@ -74,6 +100,7 @@ export function LoginForm() {
           {loading ? "Signing in…" : "Sign in"}
         </button>
       </form>
+      )}
     </div>
   );
 }

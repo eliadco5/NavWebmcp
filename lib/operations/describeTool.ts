@@ -1,10 +1,9 @@
 import { z } from "zod";
 import { defineOperation } from "./types";
 import { ok } from "@/lib/result";
-import { roleSatisfies } from "@/lib/auth";
 import { getOpByName } from "./dispatch";
 import { suggestOpNames } from "./execute";
-import { accessOf, roleOf, scopeOf, scopeRefusal, type Access } from "@/lib/scope";
+import { accessOf, principalRefusal, scopeOf, scopeRefusal, type Access } from "@/lib/scope";
 import { inputObject, outputObject, toJsonSchema } from "@/lib/schema";
 import { ShortText, DescribedToolSchema } from "./schemas";
 import { creditCost } from "@/lib/credits/policy";
@@ -33,8 +32,8 @@ function describeOne(name: string, access: Access, examples?: Record<string, Exa
     const suggestions = suggestOpNames(name, access);
     return { name, error: "UNKNOWN_TOOL", message: `No operation named '${name}'.`, ...(suggestions.length > 0 ? { suggestions } : {}) };
   }
-  const role = roleOf(access);
-  if (!roleSatisfies(role, op.roles)) return { name, error: "FORBIDDEN", message: `Role '${role}' cannot access '${name}'.` };
+  const denied = principalRefusal(access, op);
+  if (denied) return { name, error: "FORBIDDEN", message: denied };
   const outOfScope = scopeRefusal(scopeOf(access), op);
   if (outOfScope) return { name, error: "FORBIDDEN", message: outOfScope.message };
   const out = wrap ? wrappedShape(op.outputSchema) : op.outputSchema;

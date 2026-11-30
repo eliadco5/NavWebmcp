@@ -6,9 +6,17 @@ import { requestInfo, startSession } from "@/lib/management/auth";
 import { auditAuth, humanActor } from "@/lib/audit";
 import { loginBlockedFor, noteLoginFailure } from "@/lib/login-throttle";
 import { readJsonCapped } from "@/lib/http-limits";
+import { authMode } from "@/lib/access/config";
 
 export async function POST(req: NextRequest) {
   const info = requestInfo(req.headers);
+  // 2.11.0: with an IdP, people sign in through it; there are no app passwords.
+  if (authMode() === "idp") {
+    return Response.json(
+      { success: false, error: { code: "SSO_REQUIRED", message: "Sign in with your organisation's single sign-on.", retryable: false } },
+      { status: 403 }
+    );
+  }
   const body = await readJsonCapped(req, 4096);
   if (body instanceof Response) return body;
   const { username: rawUser, password } = (body ?? {}) as { username?: unknown; password?: unknown };

@@ -155,7 +155,7 @@ export function AppShell() {
                 Sign out
               </button>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {user?.signIn !== "idp" && <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               {ROLES.map((r) => (
                 <button
                   key={r}
@@ -172,7 +172,7 @@ export function AppShell() {
                 </button>
               ))}
               <span style={{ fontSize: 10, color: "#9ca3af", marginLeft: 4 }}>demo mode</span>
-            </div>
+            </div>}
           </div>
         )}
       </div>

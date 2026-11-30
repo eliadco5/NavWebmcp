@@ -5,6 +5,7 @@ import { z } from "zod";
 import { SESSION_COOKIE } from "@/lib/auth";
 import { createSession, issueToken, COOKIE_OPTS } from "@/lib/auth-tokens";
 import { authenticateSession, requestInfo } from "@/lib/management/auth";
+import { authMode } from "@/lib/access/config";
 import { auditAuth, humanActor } from "@/lib/audit";
 
 // Deliberately unauthenticated privilege escalation. This exists solely so a judge
@@ -19,7 +20,8 @@ export const dynamic = "force-dynamic";
 const Body = z.object({ role: z.enum(["customer", "support", "admin"]) });
 
 export async function POST(req: NextRequest) {
-  if (process.env.DEMO_MODE === "false") {
+  // 2.11.0: with an IdP, the organisation decides the role; nobody switches it.
+  if (process.env.DEMO_MODE === "false" || authMode() === "idp") {
     return Response.json(
       { success: false, error: { code: "FORBIDDEN", message: "Role switching is disabled." } },
       { status: 403 }

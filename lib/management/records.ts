@@ -20,7 +20,7 @@ const TTL_SECONDS = 90 * 24 * 60 * 60;
  * instance can't overwrite the revocation with a stale copy.
  * Session ids start "s_" and client ids "c_", so they share those hashes.
  */
-export type RecordKind = "sessions" | "clients" | "ended" | "seen" | "software";
+export type RecordKind = "sessions" | "clients" | "ended" | "seen" | "software" | "idpUsers";
 
 function keyFor(kind: RecordKind): string {
   return `webmcp:mgmt:${NAMESPACE}:${kind}`;

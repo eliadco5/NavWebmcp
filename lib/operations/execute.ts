@@ -1,7 +1,6 @@
 import { fail, invalidInput } from "@/lib/result";
 import { inputObject, checkOutput } from "@/lib/schema";
 import type { Result } from "@/lib/result";
-import { roleSatisfies } from "@/lib/auth";
 import { auditLog } from "@/lib/auditlog";
 import { auditRecorder } from "@/lib/audit/port";
 import { telemetryObserver } from "@/lib/telemetry/port";
@@ -22,7 +21,7 @@ import {
   isIdempotentOp, scopeKey, sha256Hex, type IdempotencyRecord,
 } from "@/lib/idempotency/port";
 import { captureEvents } from "@/lib/events/port";
-import { canAccess, scopeRefusal, type Access } from "@/lib/scope";
+import { accessOf, canAccess, principalRefusal, scopeRefusal, type Access } from "@/lib/scope";
 import { REASON_FIELD, hasInjectedReason, reasonOf } from "@/lib/reason";
 import { CALL_WINDOW_MS, callCounter, callWindow } from "@/lib/call-limit/port";
 
@@ -262,10 +261,12 @@ export async function executeDetailed(
   let idem: { scope: string; token: string } | undefined;
   try {
     if (!op) {
-      return finish("lookup", fail("UNKNOWN_TOOL", `No operation named '${name}'.`, { suggestions: suggestOpNames(name, { role: actor.role, scope: ctx.scope }) }));
+      return finish("lookup", fail("UNKNOWN_TOOL", `No operation named '${name}'.`, { suggestions: suggestOpNames(name, accessOf({ ...ctx, role: actor.role })) }));
     }
-    if (!roleSatisfies(actor.role, op.roles)) {
-      return finish("rbac", fail("FORBIDDEN", `Role '${actor.role}' is not permitted to call '${name}'.`));
+    // RBAC: the role, plus the principal's per-operation grants and denies (2.11.0).
+    const denied = principalRefusal(accessOf({ ...ctx, role: actor.role, scope: undefined }), op);
+    if (denied) {
+      return finish("rbac", fail("FORBIDDEN", denied));
     }
     // 2.10.0: the agent token's scope, after the role (it can only narrow it).
     // Nested calls inherit ctx.scope, so invoke and composites are held to it too.

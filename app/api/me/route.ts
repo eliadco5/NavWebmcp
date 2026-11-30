@@ -21,7 +21,11 @@ export async function GET(req: Request) {
   const agentToken = issueToken(user, { sid });
   return Response.json({
     success: true,
-    user: { id: user.id, username: user.username, displayName: user.displayName, role: user.role },
+    user: {
+      id: user.id, username: user.username, displayName: user.displayName, role: user.role,
+      // 2.11.0: signed in through the organisation's IdP (no role switcher).
+      ...(user.principal?.source === "idp" && { signIn: "idp" as const }),
+    },
     agentToken,
   });
 }

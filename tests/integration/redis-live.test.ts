@@ -189,4 +189,15 @@ describe.skipIf(!URL)('against a real Redis', () => {
     expect(ttl).toBeGreaterThan(0)
     expect(ttl).toBeLessThanOrEqual(CALL_WINDOW_MS + 60_000)
   })
+
+  it('SAML: an assertion is accepted once across "instances"; an IdP user record reads back', async () => {
+    const { firstUse } = await import('@/lib/access/saml')
+    expect(await firstUse('_assertion-live-1')).toBe(true)
+    globalThis.__samlSeen = undefined // another instance
+    expect(await firstUse('_assertion-live-1')).toBe(false)
+    const { upsertIdpUser, getIdpUser } = await import('@/lib/access/idp-users')
+    const u = await upsertIdpUser({ protocol: 'oidc', issuer: 'https://idp.live', subject: 'live-1', displayName: 'Live', groups: ['g1'] })
+    globalThis.__mgmtRecords = undefined
+    expect((await getIdpUser(u.userId))?.groups).toEqual(['g1'])
+  })
 })

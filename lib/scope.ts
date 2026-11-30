@@ -44,12 +44,23 @@ export type TokenLimits = z.infer<typeof TokenLimitsSchema>;
 export const TOKEN_TTL_S = { min: 15 * 60, max: 8 * 60 * 60 } as const;
 
 /** Who is looking: a role alone (a person, or an unscoped token), or a role
- *  narrowed by a token scope. Every discovery helper accepts either. */
-export type Access = Role | { role: Role; scope?: TokenScope };
+ *  with per-operation grants and denies (an IdP principal, 2.11.0) and narrowed
+ *  by a token scope (2.10.0). Every discovery helper accepts either. */
+export type Access =
+  | Role
+  | { role: Role; scope?: TokenScope; grants?: readonly string[]; denies?: readonly string[] };
 
-/** The Access of an operation context (its role and token scope). */
-export function accessOf(ctx: { role: Role; scope?: TokenScope }): Access {
-  return ctx.scope ? { role: ctx.role, scope: ctx.scope } : ctx.role;
+/** The Access of an operation context: its role, its principal's grants and
+ *  denies, and its token scope. A plain role when there are none. */
+export function accessOf(ctx: {
+  role: Role;
+  scope?: TokenScope;
+  principal?: { grants?: readonly string[]; denies?: readonly string[] };
+}): Access {
+  const grants = ctx.principal?.grants?.length ? ctx.principal.grants : undefined;
+  const denies = ctx.principal?.denies?.length ? ctx.principal.denies : undefined;
+  if (!ctx.scope && !grants && !denies) return ctx.role;
+  return { role: ctx.role, ...(ctx.scope && { scope: ctx.scope }), ...(grants && { grants }), ...(denies && { denies }) };
 }
 
 export function roleOf(access: Access): Role {
@@ -96,9 +107,23 @@ export function scopeRefusal(scope: TokenScope | undefined, op: AnyOp): ScopeRef
   return null;
 }
 
-/** May `access` see and call `op`: its role, then its token scope. */
+/** Why the principal (role, grants, denies) may not call `op`, or null when it
+ *  may. A deny wins over a grant and over the role; a grant adds an operation
+ *  the role doesn't have. The always-on tools can't be denied: they are how an
+ *  agent finds out what it may do. */
+export function principalRefusal(access: Access, op: AnyOp): string | null {
+  const role = roleOf(access);
+  if (typeof access !== "string" && !op.alwaysOn && access.denies?.includes(op.name)) {
+    return `'${op.name}' is not permitted for this user (denied by the organisation's access policy).`;
+  }
+  if (roleSatisfies(role, op.roles)) return null;
+  if (typeof access !== "string" && access.grants?.includes(op.name)) return null;
+  return `Role '${role}' is not permitted to call '${op.name}'.`;
+}
+
+/** May `access` see and call `op`: its principal, then its token scope. */
 export function canAccess(access: Access, op: AnyOp): boolean {
-  return roleSatisfies(roleOf(access), op.roles) && !scopeRefusal(scopeOf(access), op);
+  return !principalRefusal(access, op) && !scopeRefusal(scopeOf(access), op);
 }
 
 /** True when `access` may use at least one operation under one of `modules`
@@ -141,22 +166,24 @@ export function normaliseScope(scope: TokenScope | undefined): TokenScope | unde
  *  operation the role can't call is an error rather than silently ignored. */
 export function checkScope(
   scope: TokenScope,
-  role: Role,
+  who: Access,
   ops: readonly AnyOp[],
   modulePaths: readonly string[]
 ): { path: string; message: string }[] {
   const problems: { path: string; message: string }[] = [];
+  const role = roleOf(who);
+  const allowed = (op: AnyOp) => !principalRefusal(typeof who === "string" ? who : { ...who, scope: undefined }, op);
   scope.modules?.forEach((p, i) => {
     const base = p.endsWith(".*") ? p.slice(0, -2) : p;
     if (!modulePaths.includes(base)) problems.push({ path: `scope.modules.${i}`, message: `No module '${base}'.` });
-    else if (!ops.some((op) => op.module && moduleCovers(p, op.module) && roleSatisfies(role, op.roles))) {
+    else if (!ops.some((op) => op.module && moduleCovers(p, op.module) && allowed(op))) {
       problems.push({ path: `scope.modules.${i}`, message: `Role '${role}' has no operations in '${base}'.` });
     }
   });
   scope.operations?.forEach((name, i) => {
     const op = ops.find((o) => o.name === name);
     if (!op) problems.push({ path: `scope.operations.${i}`, message: `No operation '${name}'.` });
-    else if (!roleSatisfies(role, op.roles)) problems.push({ path: `scope.operations.${i}`, message: `Role '${role}' cannot call '${name}'.` });
+    else if (!allowed(op)) problems.push({ path: `scope.operations.${i}`, message: `Role '${role}' cannot call '${name}'.` });
   });
   return problems;
 }
