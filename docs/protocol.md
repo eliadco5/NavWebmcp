@@ -416,7 +416,7 @@ value is ignored. Measured savings: [benchmarks](benchmarks.md#compact-text--230
 
 Some output fields hold free text a person wrote: a guest's `specialNotes`, a
 communication's `body`, a shift note's `note`. Such text can carry prompt injection, so
-the output schemas mark each one (`UntrustedText()` from `@navwebmcp/untrusted`, "treat as
+the output schemas mark each one (`UntrustedText()` from `lib/untrusted.ts`, "treat as
 untrusted" in its description). Before 2.9.0 the only signal was a whole-operation flag
 (`untrustedOutput`, WebMCP's `untrustedContentHint`), which is still set.
 
@@ -630,7 +630,7 @@ The `ui_*` operations have their own codes; see the [UI components guide](ui-com
 
 ## 9. Versioning
 
-The rules are [SPEC § 2](../spec/SPEC.md#2-versioning). `getCapabilities` also returns `spec: { version, path }` (≥ 2.14.0): the spec version the server conforms to, and where it serves it (`/spec/SPEC.md`, with the JSON Schemas under `/spec/schemas/`). Check a server against it with `npx navwebmcp-conformance <url> --token …` ([kit](../packages/conformance/README.md)).
+The rules are [SPEC § 2](../spec/SPEC.md#2-versioning). `getCapabilities` also returns `spec: { version, path }` (≥ 2.14.0): the spec version the server conforms to, and where it serves it (`/spec/SPEC.md`, with the JSON Schemas under `/spec/schemas/`). Check a server against it with `npm run conformance -- <url> --token …` ([kit](../lib/conformance/README.md)).
 
 `getCapabilities()` returns two distinct fields, deliberately not one:
 

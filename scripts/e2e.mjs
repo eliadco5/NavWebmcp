@@ -702,7 +702,7 @@ console.log("2.14.0: the conformance kit against this server (spec/SPEC.md)");
   const kc = await mcp(bob.token);
   const far = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
   const slot = (await kc.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: far, partySize: 2 } } })).structuredContent?.slots?.[0];
-  const kit = spawnSync(process.execPath, ["packages/conformance/bin/navwebmcp-conformance.mjs", BASE, "--json", "--era", ERA,
+  const kit = spawnSync(process.execPath, ["lib/conformance/cli.mjs", BASE, "--json", "--era", ERA,
     "--write-op", "createReservation", "--write-args", JSON.stringify({ slotId: slot?.id, name: "Conformance", partySize: 2 }), "--allow-write",
     "--list-op", "listAllReservations", "--list-args", "{}"], { env: { ...process.env, NAVWEBMCP_TOKEN: bob.token }, encoding: "utf8" });
   let report = null;

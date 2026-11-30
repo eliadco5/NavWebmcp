@@ -1,4 +1,4 @@
-// @navwebmcp/search: a small BM25F ranker over named, weighted fields.
+// A small BM25F ranker over named, weighted fields.
 // Dependency free, runs in the browser and in Node.
 //
 // Each document has a few named fields (a title, tags, a description, ...),

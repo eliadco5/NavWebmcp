@@ -13,7 +13,7 @@ import { roleSatisfies, type Role } from "@/lib/auth";
 import { confirmationPort } from "@/lib/confirmation/port";
 import { canonicalArgs, sha256Hex } from "@/lib/idempotency/port";
 import { inputObject, toJsonSchema } from "@/lib/schema";
-import { wrappedSchema, wrapUntrusted } from "@navwebmcp/untrusted";
+import { wrappedSchema, wrapUntrusted } from "@/lib/untrusted";
 import { comparePos, eventLog, eventsRetentionMs, posMs, type LogPosition } from "./port";
 import { EVENT_TYPES, EVENT_TYPE_BY_NAME, type EventType } from "./types";
 import { reachesModules, roleOf, type Access, type TokenScope } from "@/lib/scope";

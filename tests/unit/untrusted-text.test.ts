@@ -1,11 +1,11 @@
-// @navwebmcp/untrusted: the schema marker survives Zod's chaining, wrapping
+// lib/untrusted.ts: the schema marker survives Zod's chaining, wrapping
 // round-trips through every container, the wrapped schema validates wrapped
 // data, and the connection mode is read from the header, then the query.
 import { describe, it, expect } from 'vitest'
 import { z } from 'zod'
 import {
   UntrustedText, containsUntrusted, isUntrustedText, untrustedModeFrom, wrapUntrusted, wrappedSchema, wrappedShape,
-} from '../src/index'
+} from '@/lib/untrusted'
 
 describe('UntrustedText', () => {
   it('keeps its mark through describe, max and optional', () => {

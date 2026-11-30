@@ -609,7 +609,7 @@ without code changes.
 - `spec/SPEC.md` with numbered rules; `spec/schemas/` generated from the Zod schemas
   (`npm run gen:spec`, a test fails on drift) and served at `/spec/`; `getCapabilities.spec`.
 - `packages/conformance` (`navwebmcp-conformance`, unscoped so `npx navwebmcp-conformance`
-  works), 34 checks mapped to rules in the spec's Appendix B, Ajv for the schemas. The root
+  works; since moved to `lib/conformance/`, run with `npm run conformance`), 34 checks mapped to rules in the spec's Appendix B, Ajv for the schemas. The root
   `package.json` gained `workspaces: ["packages/*"]`.
 - The kit is app-agnostic: write, idempotency and paging checks need the operation named
   (`--write-op`, `--list-op`), since a generic kit can't know which writes are safe.
@@ -634,6 +634,12 @@ without code changes.
   workflow.
 - Checked: the three packed tarballs installed into an empty Next.js 15 app, server
   rendering (search, untrusted) and a client component (the polyfill) in a real browser.
+
+**Moved back to `lib/` (decided 2026-11-30):** `untrusted`, `search` and the conformance kit
+are app code again: `lib/untrusted.ts`, `lib/search/rank.ts` and `lib/conformance/`
+(`npm run conformance -- <url> --token …`), with their tests in `tests/unit/`. The ranker keeps
+the caller's field weights. Only `webmcp-polyfill` and the two bug-reporter packages stay in
+`packages/`.
 
 **As built in 9–10c (this PR):**
 - `@navwebmcp/bug-reporter` (browser): the capture, inspector, scenario recorder, rrweb
@@ -666,7 +672,7 @@ without code changes.
   skill, plus JSON Schemas for the 12 always-on operations, the `Result` envelope, the
   error object and the error-code catalogue. It becomes the normative source; the README
   links to it.
-- **Conformance kit:** `npx navwebmcp-conformance <url> --token …` runs the spec's checks
+- **Conformance kit:** `npm run conformance -- <url> --token …` runs the spec's checks
   against any server. The e2e scripts from each day become its first checks.
 - **Package:** extract the registry, `execute()`, the adapters and the result/error
   types as `@navwebmcp/server`. This repo becomes its first consumer.
@@ -687,8 +693,8 @@ without code changes.
   | Package | From | What it does | Couples to |
   |---|---|---|---|
   | `@navwebmcp/webmcp-polyfill` | `lib/webmcp-polyfill.ts` (now `packages/webmcp-polyfill`) | `document.modelContext` for browsers without native WebMCP | Nothing |
-  | `@navwebmcp/untrusted` | `lib/untrusted.ts` (now `packages/untrusted`) | `UntrustedText()` for Zod: mark people's free text, wrap it as `{ untrusted }` for agents | Nothing (Zod) |
-  | `@navwebmcp/search` | `lib/search/rank.ts` (now `packages/search`) | Small BM25 ranker over named fields, with "matched on" per hit | Nothing |
+  | `@navwebmcp/untrusted` | `lib/untrusted.ts` (was `packages/untrusted` in 9–10b; back in `lib/`) | `UntrustedText()` for Zod: mark people's free text, wrap it as `{ untrusted }` for agents | Nothing (Zod) |
+  | `@navwebmcp/search` | `lib/search/rank.ts` (was `packages/search` in 9–10b; back in `lib/`) | Small BM25 ranker over named fields, with "matched on" per hit | Nothing |
   | **`@navwebmcp/bug-reporter`** | `lib/bugreport/`, `components/bugreport/`, `app/api/bug-report` (now `packages/bug-reporter`, `packages/bug-reporter-server`) | The in-app "Report a bug": console and network ring buffers from page load, element inspector, screenshot and annotation, video, session replay, recorded steps to reproduce, and sinks (store, Jira, chat) | The app context (`useBridge`), the upload token (`lib/auth-tokens`), shared state and Redis |
   | `@navwebmcp/feature-intros` | `lib/feature-intros/`, `components/FeatureIntro/` | Spotlight tours per tab, versioned so a changed feature is shown again, and a "What's new" list | Roles (`lib/auth`), Redis for "seen" |
   | `@navwebmcp/ui-components` | `lib/ui-components/`, `lib/ui-relay/` | Agent-operable UI components: state, a `stateSchema` and actions per component, and the relay that lets a remote agent operate the user's open tab | `lib/result`, `lib/schema`, Redis |
