@@ -122,9 +122,10 @@ export function confirmationTtlMs(): number {
   return (Number.isFinite(n) && n > 0 ? n : 300) * 1000;
 }
 
-/** REQUIRE_CONFIRMATION_TOKEN=true: an agent's bare confirm: true is refused. */
+/** Since 3.0.0 an agent's bare confirm: true is refused unless the server opts
+ *  out with REQUIRE_CONFIRMATION_TOKEN=false. */
 export function confirmationTokenRequired(): boolean {
-  return env("REQUIRE_CONFIRMATION_TOKEN") === "true";
+  return env("REQUIRE_CONFIRMATION_TOKEN") !== "false";
 }
 
 const VERSION = "c1";

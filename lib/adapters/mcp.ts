@@ -80,7 +80,8 @@ export function formatFromRequest(req: Request): TextFormat {
 }
 
 /** A connection's untrusted-field mode (2.9.0): the X-NavWebMcp-Untrusted
- *  header, else `?untrusted=wrap` on the MCP URL, else "plain". */
+ *  header, else `?untrusted=` on the MCP URL, else "wrap" (the default since
+ *  3.0.0; `plain` opts out). */
 export function untrustedFromRequest(req: Request): UntrustedMode {
   let fromUrl: string | null = null;
   try {
@@ -361,7 +362,7 @@ export function registerMcpTools(server: McpServer) {
   const callerAccess: Access = accessOf({ role: callerRole, scope: ctx?.scope, principal: ctx?.principal });
   const token: string = ctx?.token ?? "";
   const connectionFormat: TextFormat = ctx?.format ?? "pretty";
-  const untrusted: UntrustedMode = ctx?.untrusted ?? "plain";
+  const untrusted: UntrustedMode = ctx?.untrusted ?? "wrap";
 
   // Determine which non-alwaysOn ops are currently loaded for this token
   const loaded = getLoaded(token);

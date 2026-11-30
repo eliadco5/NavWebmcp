@@ -1,12 +1,12 @@
-// Field-level untrusted content (NavWebMcp 2.9.0). Client-safe.
+// Field-level untrusted content (NavWebMcp 2.9.0; the MCP default since 3.0.0).
+// Client-safe.
 //
 // Free text that people wrote (a guest's special notes, a staff note, a message
 // body) can carry prompt injection. An output schema marks each such field with
-// UntrustedText(). On a connection that opts in (`?untrusted=wrap` on the MCP
-// URL), and always in event payloads, a marked field goes out as
+// UntrustedText(). Over MCP (unless the connection opts out with
+// `?untrusted=plain`) and always in event payloads, a marked field goes out as
 // `{ "untrusted": "<text>" }`, so an agent reads it as data to quote, never as
-// instructions. Everywhere else the field stays a plain string: wrapping changes
-// the field's type, so it is opt-in until 3.0.0.
+// instructions. /api/call and the UI keep plain strings.
 import { z } from "zod";
 
 /** The one key of a wrapped field. */
@@ -152,13 +152,16 @@ export function wrappedShape(shape: z.ZodRawShape): z.ZodRawShape {
   return changed ? out : shape;
 }
 
-/** Connection modes for untrusted fields: "plain" (default) or "wrap". */
+/** Connection modes for untrusted fields: "wrap" (the MCP default since 3.0.0) or "plain". */
 export type UntrustedMode = "plain" | "wrap";
 
 /** The X-NavWebMcp-Untrusted header, else `?untrusted=` on the MCP URL. */
 export const UNTRUSTED_HEADER = "x-navwebmcp-untrusted";
 
 export function untrustedModeFrom(headerValue: string | null | undefined, queryValue: string | null | undefined): UntrustedMode {
-  const pick = (v: string | null | undefined) => (v?.trim().toLowerCase() === "wrap" ? "wrap" : undefined);
-  return pick(headerValue) ?? pick(queryValue) ?? "plain";
+  const pick = (v: string | null | undefined): UntrustedMode | undefined => {
+    const m = v?.trim().toLowerCase();
+    return m === "wrap" || m === "plain" ? m : undefined;
+  };
+  return pick(headerValue) ?? pick(queryValue) ?? "wrap";
 }

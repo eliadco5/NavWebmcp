@@ -420,8 +420,9 @@ the output schemas mark each one (`UntrustedText()` from `lib/untrusted.ts`, "tr
 untrusted" in its description). Before 2.9.0 the only signal was a whole-operation flag
 (`untrustedOutput`, WebMCP's `untrustedContentHint`), which is still set.
 
-A connection can ask for marked fields to arrive wrapped, so a model can't mistake them
-for instructions: `?untrusted=wrap` on the MCP URL, or an `X-NavWebMcp-Untrusted: wrap`
+Marked fields arrive wrapped on MCP (the default since 3.0.0; opt-in with
+`?untrusted=wrap` before), so a model can't mistake them for instructions. A connection
+opts out with `?untrusted=plain` on the MCP URL, or an `X-NavWebMcp-Untrusted: plain`
 header (the header wins).
 
 ```json
@@ -431,9 +432,9 @@ header (the header wins).
 On such a connection the field is wrapped in both `structuredContent` and the text
 block; `tools/list` and `describe_tool` publish the wrapped shape (`{ untrusted: string }`);
 `invoke` wraps what it relays by the called operation's own schema, single call or batch.
-Without it, nothing changes. Wrapping changes the field's type, so it is opt-in through
-2.x; making it the default would be 3.0.0. `/api/call` and the UI always get plain
-strings. Event payloads (§ 6b) are always wrapped.
+Since 3.0.0 this is the default on MCP; a connection that sends `?untrusted=plain` (or
+`X-NavWebMcp-Untrusted: plain`, which wins) gets plain strings, as 2.x did by default.
+`/api/call` and the UI always get plain strings. Event payloads (§ 6b) are always wrapped.
 
 ## 6b. Events (≥ 2.9.0)
 
@@ -576,9 +577,9 @@ A call without approval runs nothing and answers `CONFIRMATION_REQUIRED` with wh
 - **The preview** comes from the operation's own `preview(input, ctx)`, which reads but never writes. If it fails (`NOT_FOUND`, `ALREADY_REFUNDED`, `FEE_ALREADY_APPLIED`, …), that failure is the answer: nobody is asked to approve an impossible action.
 - **The token** is an HMAC (key `CONFIRMATION_SECRET`, else `AUTH_SECRET`) over the user, the agent client, the operation, a hash of the arguments (without `confirm`, `idempotencyKey` and the control fields), an expiry (5 minutes, `CONFIRMATION_TTL_SECONDS`) and a nonce. Re-calling with `confirmationToken` runs the call. The token works once: its nonce is recorded in shared state (Redis `SET NX` when configured), so two instances can't both accept it.
 - **`CONFIRMATION_STALE`**: the arguments changed, the token expired, was used, or isn't valid for this caller or operation. It carries a new preview and token for the call as sent.
-- **`confirm: true`** still works (the approval is audited as `asserted`). With `REQUIRE_CONFIRMATION_TOKEN=true` an agent's bare `confirm: true` is refused with `CONFIRMATION_REQUIRED`, preview and token; a person in the UI is not affected.
+- **`confirm: true`** from an agent is refused (3.0.0) with `CONFIRMATION_REQUIRED`, preview and token; a person in the UI is not affected. A server that sets `REQUIRE_CONFIRMATION_TOKEN=false` accepts it, as 2.x did by default, and audits the approval as `asserted`.
 - **MCP elicitation**: when the client declares the `elicitation` capability, the server asks the user itself. The tool call answers `input_required` with an `elicitation/create` form (the preview text and an *Approve* checkbox) and the tokens as `requestState`; the client re-sends the call with the answer. Nothing is held open between the two requests, so it works on serverless. Declining gives `CONFIRMATION_DENIED`. A batch with several destructive calls asks once, listing each; a batch that has already written something in the same round isn't re-run for this, and gets the tokens back instead.
-- **WebMCP**: the in-page dialog (`app/providers.tsx`) shows the server's preview; approving re-sends the call with the token. An in-page agent that passes `confirm: true` gets no dialog, unless the server requires tokens.
+- **WebMCP**: the in-page dialog (`app/providers.tsx`) shows the server's preview; approving re-sends the call with the token. An in-page agent that passes `confirm: true` gets the dialog too (3.0.0), unless the server sets `REQUIRE_CONFIRMATION_TOKEN=false`.
 - **Audit**: each approved destructive call records `approvedBy`: `human` (a person in the UI), `asserted` (`confirm: true` from anyone else), `confirmation-token`, or `user-elicitation`, the one case where the server itself asked the person. That answer is reported by the MCP client that showed the form, so it is as trustworthy as that client.
 
 ### `dryRun` (≥ 2.6.0)
@@ -667,6 +668,7 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 2.12.0 | OAuth 2.1 authorization server for MCP clients: CIMD and DCR, consent with narrowing, PKCE, one-use codes, rotating refresh tokens, revocation |
 | 2.13.0 | Enterprise-managed authorization: the JWT bearer grant with the organisation's ID-JAG, trusted issuers, account linking by subject then email, no refresh token |
 | 2.14.0 | The normative spec (`spec/SPEC.md`, JSON Schemas, served at `/spec/`), `getCapabilities.spec`, and the `navwebmcp-conformance` kit |
+| 3.0.0 | Safe by default (breaking): people's free text wrapped as `{ untrusted }` on MCP (`?untrusted=plain` opts out), and an agent's bare `confirm: true` refused (`REQUIRE_CONFIRMATION_TOKEN=false` opts out) |
 
 ## 10. WebMCP standard and polyfill
 

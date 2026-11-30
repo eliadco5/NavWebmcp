@@ -56,11 +56,13 @@ describe('wrapUntrusted / wrappedSchema', () => {
     expect(wrappedShape(plain.shape)).toBe(plain.shape)
   })
 
-  it('reads the mode from the header first, then the query; anything else is plain', () => {
+  it('reads the mode from the header first, then the query; anything else is wrap (3.0.0)', () => {
     expect(untrustedModeFrom('wrap', null)).toBe('wrap')
     expect(untrustedModeFrom(null, 'WRAP')).toBe('wrap')
-    expect(untrustedModeFrom('plain', 'wrap')).toBe('wrap')
-    expect(untrustedModeFrom(null, 'yes')).toBe('plain')
-    expect(untrustedModeFrom(undefined, undefined)).toBe('plain')
+    expect(untrustedModeFrom(null, 'plain')).toBe('plain')
+    expect(untrustedModeFrom('plain', 'wrap')).toBe('plain')
+    expect(untrustedModeFrom(' Plain ', null)).toBe('plain')
+    expect(untrustedModeFrom(null, 'yes')).toBe('wrap')
+    expect(untrustedModeFrom(undefined, undefined)).toBe('wrap')
   })
 })

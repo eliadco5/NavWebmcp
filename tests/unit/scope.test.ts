@@ -4,7 +4,7 @@
 // limits (maxRefundAmount, maxCallsPerHour), events, minting through
 // /api/agent-clients, and the per-write audit reason.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { adminCtx, customerCtx, supportCtx } from '@/tests/helpers'
+import { adminCtx, customerCtx, supportCtx, executeApproved } from '@/tests/helpers'
 import type { OperationContext } from '@/lib/operations/types'
 import type { TokenScope } from '@/lib/scope'
 
@@ -180,9 +180,9 @@ describe('limits', () => {
     expect(preview.error.code).toBe('FORBIDDEN')
     expect(preview.error.details?.[0].path).toBe('scope.limits.maxRefundAmount')
     // The full 120.50 is over the limit, however it is approved.
-    const full = await execute('issueRefund', { paymentId: 'pay_001', reason: 'Too cold', confirm: true }, ctx) as Err
+    const full = await executeApproved(execute, 'issueRefund', { paymentId: 'pay_001', reason: 'Too cold' }, ctx) as Err
     expect(full.error.code).toBe('FORBIDDEN')
-    const partial = await execute('issueRefund', { paymentId: 'pay_001', reason: 'Too cold', amount: 40, confirm: true }, ctx)
+    const partial = await executeApproved(execute, 'issueRefund', { paymentId: 'pay_001', reason: 'Too cold', amount: 40 }, ctx)
     expect(partial).toMatchObject({ success: true, data: { refundAmount: 40, isPartial: true } })
   })
 
@@ -247,7 +247,7 @@ describe('the per-write reason', () => {
 
   it("an op's own reason input is the audit reason, and still reaches the handler", async () => {
     const execute = await exec()
-    const r = await execute('issueRefund', { paymentId: 'pay_002', reason: 'Wrong order served', confirm: true }, adminCtx)
+    const r = await executeApproved(execute, 'issueRefund', { paymentId: 'pay_002', reason: 'Wrong order served' }, adminCtx)
     expect(r.success).toBe(true)
     const { financeAdjustments } = await import('@/lib/seed')
     expect([...financeAdjustments().values()].some((a) => a.reason === 'Wrong order served')).toBe(true)

@@ -114,8 +114,10 @@ check("book composite succeeds and validates", !book.isError && book.structuredC
 const resId = book.structuredContent?.reservation?.id;
 const noConfirm = await c.callTool({ name: "invoke", arguments: { name: "cancelReservation", args: { reservationId: resId, confirm: false } } });
 check("cancel without confirm → CONFIRMATION_REQUIRED + hint", noConfirm.isError && text(noConfirm).code === "CONFIRMATION_REQUIRED" && /confirm/.test(text(noConfirm).hint), text(noConfirm));
-const yes = await c.callTool({ name: "invoke", arguments: { name: "cancelReservation", args: { reservationId: resId, confirm: true } } });
-check("cancel with confirm succeeds", !yes.isError && yes.structuredContent?.cancelled === true, yes.structuredContent ?? text(yes));
+const bare = await c.callTool({ name: "invoke", arguments: { name: "cancelReservation", args: { reservationId: resId, confirm: true } } });
+check("3.0.0: an agent's bare confirm: true → CONFIRMATION_REQUIRED with a token", bare.isError && text(bare).code === "CONFIRMATION_REQUIRED" && /^c1\./.test(text(bare).confirmation?.token ?? ""), text(bare));
+const yes = await c.callTool({ name: "invoke", arguments: { name: "cancelReservation", args: { reservationId: resId, confirmationToken: text(noConfirm).confirmation.token } } });
+check("cancel with the preview's confirmationToken succeeds", !yes.isError && yes.structuredContent?.cancelled === true, yes.structuredContent ?? text(yes));
 
 console.log("idempotency keys (2.1.0)");
 const run = Date.now().toString(36);
@@ -140,9 +142,10 @@ check("same key + other args → IDEMPOTENCY_CONFLICT, not retryable", k3.isErro
 const rk = k1.structuredContent?.reservation?.id;
 const ck = `e2e-cancel-${run}`;
 const c1 = await c.callTool({ name: "invoke", arguments: { name: "cancelReservation", args: { reservationId: rk, confirm: false, idempotencyKey: ck } } });
-const c2b = await c.callTool({ name: "invoke", arguments: { name: "cancelReservation", args: { reservationId: rk, confirm: true, idempotencyKey: ck } } });
-check("CONFIRMATION_REQUIRED frees the key: confirm: true with the same key runs", c1.isError && text(c1).code === "CONFIRMATION_REQUIRED" && !c2b.isError && c2b.structuredContent?.cancelled === true, c2b.structuredContent ?? text(c2b));
-const c3 = await c.callTool({ name: "invoke", arguments: { name: "cancelReservation", args: { reservationId: rk, confirm: true, idempotencyKey: ck } } });
+const ckArgs = { reservationId: rk, confirmationToken: text(c1).confirmation?.token, idempotencyKey: ck };
+const c2b = await c.callTool({ name: "invoke", arguments: { name: "cancelReservation", args: ckArgs } });
+check("CONFIRMATION_REQUIRED frees the key: the token with the same key runs", c1.isError && text(c1).code === "CONFIRMATION_REQUIRED" && !c2b.isError && c2b.structuredContent?.cancelled === true, c2b.structuredContent ?? text(c2b));
+const c3 = await c.callTool({ name: "invoke", arguments: { name: "cancelReservation", args: ckArgs } });
 check("a repeated keyed cancel is replayed, not ALREADY_CANCELLED", !c3.isError && c3._meta?.["navwebmcp/idempotency"]?.replayed === true, c3.structuredContent ?? text(c3));
 const rd = await c.callTool({ name: "invoke", arguments: { name: "getWaitTime", args: { partySize: 2, idempotencyKey: "x" } } });
 check("reads reject idempotencyKey (strict input)", rd.isError && text(rd).code === "INVALID_INPUT", text(rd));
@@ -540,17 +543,17 @@ console.log("2.9.0: events, the skill over MCP, untrusted text, load_tools inlin
   check("the served skill is this protocol version", new RegExp(`^---\\nname: navwebmcp-agent\\nversion: ${VERSION.replace(/\./g, "\\.")}\\n`).test(bytes.toString()), bytes.toString().slice(0, 80));
   check("skills/get for an unknown skill → -32602", (await code(ext(ca, "skills/get", { uri: "skill://nope/SKILL.md" }))) === -32602);
 
-  // People's free text, wrapped only on a connection that asks for it.
+  // People's free text: wrapped by default (3.0.0); a connection can opt out.
   const prefs = { name: "invoke", arguments: { name: "getGuestPreferences", args: { guestId: "g_001" } } };
-  const plain = (await cc.callTool(prefs)).structuredContent;
-  const cw = await mcp(carol.token, { query: "?untrusted=wrap" });
-  const wrapped = await cw.callTool(prefs);
-  check("default connection: free text is a plain string", typeof plain?.preferences?.specialNotes === "string", plain);
-  check("?untrusted=wrap: the field is { untrusted } in structuredContent and the text block",
+  const wrapped = await cc.callTool(prefs);
+  const cp = await mcp(carol.token, { query: "?untrusted=plain" });
+  const plain = (await cp.callTool(prefs)).structuredContent;
+  check("?untrusted=plain: free text is a plain string", typeof plain?.preferences?.specialNotes === "string", plain);
+  check("default connection: the field is { untrusted } in structuredContent and the text block",
     typeof wrapped.structuredContent?.preferences?.specialNotes?.untrusted === "string" && text(wrapped).preferences.specialNotes.untrusted === plain?.preferences?.specialNotes, wrapped.structuredContent);
-  const ch = await mcp(carol.token, { headers: { "X-NavWebMcp-Untrusted": "wrap" } });
+  const ch = await mcp(carol.token, { headers: { "X-NavWebMcp-Untrusted": "plain" } });
   const viaHeader = (await ch.callTool({ name: "invoke", arguments: { name: "listShiftNotes", args: {} } })).structuredContent;
-  check("the X-NavWebMcp-Untrusted header works too", (viaHeader?.notes ?? []).length > 0 && viaHeader.notes.every((n) => typeof n.note?.untrusted === "string"), viaHeader?.notes?.[0]);
+  check("the X-NavWebMcp-Untrusted: plain header works too", (viaHeader?.notes ?? []).length > 0 && viaHeader.notes.every((n) => typeof n.note === "string"), viaHeader?.notes?.[0]);
 
   // load_tools returns what it loaded.
   const lt = (await cc.callTool({ name: "load_tools", arguments: { names: ["getGuest", "nope"] } })).structuredContent;
@@ -573,7 +576,7 @@ console.log("2.9.0: events, the skill over MCP, untrusted text, load_tools inlin
     const body = JSON.parse(line ? line.slice(5) : t);
     check("an Mcp-Name header that doesn't match params.name → -32020", body.error?.code === -32020, body);
   }
-  await Promise.all([ca.close(), cb.close(), cc.close(), cw.close(), ch.close()]);
+  await Promise.all([ca.close(), cb.close(), cc.close(), cp.close(), ch.close()]);
 }
 
 console.log("2.8.0: ranked search and describe_tool guides");

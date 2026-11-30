@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 2.14.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.0.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
@@ -16,7 +16,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 
 ## 2. Versioning
 
-- **2.1** A server MUST report `protocolVersion`, the semver of the NavWebMcp version it implements, in `getCapabilities` (§ 5.1). For this document it is `2.x`, x ≥ 14 to claim this version. **Check:** `cap.protocol-version`
+- **2.1** A server MUST report `protocolVersion`, the semver of the NavWebMcp version it implements, in `getCapabilities` (§ 5.1). For this document it is `3.x`. **Check:** `cap.protocol-version`
 - **2.2** On MCP, `serverInfo.version` MUST equal `protocolVersion`. **Check:** `conn.server-version`
 - **2.3** A MINOR bump MUST only add: new optional fields, new operations, new optional features. Removing or changing the meaning of a field, an error code or an always-on operation's signature MUST be a MAJOR bump.
 - **2.4** `getCapabilities` SHOULD return `spec: { version, path }`, the version of this specification the server conforms to and where on its origin it serves it (≥ 2.14.0). **Check:** `cap.spec`
@@ -115,6 +115,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 
 ### 9.2 Confirmation (≥ 2.6.0)
 - **9.2.1** An operation with `requiresConfirmation: true` MUST NOT run without approval. Without it, the call MUST fail with `CONFIRMATION_REQUIRED` carrying `confirmation: { preview: { summary, data? }, token, expiresAt }`.
+- **9.2.1a** An agent's approval MUST be the `confirmationToken` from that answer, or the user's answer to an elicitation (9.2.4). A bare `confirm: true` from an agent MUST be refused with `CONFIRMATION_REQUIRED` (≥ 3.0.0), unless the server is configured to accept it; a server that accepts it MUST audit the approval as asserted by the agent. A person approving in the server's own UI is not affected.
 - **9.2.2** The token MUST approve exactly one call: this caller, this operation, these arguments, once, before `expiresAt`. A token that doesn't match MUST be `CONFIRMATION_STALE`, with a new preview and token.
 - **9.2.3** The preview MUST be computed without writing. If the action is impossible, that failure MUST be the answer instead of a confirmation.
 - **9.2.4** Where the MCP client declares `elicitation`, the server MAY ask the user itself; a refusal MUST be `CONFIRMATION_DENIED`.
@@ -132,8 +133,8 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 ### 10.2 Compact text (optional feature, ≥ 2.3.0)
 - **10.2.1** `?format=compact`, the `X-NavWebMcp-Format: compact` header (which wins), or `_meta["navwebmcp/format"]` MUST change only the text block's whitespace.
 
-### 10.3 People's free text (optional feature, ≥ 2.9.0)
-- **10.3.1** Output fields holding free text a person wrote SHOULD be marked untrusted in their schema. With `?untrusted=wrap` or `X-NavWebMcp-Untrusted: wrap`, each such field MUST arrive as `{ untrusted: string }`, in `structuredContent`, the text block, and the published schemas.
+### 10.3 People's free text (≥ 2.9.0; wrapped by default on MCP since 3.0.0)
+- **10.3.1** Output fields holding free text a person wrote SHOULD be marked untrusted in their schema. On MCP each such field MUST arrive as `{ untrusted: string }`, in `structuredContent`, the text block, and the published schemas, unless the connection opts out with `?untrusted=plain` or `X-NavWebMcp-Untrusted: plain` (the header wins); then it MUST be a plain string. `?untrusted=wrap` and `X-NavWebMcp-Untrusted: wrap` stay accepted.
 
 ## 11. Access
 

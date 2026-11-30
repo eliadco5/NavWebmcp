@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:2.14.0:batch-result",
+  "$id": "urn:navwebmcp:spec:3.0.0:batch-result",
   "title": "NavWebMcp batch Result (invoke with calls)",
   "type": "object",
   "properties": {
