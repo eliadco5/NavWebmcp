@@ -87,7 +87,7 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 7 | 2.9.0 | Shipped (PR #34) | Events, skills over MCP, output safety | No polling; the skill comes from the server; prompt-injection-aware output |
 | 8 | 2.10.0 | Shipped (PR #35) | Least-privilege agent tokens | Safe to hand an agent a token |
 | 8b | 2.11.0 | Next | Organisation sign-in (SSO / IdP) | Companies with an IdP connect agents under their own identity and permissions |
-| 9–10 | — | | Spec, conformance kit, package | NavWebMcp usable outside this repo |
+| 9–10 | — | | Spec, conformance kit, packages (the server and feature libraries such as the bug reporter) | NavWebMcp and its features usable outside this repo |
 | 3.x A | 3.x | | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
 | 3.x B | 3.x | | Events: push and webhook delivery | Hosts that don't poll (ChatGPT, OpenCode) receive our events |
 | 3.x C | 3.x | | OAuth Client Credentials | Background services connect without a person signing in |
@@ -539,8 +539,48 @@ a removed permission takes to stop an agent, against the cache setting.
   links to it.
 - **Conformance kit:** `npx navwebmcp-conformance <url> --token …` runs the spec's checks
   against any server. The e2e scripts from each day become its first checks.
-- **Package:** extract the registry, `execute()`, the adapters, the polyfill and the
-  result/error types as `@navwebmcp/server`. This repo becomes its first consumer.
+- **Package:** extract the registry, `execute()`, the adapters and the result/error
+  types as `@navwebmcp/server`. This repo becomes its first consumer.
+- **Feature libraries as their own npm packages.** Several features in this repo are
+  useful to any web app, with or without NavWebMcp. Each becomes a package under
+  `packages/` (npm workspaces, versioned with Changesets, ESM with types), and this app
+  consumes it like any other user would.
+
+  **Rule for a package:** it runs without this app's code. Whatever it needs from the host
+  (the signed-in user, a store, Redis, the operation registry) comes through a small
+  interface it declares, and this repo provides the adapter. Each package ships a README,
+  a runnable example, its own tests (moved from `tests/unit`), and a bundle-size budget for
+  anything that runs in the browser. `react`, `zod` and `redis` are peer dependencies.
+
+  **Candidates**, from least to most work. "Couples to" is what the code imports from the
+  rest of the app today, which has to become an interface first.
+
+  | Package | From | What it does | Couples to |
+  |---|---|---|---|
+  | `@navwebmcp/webmcp-polyfill` | `lib/webmcp-polyfill.ts` | `document.modelContext` for browsers without native WebMCP | Nothing |
+  | `@navwebmcp/untrusted` | `lib/untrusted.ts` | `UntrustedText()` for Zod: mark people's free text, wrap it as `{ untrusted }` for agents | Nothing (Zod) |
+  | `@navwebmcp/search` | `lib/search/rank.ts` | Small BM25 ranker over named fields, with "matched on" per hit | Nothing |
+  | **`@navwebmcp/bug-reporter`** | `lib/bugreport/`, `components/bugreport/`, `app/api/bug-report` | The in-app "Report a bug": console and network ring buffers from page load, element inspector, screenshot and annotation, video, session replay, recorded steps to reproduce, and sinks (store, Jira, chat) | The app context (`useBridge`), the upload token (`lib/auth-tokens`), shared state and Redis |
+  | `@navwebmcp/feature-intros` | `lib/feature-intros/`, `components/FeatureIntro/` | Spotlight tours per tab, versioned so a changed feature is shown again, and a "What's new" list | Roles (`lib/auth`), Redis for "seen" |
+  | `@navwebmcp/ui-components` | `lib/ui-components/`, `lib/ui-relay/` | Agent-operable UI components: state, a `stateSchema` and actions per component, and the relay that lets a remote agent operate the user's open tab | `lib/result`, `lib/schema`, Redis |
+  | `@navwebmcp/audit` | `lib/audit/` | Tamper-evident, hash-chained audit trail with redaction, retention and sinks | `Actor` and `CallMeta` (`lib/operations/types`), Redis |
+  | `@navwebmcp/credits` | `lib/credits/` | Credit-based flow control: admission, ledgers, backpressure, hints, the request gate | `execute()` and operation types, the shared-state mutex, Redis |
+  | `@navwebmcp/telemetry` | `lib/telemetry/` | Usage metrics (human vs agent, latency, error rates) and OTLP export | Management sessions, operation types, Redis |
+
+  Not candidates: `lib/shared-state/` (it knows this app's stores) and the domain modules
+  (reservations, CRM, front office, finance). The Redis client with its timeouts and
+  cooldown (`lib/shared-state/redis.ts`), which most packages use, is passed in rather than
+  packaged.
+
+  **Order:** the three with no coupling first, to set up the workspace, build and publish
+  pipeline. Then the bug reporter, split in two: a browser part (capture and the React UI)
+  and a server part (the route handler and sinks). Then intros and UI components. Audit,
+  credits and telemetry come last, once `@navwebmcp/server` defines the operation and actor
+  types they depend on.
+
+  **Done when:** each package installs into an empty Next.js app and works from its
+  README; this repo's tests, e2e and bench pass unchanged on the packaged code; and
+  `npm pack --dry-run` shows only the intended files.
 
 ## 3.x: MCP extensions we don't support yet
 
@@ -673,3 +713,5 @@ extension blocks as before; cancel, TTL expiry, and a restarted instance still s
     (events that ChatGPT and OpenCode can receive), then C, then D. Change it?
 11. **Webhook delivery queue (3.x B):** which queue on Vercel (Vercel Queues, a Redis list
     drained by a cron, an external service)?
+12. **npm scope and registry:** publish as `@navwebmcp/*` on the public npm registry,
+    or keep the packages private (GitHub Packages) at first?
