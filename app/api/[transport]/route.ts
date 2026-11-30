@@ -6,6 +6,7 @@ import { attachSkills } from "@/lib/skills";
 import { scopesForRole } from "@/lib/auth";
 import type { Role } from "@/lib/auth";
 import type { TokenScope } from "@/lib/scope";
+import type { Principal } from "@/lib/access/types";
 import { authenticateAgentToken, requestInfo } from "@/lib/management/auth";
 import { PROTOCOL_VERSION } from "@/lib/protocol";
 import { AGENT_INSTRUCTIONS } from "@/lib/agent-instructions";
@@ -63,7 +64,13 @@ async function verifyToken(req: Request, bearer?: string): Promise<AuthInfo | un
     clientId: claims.clientId,
     scopes,
     expiresAt: Math.floor(claims.exp / 1000),
-    extra: { userId: user.id, role: user.role, sid: claims.sid, ...(scope && { scope }) },
+    extra: {
+      userId: user.id, role: user.role, sid: claims.sid, ...(scope && { scope }),
+      ...(user.principal && { principal: user.principal }),
+      // 2.11.0: the IdP user's permissions platform is unreachable; gatedMcp
+      // refuses the call as retryable instead of guessing.
+      ...(claims.unavailable && { unavailable: claims.unavailable }),
+    },
   };
 }
 
@@ -79,6 +86,11 @@ function getRole(req: Request): Role | undefined {
 function getToken(req: Request): string | undefined {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return (req as any).auth?.token as string | undefined;
+}
+
+function getPrincipal(req: Request): Principal | undefined {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (req as any).auth?.extra?.principal as Principal | undefined;
 }
 
 function getScope(req: Request): TokenScope | undefined {
@@ -108,6 +120,10 @@ async function gatedMcp(req: Request): Promise<Response> {
     "agent",
     async () => {
       const messages = await bodyMessages(req);
+      // 2.11.0: whose permissions can't be worked out right now get a
+      // retryable refusal, never a guess (UNAUTHENTICATED, retryable).
+      const unavailable = auth?.extra?.unavailable as string | undefined;
+      if (unavailable) return refusal(messages, unavailable, 5000, formatFromRequest(req), "UNAUTHENTICATED");
       if (messages.some((m) => m.method === "tools/call" || m.method === "events/poll")) {
         const refused = await quickRefusal(key, "agent");
         if (refused) return refusal(messages, refused.hint ?? "Out of credits; retry later.", refused.retryAfterMs, formatFromRequest(req));
@@ -129,7 +145,13 @@ async function bodyMessages(req: Request): Promise<RpcMessage[]> {
   }
 }
 
-function refusal(messages: RpcMessage[], message: string, retryAfterMs?: number, format: "pretty" | "compact" = "pretty"): Response {
+function refusal(
+  messages: RpcMessage[],
+  message: string,
+  retryAfterMs?: number,
+  format: "pretty" | "compact" = "pretty",
+  code: "INSUFFICIENT_CREDITS" | "UNAUTHENTICATED" = "INSUFFICIENT_CREDITS"
+): Response {
   const answer = (msg: RpcMessage) => {
     if (msg.id === undefined || msg.id === null) return null; // a notification: nothing to answer
     if (msg.method === "tools/call") {
@@ -137,14 +159,14 @@ function refusal(messages: RpcMessage[], message: string, retryAfterMs?: number,
         jsonrpc: "2.0",
         id: msg.id,
         result: {
-          content: [{ type: "text", text: formatText(fail("INSUFFICIENT_CREDITS", message).error, format) }],
+          content: [{ type: "text", text: formatText(fail(code, message, code === "UNAUTHENTICATED" ? { retryable: true } : {}).error, format) }],
           isError: true,
-          _meta: { "navwebmcp/credits": { ...(retryAfterMs !== undefined && { retryAfterMs }), hint: message } },
+          ...(code === "INSUFFICIENT_CREDITS" && { _meta: { "navwebmcp/credits": { ...(retryAfterMs !== undefined && { retryAfterMs }), hint: message } } }),
         },
       };
     }
     // events/poll: the Events extension's ResourceExhausted, which clients back off on.
-    if (msg.method === "events/poll") {
+    if (msg.method === "events/poll" && code === "INSUFFICIENT_CREDITS") {
       return { jsonrpc: "2.0", id: msg.id, error: { code: -32025, message, data: { limit: "credits", ...(retryAfterMs !== undefined && { retryAfterMs }) } } };
     }
     return { jsonrpc: "2.0", id: msg.id, error: { code: -32000, message } };
@@ -155,7 +177,7 @@ function refusal(messages: RpcMessage[], message: string, retryAfterMs?: number,
   return Response.json(out.length === 1 ? out[0] : out, { status: 200, headers: { "Retry-After": retryS } });
 }
 
-const mcpHandlerWithRole = withMcpAuthRole(gatedMcp, getRole, getToken, getScope);
+const mcpHandlerWithRole = withMcpAuthRole(gatedMcp, getRole, getToken, getScope, getPrincipal);
 
 // No resourceUrl here: mcp-handler builds the metadata URL as `${resourceUrl}${path}`,
 // so passing the full MCP_RESOURCE (".../api/mcp") produces a malformed

@@ -40,9 +40,21 @@ export const getContext = defineOperation({
       })
       .optional()
       .describe("Absent when calls aren't metered. If a result carries credits.hint, follow it."),
+    signIn: z
+      .object({
+        mode: z.literal("idp"),
+        protocol: z.enum(["oidc", "saml"]),
+        issuer: z.string(),
+        groups: z.array(z.string()).describe("The organisation's groups in force for this call"),
+        grants: z.array(z.string()).optional().describe("Operations granted beyond the role"),
+        denies: z.array(z.string()).optional().describe("Operations taken away from the role"),
+      })
+      .optional()
+      .describe("Present when the user signed in through the organisation's IdP (2.11.0)"),
   },
   async handler(_input, ctx) {
     const user = getUserById(ctx.userId);
+    const idp = ctx.principal?.idp;
     const snapshot = ctx.actor ? await credits()?.peek(ctx.actor) : undefined;
     const now = new Date();
     return ok({
@@ -51,12 +63,24 @@ export const getContext = defineOperation({
       page: null,
       authenticated: true,
       locale: "en-US",
-      user: user ? { id: user.id, displayName: user.displayName } : null,
+      user: user
+        ? { id: user.id, displayName: user.displayName }
+        : idp ? { id: ctx.userId, displayName: idp.email ?? idp.subject } : null,
       role: ctx.role,
       now: now.toISOString(),
       today: now.toISOString().slice(0, 10),
       timezone: PLATFORM_TIMEZONE,
       ...(snapshot && { credits: snapshot }),
+      ...(idp && {
+        signIn: {
+          mode: "idp" as const,
+          protocol: idp.protocol,
+          issuer: idp.issuer,
+          groups: idp.groups,
+          ...(ctx.principal?.grants?.length && { grants: ctx.principal.grants }),
+          ...(ctx.principal?.denies?.length && { denies: ctx.principal.denies }),
+        },
+      }),
     });
   },
 });

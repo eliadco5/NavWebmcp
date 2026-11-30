@@ -1,8 +1,7 @@
 import { z } from "zod";
 import { defineOperation } from "./types";
 import { ok } from "@/lib/result";
-import { roleSatisfies } from "@/lib/auth";
-import { scopeRefusal } from "@/lib/scope";
+import { accessOf, principalRefusal, scopeRefusal } from "@/lib/scope";
 import { addLoaded, getLoaded } from "@/lib/loadedTools";
 import { getOpByName } from "./dispatch";
 import { ShortText } from "./schemas";
@@ -36,7 +35,8 @@ export const loadTools = defineOperation({
       const op = getOpByName().get(name);
       if (!op) { results.push({ name, status: "UNKNOWN_TOOL", message: `No operation named '${name}'.` }); continue; }
       if (op.alwaysOn) { results.push({ name, status: "NO_OP", message: "Already always-on." }); continue; }
-      if (!roleSatisfies(ctx.role, op.roles)) { results.push({ name, status: "FORBIDDEN", message: `Role '${ctx.role}' cannot access '${name}'.` }); continue; }
+      const denied = principalRefusal(accessOf({ ...ctx, scope: undefined }), op);
+      if (denied) { results.push({ name, status: "FORBIDDEN", message: denied }); continue; }
       const outOfScope = scopeRefusal(ctx.scope, op);
       if (outOfScope) { results.push({ name, status: "FORBIDDEN", message: outOfScope.message }); continue; }
       toLoad.push(name);

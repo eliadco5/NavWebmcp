@@ -44,6 +44,10 @@ const SINGLETON_KEYS = [
   "__eventsLastPos",
   "__callLimitPort",
   "__callLimitMem",
+  "__oidcFetch",
+  "__oidcConfig",
+  "__idpPlatformCache",
+  "__samlSeen",
 ] as const;
 
 beforeEach(() => {

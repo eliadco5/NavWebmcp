@@ -74,6 +74,32 @@ export function verifyUploadToken(token: string, reportId: string, now = Date.no
   }
 }
 
+// ── Short-lived sign-in state (2.11.0) ───────────────────────────────────────
+//
+// What an SSO round trip must carry across the redirect to the IdP and back:
+// the PKCE verifier, state and nonce (OIDC, in a cookie), or the RelayState
+// (SAML, posted back by the IdP: a cross-site POST carries no Lax cookie).
+// HMAC'd with the app secret in their own domains, and expiring.
+
+const DOMAIN_OIDC = "o:";
+const DOMAIN_SAML_RELAY = "r:";
+export type TransientKind = "oidc" | "saml";
+
+export function signTransient(kind: TransientKind, data: Record<string, unknown>, ttlMs = 10 * 60 * 1000, now = Date.now()): string {
+  return signPayload(kind === "oidc" ? DOMAIN_OIDC : DOMAIN_SAML_RELAY, JSON.stringify({ ...data, e: now + ttlMs }));
+}
+
+export function verifyTransient<T extends Record<string, unknown>>(kind: TransientKind, token: string, now = Date.now()): T | null {
+  const payload = verifySigned(kind === "oidc" ? DOMAIN_OIDC : DOMAIN_SAML_RELAY, token);
+  if (!payload) return null;
+  try {
+    const data = JSON.parse(payload) as T & { e?: number };
+    return typeof data.e === "number" && data.e > now ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Verify + decode. Returns the original payload string, or null if malformed/tampered. */
 function verifySigned(domain: string, value: string): string | null {
   const dot = value.indexOf(".");
@@ -114,6 +140,17 @@ function djb2(s: string): string {
     h >>>= 0;
   }
   return h.toString(16).padStart(8, "0");
+}
+
+/** The user a signed payload names. A built-in user from the table; a person
+ *  who signed in through the IdP (2.11.0) gets a stand-in here, which
+ *  lib/access/resolve.ts replaces with their record and resolved access on
+ *  every request. */
+function baseUser(userId: string, role: Role): User | null {
+  const known = getUserById(userId);
+  if (known) return known;
+  if (userId.startsWith("idp_")) return { id: userId, username: userId, displayName: "SSO user", role };
+  return null;
 }
 
 // ── UI sessions ───────────────────────────────────────────────────────────────
@@ -160,7 +197,7 @@ export function sessionForCookie(cookieValue: string): SessionClaims | null {
   const exp = Number(expStr);
   if (!userId || !role || !isRole(role) || !Number.isFinite(exp) || exp <= Date.now()) return null;
 
-  const base = getUserById(userId);
+  const base = baseUser(userId, role);
   if (!base) return null;
   return { user: { ...base, role }, sid: sid || derivedSessionId(userId, role, exp), exp };
 }
@@ -249,6 +286,9 @@ export interface TokenClaims {
   exp: number;
   /** Present on a scoped token (2.10.0); absent means the role's full reach. */
   scope?: TokenScope;
+  /** Set by lib/management/auth.ts when the IdP user's permissions can't be
+   *  worked out right now (2.11.0): refuse the call as retryable, never widen. */
+  unavailable?: string;
 }
 
 /** Decode + verify a bearer token, enforcing audience binding (RFC 8707) and
@@ -270,7 +310,7 @@ export function claimsForToken(token: string): TokenClaims | null {
   const scope = decodeScope(scopeField);
   if (scope === null) return null;
 
-  const base = getUserById(userId);
+  const base = baseUser(userId, role);
   if (!base) return null;
   return {
     user: { ...base, role },

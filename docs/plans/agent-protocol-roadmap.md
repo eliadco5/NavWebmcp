@@ -86,7 +86,9 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 5 | 2.8.0 | Shipped (PR #33) | Discovery quality | Find the right operation, and call it right, first time |
 | 7 | 2.9.0 | Shipped (PR #34) | Events, skills over MCP, output safety | No polling; the skill comes from the server; prompt-injection-aware output |
 | 8 | 2.10.0 | Shipped (PR #35) | Least-privilege agent tokens | Safe to hand an agent a token |
-| 8b | 2.11.0 | Next | Organisation sign-in (SSO / IdP) | Companies with an IdP connect agents under their own identity and permissions |
+| 8b-1 | 2.11.0 | This PR | Organisation sign-in: OIDC and SAML, groups → roles and per-operation grants | Companies with an IdP sign in, and their agents act under the organisation's permissions |
+| 8b-2 | 2.12.0 | Next | Our OAuth authorization server, refresh tokens | MCP clients connect with standard OAuth instead of a pasted token |
+| 8b-3 | 2.13.0 | | Enterprise-Managed Authorization (ID-JAG) | IT decides in the IdP which agents may connect; no per-user consent |
 | 9–10 | — | | Spec, conformance kit, packages (the server and feature libraries such as the bug reporter) | NavWebMcp and its features usable outside this repo |
 | 3.x A | 3.x | | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
 | 3.x B | 3.x | | Events: push and webhook delivery | Hosts that don't poll (ChatGPT, OpenCode) receive our events |
@@ -459,6 +461,38 @@ against 2,774 for the full admin manifest, and `explore("*")` of 2,448 against 6
 Connect cost unchanged (2,096 tokens); `AGENT_INSTRUCTIONS` +57 tokens.
 
 ## Day 8b: Organisation sign-in, SSO and an IdP (2.11.0)
+
+**Split into three PRs** (agreed 2026-11-30):
+- **8b-1, 2.11.0 (this PR):** `AUTH_MODE`, OIDC and SAML sign-in, the principal resolver
+  with roles *and* per-operation grants and denies, both permission sources,
+  deprovisioning, option A (the card issues tokens for SSO users), `getContext`, audit.
+  Tested with an in-process mock and a real Keycloak in Docker.
+- **8b-2, 2.12.0:** option B, our own OAuth 2.1 authorization server (metadata, Client ID
+  Metadata Documents, PKCE, RFC 8707 `resource`, RFC 9207 `iss`, `insufficient_scope`
+  challenges) with short access tokens and revocable, rotating refresh tokens. DPoP
+  (SEP-1932) re-checked then.
+- **8b-3, 2.13.0:** option C, Enterprise-Managed Authorization: the JWT bearer grant that
+  accepts the organisation's ID-JAG (draft-ietf-oauth-identity-assertion-authz-grant).
+
+**As built in 2.11.0** (where it differs from the design below):
+- Groups map to the three roles **and** to per-operation `grant` / `deny` lists
+  (`IDP_PERMISSION_MAP`); a deny always wins, and the always-on tools can't be denied.
+  This is the `Principal` of `docs/authorization-implementation-guide.md` reduced to
+  what an IdP sends: no per-user overrides or field restrictions, no Access page.
+- `principalRefusal()` in `lib/scope.ts` replaced the role check at every RBAC point;
+  the built-in users have no principal, so `local` is unchanged.
+- SAML: the IdP's POST is cross-site, so the round trip rides in a signed RelayState;
+  each assertion is used once (Redis `SET NX`); InResponseTo isn't stored.
+- SCIM is not in: a person is deprovisioned when the permissions platform reports them
+  gone (or, with the claims source, has no mapped group at their next sign-in).
+- The in-page UI still shows tabs by role; an operation granted beyond the role is
+  reachable by agents and `/api/call`, not yet by a tab.
+- **Measured:** with a permissions platform on loopback, resolving a person costs p50
+  0.7 ms / p95 1.6 ms uncached and 0.02 ms cached; a real platform adds its own round
+  trip once per person per cache period. A permission removed in the platform stops an
+  agent within `IDP_PERMISSIONS_CACHE_SECONDS` (60 s by default; 0 makes it immediate at
+  one platform call per request). With the claims source it stops at the person's next
+  sign-in. e2e against Keycloak: 21 checks, OIDC and SAML.
 
 **Problem:** an organisation signs its people in through its own identity provider (OIDC
 or SAML), and decides what each person may do in its own user-management platform.

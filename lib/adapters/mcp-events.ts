@@ -8,6 +8,8 @@ import { ProtocolError, type McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Role } from "@/lib/auth";
 import type { TokenScope } from "@/lib/scope";
+import type { Principal } from "@/lib/access/types";
+import { idpOf } from "@/lib/audit";
 import { credits as creditsPort } from "@/lib/credits/port";
 import { bytesOf } from "@/lib/credits/policy";
 import { requestMeta } from "@/lib/operations/execute";
@@ -32,12 +34,14 @@ function viewerOf(ctx: HandlerContext): { viewer: Viewer; actor: Actor } {
   if (!userId || !role) throw new ProtocolError(EVENTS_ERRORS.Forbidden, "A valid user token is required.", { reason: "unauthenticated" });
   const clientId = auth?.clientId ?? userId;
   const scope = auth?.extra?.scope as TokenScope | undefined;
+  const principal = auth?.extra?.principal as Principal | undefined;
   return {
     viewer: { userId, role, clientId, ...(scope && { scope }) },
     actor: {
       type: "agent", userId, role, assurance: "verified",
       sessionId: auth?.extra?.sid as string | undefined,
       agent: { clientId },
+      ...idpOf(principal),
     },
   };
 }

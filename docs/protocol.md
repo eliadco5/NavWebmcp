@@ -1,6 +1,6 @@
 # NavWebMcp protocol guide
 
-How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.10.0** (`lib/protocol.ts`). What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
+How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.11.0** (`lib/protocol.ts`). What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
 
 ```
 WebMCP          W3C Web Machine Learning CG draft standard (document.modelContext)
@@ -149,7 +149,7 @@ sequenceDiagram
         Platform-->>Agent: { user: { id, displayName }, role, today: "2026-07-22", timezone: "UTC" }
     and
         Agent->>Platform: getCapabilities()
-        Platform-->>Agent: { protocolVersion: "2.10.0", capabilityHash: "3f2a1b4c", tools: [{ name, permission, requiresConfirmation, credits }] }
+        Platform-->>Agent: { protocolVersion: "2.11.0", capabilityHash: "3f2a1b4c", tools: [{ name, permission, requiresConfirmation, credits }] }
     end
 
     Note over Agent: Knows who the user is and what<br/>their role allows — before asking anything
@@ -521,6 +521,17 @@ The scope is signed into the token (a 7th field in its payload), so every instan
 
 Discovery shows only what the token can call: `tools/list`, `explore`, `search`, `describe_tool`, `load_tools` and `getCapabilities`, whose `capabilityHash` covers the scoped set and which returns the `scope` itself. The always-on tools are always callable. Events: `events/list` and `events/poll` offer an event type only when the token can use an operation in its modules, checked at subscribe time and on every poll. The OAuth `scopes` the MCP auth layer sees drop `booking:write` on a read-only token. Revoking the agent client rejects its token from the next call.
 
+### Organisation sign-in: the IdP decides (≥ 2.11.0)
+
+The protocol is identity-agnostic: nothing an agent sends or receives changes with how its user signed in. With `AUTH_MODE=idp` people sign in through the organisation's IdP (OIDC or SAML), and what they may do comes from their groups there:
+
+- **The role** is the highest role any of their groups maps to (`IDP_ROLE_MAP`). Ownership rules (a customer sees its own reservations) follow it. No mapped group: no access at all.
+- **Per-operation grants and denies** (`IDP_PERMISSION_MAP`) add operations beyond the role, or take some away; a deny always wins. The always-on tools can't be denied.
+- **Re-resolved on every request.** Agent tokens and session cookies carry identity, not permissions. With `IDP_PERMISSIONS_SOURCE=claims` the groups are those of the person's last sign-in; with `platform`, the organisation's permissions service is asked (cached for `IDP_PERMISSIONS_CACHE_SECONDS`). A person the platform reports gone has every session and agent client revoked. If it can't be reached, calls are refused with `UNAUTHENTICATED` (`retryable: true`), never answered with wider access.
+- **What an agent may call** is the person's access intersected with its token's scope. Discovery (`tools/list`, `explore`, `search`, `describe_tool`, `getCapabilities`) shows exactly that, so `capabilityHash` is per access set: two people with the same role can see different tools.
+- **`getContext`** returns `signIn: { mode: "idp", protocol, issuer, groups, grants?, denies? }` for such a user. A refusal by the organisation's policy is `FORBIDDEN` ("denied by the organisation's access policy").
+- **Audit:** every event of such a user carries `actor.idp` (protocol, issuer, subject, email, groups, grants, denies), the access in force at that call.
+
 ### Why a write was made: `reason` (≥ 2.10.0)
 
 Every write that runs on the server accepts an optional `reason` (at most 200 characters), recorded in the audit trail as `reason`. It never reaches the handler, and doesn't count in the idempotency or confirmation binding. A write that already has its own `reason` input (`issueRefund`, `applyNoShowFee`, `logManualAdjustment`, …) keeps it, and that is the recorded reason. The writes a composite makes are recorded with the composite's reason.
@@ -627,6 +638,7 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 2.7.0 | Optional paging (`limit`, `cursor`, `nextCursor`) and field selection (`fields`) on the list operations |
 | 2.8.0 | Ranked `search({ query })`; `describe_tool` side effects, preconditions, next steps, undo operation and opt-in examples |
 | 2.9.0 | MCP Events (poll), the agent skill over MCP, opt-in `{ untrusted }` wrapping of people's free text, `load_tools` / `unload_tools` return the promoted set |
+| 2.11.0 | Organisation sign-in: OIDC and SAML, roles and per-operation grants from IdP groups or a permissions platform, re-resolved per request |
 | 2.10.0 | Scoped agent tokens (permissions, modules, operations, `maxRefundAmount`, `maxCallsPerHour`, shorter expiry), discovery and events filtered by the scope, `RATE_LIMITED`, the per-write audit `reason` |
 
 ## 10. WebMCP standard and polyfill

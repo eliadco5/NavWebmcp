@@ -1,6 +1,7 @@
 // What the rest of the app calls to write the SOC2 audit trail. Each recorder
 // builds a versioned event, redacts it, appends it to the hash-chained store,
 // then hands it to the export sinks without making the caller wait for them.
+import type { Principal } from "@/lib/access/types";
 import type { Actor, Channel, CallMeta, Operation } from "@/lib/operations/types";
 import { redact } from "./redact";
 import { appendAuditEvent } from "./store";
@@ -175,6 +176,18 @@ export function auditAdmin(a: ControlAudit) {
 installAuditRecorder(auditOperation);
 
 /** Actor for an auth event about a known user acting in the browser. */
-export function humanActor(user: { id: string; role: Actor["role"] }, sessionId?: string): Actor {
-  return { type: "human", userId: user.id, role: user.role, assurance: "verified", sessionId };
+export function humanActor(user: { id: string; role: Actor["role"]; principal?: Principal }, sessionId?: string): Actor {
+  return { type: "human", userId: user.id, role: user.role, assurance: "verified", sessionId, ...idpOf(user.principal) };
+}
+
+/** The Actor.idp fields for a principal (2.11.0); nothing for a built-in user. */
+export function idpOf(principal: Principal | undefined): Pick<Actor, "idp"> {
+  if (!principal?.idp) return {};
+  return {
+    idp: {
+      ...principal.idp,
+      ...(principal.grants?.length && { grants: principal.grants }),
+      ...(principal.denies?.length && { denies: principal.denies }),
+    },
+  };
 }
