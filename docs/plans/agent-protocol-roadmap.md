@@ -90,8 +90,8 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 8b-1 | 2.11.0 | Shipped (PR #37) | Organisation sign-in: OIDC and SAML, groups → roles and per-operation grants | Companies with an IdP sign in, and their agents act under the organisation's permissions |
 | 8b-2 | 2.12.0 | Shipped (PR #38) | Our OAuth authorization server, refresh tokens | MCP clients connect with standard OAuth instead of a pasted token |
 | 8b-3 | 2.13.0 | Shipped (PR #39) | Enterprise-Managed Authorization (ID-JAG) | IT decides in the IdP which agents may connect; no per-user consent |
-| 9–10a | 2.14.0 | This PR | `SPEC.md`, JSON Schemas, the conformance kit | The protocol is written down and any server can be checked against it |
-| 9–10b | — | | npm workspace pipeline and the three uncoupled packages | Polyfill, untrusted text and search usable in any app |
+| 9–10a | 2.14.0 | Shipped (PR #40) | `SPEC.md`, JSON Schemas, the conformance kit | The protocol is written down and any server can be checked against it |
+| 9–10b | — | This PR | npm workspace pipeline and the three uncoupled packages | Polyfill, untrusted text and search usable in any app |
 | 9–10c | — | | `@navwebmcp/bug-reporter` (browser and server parts) | The bug reporter in any web app |
 | 9–10d | — | | Feature intros and agent-operable UI components | Tours and agent-operable UI in any app |
 | 9–10e | — | | `@navwebmcp/server`, then audit, credits, telemetry | NavWebMcp itself usable outside this repo |
@@ -601,10 +601,11 @@ a removed permission takes to stop an agent, against the cache setting.
 **Split into five PRs** (agreed 2026-11-30): spec first, then packages. (a) 2.14.0: `SPEC.md`,
 the JSON Schemas and the conformance kit. (b) The workspace pipeline and the three uncoupled
 packages. (c) The bug reporter. (d) Intros and UI components. (e) `@navwebmcp/server`, then
-audit, credits and telemetry. Packages don't bump the protocol. Where they are published
-(npmjs.com, GitHub Packages, or workspace only) is decided before (b).
+audit, credits and telemetry. Packages don't bump the protocol. Publishing: **workspace only
+for now** (decided 2026-11-30); the packages stay publish-ready, and npmjs.com can be added
+without code changes.
 
-**As built in 2.14.0 (this PR):**
+**As built in 2.14.0 (shipped, PR #40):**
 - `spec/SPEC.md` with numbered rules; `spec/schemas/` generated from the Zod schemas
   (`npm run gen:spec`, a test fails on drift) and served at `/spec/`; `getCapabilities.spec`.
 - `packages/conformance` (`navwebmcp-conformance`, unscoped so `npx navwebmcp-conformance`
@@ -614,6 +615,25 @@ audit, credits and telemetry. Packages don't bump the protocol. Where they are p
   (`--write-op`, `--list-op`), since a generic kit can't know which writes are safe.
 - Not yet: checks for confirmation, scoped tokens, OAuth, events and skills; they need
   either a second token or app knowledge. The e2e scripts still cover them here.
+
+**As built in 9–10b (this PR):**
+- `packages/webmcp-polyfill`, `packages/untrusted`, `packages/search` as `@navwebmcp/*` 0.1.0:
+  TypeScript compiled by `tsc` to ESM with types (`dist/`, source maps, `src/` shipped for
+  them), a README, `examples/run.mjs`, their own tests and vitest config, MIT. `zod` is a
+  peer dependency of `untrusted`; the other two have no dependencies.
+- The ranker's field weights are now the caller's (`buildIndex(docs, weights)`); the app
+  passes NavWebMcp's (name 3, title 2.5, tags 2, description 1, module 0.75), so ranking is
+  unchanged. The generic halves of the untrusted and tokenizer tests moved with the code.
+- The root builds the packages before `build`, `test` and `type-check`
+  (`npm run build:packages`); Vercel's `npm run build` does the same. The app imports them by
+  name through the workspace.
+- `npm run check:packages` (also a unit test) keeps the rules: no app imports, only the
+  intended files in `npm pack`, ESM with types, README and example, and a gzip budget for
+  browser code (polyfill 2.4 kB of 3.5, untrusted 2.2 of 3, search 1.9 of 2.5).
+- Changesets (`.changeset/`, `npm run changeset`, `npm run version-packages`); no publish
+  workflow.
+- Checked: the three packed tarballs installed into an empty Next.js 15 app, server
+  rendering (search, untrusted) and a client component (the polyfill) in a real browser.
 
 - **`SPEC.md`:** numbered MUST/SHOULD rules extracted from the PRD, README, changelog and
   skill, plus JSON Schemas for the 12 always-on operations, the `Result` envelope, the
@@ -639,9 +659,9 @@ audit, credits and telemetry. Packages don't bump the protocol. Where they are p
 
   | Package | From | What it does | Couples to |
   |---|---|---|---|
-  | `@navwebmcp/webmcp-polyfill` | `lib/webmcp-polyfill.ts` | `document.modelContext` for browsers without native WebMCP | Nothing |
-  | `@navwebmcp/untrusted` | `lib/untrusted.ts` | `UntrustedText()` for Zod: mark people's free text, wrap it as `{ untrusted }` for agents | Nothing (Zod) |
-  | `@navwebmcp/search` | `lib/search/rank.ts` | Small BM25 ranker over named fields, with "matched on" per hit | Nothing |
+  | `@navwebmcp/webmcp-polyfill` | `lib/webmcp-polyfill.ts` (now `packages/webmcp-polyfill`) | `document.modelContext` for browsers without native WebMCP | Nothing |
+  | `@navwebmcp/untrusted` | `lib/untrusted.ts` (now `packages/untrusted`) | `UntrustedText()` for Zod: mark people's free text, wrap it as `{ untrusted }` for agents | Nothing (Zod) |
+  | `@navwebmcp/search` | `lib/search/rank.ts` (now `packages/search`) | Small BM25 ranker over named fields, with "matched on" per hit | Nothing |
   | **`@navwebmcp/bug-reporter`** | `lib/bugreport/`, `components/bugreport/`, `app/api/bug-report` | The in-app "Report a bug": console and network ring buffers from page load, element inspector, screenshot and annotation, video, session replay, recorded steps to reproduce, and sinks (store, Jira, chat) | The app context (`useBridge`), the upload token (`lib/auth-tokens`), shared state and Redis |
   | `@navwebmcp/feature-intros` | `lib/feature-intros/`, `components/FeatureIntro/` | Spotlight tours per tab, versioned so a changed feature is shown again, and a "What's new" list | Roles (`lib/auth`), Redis for "seen" |
   | `@navwebmcp/ui-components` | `lib/ui-components/`, `lib/ui-relay/` | Agent-operable UI components: state, a `stateSchema` and actions per component, and the relay that lets a remote agent operate the user's open tab | `lib/result`, `lib/schema`, Redis |

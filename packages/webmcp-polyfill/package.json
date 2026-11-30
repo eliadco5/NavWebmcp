@@ -1,0 +1,45 @@
+{
+  "name": "@navwebmcp/webmcp-polyfill",
+  "version": "0.1.0",
+  "description": "document.modelContext (the W3C WebMCP draft) for browsers without native WebMCP; a no-op where it exists",
+  "keywords": [
+    "webmcp",
+    "mcp",
+    "modelContext",
+    "polyfill",
+    "agents"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run test",
+    "example": "node examples/run.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "navwebmcp": {
+    "gzipBudgetBytes": 3500,
+    "runsInBrowser": true
+  }
+}

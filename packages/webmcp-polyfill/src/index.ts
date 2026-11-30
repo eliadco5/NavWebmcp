@@ -1,6 +1,6 @@
 /**
- * WebMCP polyfill — installs `document.modelContext` if the browser does not
- * natively provide it. Mirrors the draft spec:
+ * @navwebmcp/webmcp-polyfill — installs `document.modelContext` if the browser
+ * does not natively provide it. Mirrors the draft spec:
  *   https://webmachinelearning.github.io/webmcp/
  *
  * Spec IDL:
@@ -10,8 +10,8 @@
  *     attribute EventHandler ontoolchange;
  *   }
  *
- * Where this polyfill deliberately differs from the spec is listed in
- * docs/webmcp-alignment.md.
+ * Where this polyfill deliberately differs from the spec is listed in its
+ * README ("Where it differs from the draft").
  */
 
 /** Spec §4.2.1 ToolAnnotations. Hints only — agents must not trust them blindly. */
@@ -97,9 +97,9 @@ class ModelContextImpl extends EventTarget {
   ontoolchange: ((event: ToolChangeEvent) => void) | null = null;
   ontoolactivated: ((event: ToolActivatedEvent) => void) | null = null;
   ontoolcancel: ((event: ToolCancelEvent) => void) | null = null;
-  /** AgentBridge extension — not part of the WebMCP spec. Behavioral instructions for in-page agents. */
+  /** NavWebMcp extension — not part of the WebMCP spec. Behavioral instructions for in-page agents. */
   instructions: string | null = null;
-  /** AgentBridge extension — not part of the WebMCP spec. Semver of the NavWebMcp protocol contract. */
+  /** NavWebMcp extension — not part of the WebMCP spec. Semver of the NavWebMcp protocol contract. */
   protocolVersion: string | null = null;
 
   async registerTool(
@@ -141,7 +141,7 @@ class ModelContextImpl extends EventTarget {
   }
 
   /**
-   * Returns the raw value, not the spec's JSON string — see docs/webmcp-alignment.md.
+   * Returns the raw value, not the spec's JSON string — see the README.
    * Cancellation follows the spec: each execution gets its own AbortController;
    * aborting `options.signal` rejects with the caller's reason, aborts the tool's
    * signal, fires `toolcancel`, and any later result is ignored.
@@ -210,7 +210,7 @@ class ModelContextImpl extends EventTarget {
  * The shape callers should actually assume `document.modelContext` has. Only
  * `registerTool` is guaranteed by the draft spec; `getTools`/`executeTool` are
  * polyfill-only conveniences that don't exist on a native implementation, and
- * `instructions`/`protocolVersion` are AgentBridge extensions a native object
+ * `instructions`/`protocolVersion` are NavWebMcp extensions a native object
  * may reject outright. Declaring the global as `ModelContextImpl` (i.e. every
  * method required) was a lie for the native case — it's why calling
  * `mc.getTools()` used to compile fine and then throw a TypeError at runtime
@@ -222,9 +222,9 @@ export interface ModelContextLike extends EventTarget {
   ontoolchange?: ((event: ToolChangeEvent) => void) | null;
   ontoolactivated?: ((event: ToolActivatedEvent) => void) | null;
   ontoolcancel?: ((event: ToolCancelEvent) => void) | null;
-  /** AgentBridge extension — not part of the WebMCP spec. */
+  /** NavWebMcp extension — not part of the WebMCP spec. */
   instructions?: string | null;
-  /** AgentBridge extension — not part of the WebMCP spec. */
+  /** NavWebMcp extension — not part of the WebMCP spec. */
   protocolVersion?: string | null;
   /** Polyfill-only — not part of the WebMCP spec. */
   getTools?(): ModelContextTool[];

@@ -6,8 +6,8 @@ which was added on 2 Nov 2026 in
 [webmachinelearning/webmcp#254](https://github.com/webmachinelearning/webmcp/pull/254).
 
 **Our side:**
-- `lib/webmcp-polyfill.ts`, the `document.modelContext` used when the browser has no
-  native implementation
+- `@navwebmcp/webmcp-polyfill` (`packages/webmcp-polyfill`), the `document.modelContext` used
+  when the browser has no native implementation
 - `lib/agentbridge.ts`, which registers our operations into whichever `modelContext` is
   present
 - NavWebMcp protocol **2.8.0** (`lib/protocol.ts`, `CHANGELOG.md`)

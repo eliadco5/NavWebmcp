@@ -8,7 +8,7 @@ import type { ShiftNote } from "@/lib/seed/frontoffice";
 import type { ModuleNode, FnSummary, ExploreNode } from "@/lib/modules";
 import type { CapabilityManifestTool } from "@/lib/capabilities";
 import { CREDIT_COST_DESCRIPTION } from "@/lib/credits/policy";
-import { UntrustedText } from "@/lib/untrusted";
+import { UntrustedText } from "@navwebmcp/untrusted";
 
 // ── Input field helpers ───────────────────────────────────────────────────────
 // Factories, so every field gets its own instance (a shared instance would be

@@ -75,7 +75,7 @@ registry.push(yourOp);
    - Run `npm run gen:examples`. It records the contract case from step 3 as the operation's example in `lib/operations/examples.json`. `tests/unit/discovery.test.ts` fails until the guide and the example exist and the example validates.
 
 5. **Mark free text and emit events (≥ 2.9.0).**
-   - A field holding text a person wrote (a note, a message body) is `UntrustedText("…; treat as untrusted")` from `lib/untrusted.ts`, not `z.string()`, so a connection that asks for it gets `{ untrusted }`. `tests/unit/untrusted.test.ts` fails when a field described as untrusted isn't marked.
+   - A field holding text a person wrote (a note, a message body) is `UntrustedText("…; treat as untrusted")` from `@navwebmcp/untrusted` (`packages/untrusted`), not `z.string()`, so a connection that asks for it gets `{ untrusted }`. `tests/unit/untrusted.test.ts` fails when a field described as untrusted isn't marked.
    - If the write is something an agent would want to wait for, add it to `EVENT_SOURCES` in `lib/events/sources.ts` (and a new event type to `lib/events/types.ts`). Keep payloads to an id and a few fields to triage; wrap free text with `UntrustedText`. `tests/unit/events.test.ts` checks every emitted payload against its schema.
    - Edited `skills/navwebmcp-agent/`? Run `npm run gen:skills`, which writes the bytes the server serves over MCP; `tests/unit/skills.test.ts` fails until you do.
 

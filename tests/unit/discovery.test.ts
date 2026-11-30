@@ -19,8 +19,7 @@ async function load() {
   const { execute } = await import('@/lib/operations/execute')
   const { registry } = await import('@/lib/operations/registry')
   const modules = await import('@/lib/modules')
-  const rank = await import('@/lib/search/rank')
-  return { execute, registry, modules, rank }
+  return { execute, registry, modules }
 }
 
 /** The glob an agent would try before 2.8.0: one `*word*` per meaningful word,
@@ -115,19 +114,7 @@ describe('search({ query })', () => {
   })
 })
 
-describe('tokenize and stem', () => {
-  it('splits camelCase, drops stop words, stems', async () => {
-    const { rank } = await load()
-    expect(rank.tokenize('getCheckinStatus')).toEqual(['get', 'checkin', 'status'].filter((w) => w !== 'get'))
-    expect(rank.tokenize('Refunds were cancelled for the guests')).toEqual(['refund', 'were', 'cancel', 'guest'])
-    expect(rank.stem('booking')).toBe('book')
-    expect(rank.stem('checked')).toBe('check')
-    expect(rank.stem('billed')).toBe('bill')
-    expect(rank.stem('stopped')).toBe('stop')
-    expect(rank.stem('entries')).toBe('entry')
-    expect(rank.stem('status')).toBe('status')
-  })
-})
+// tokenize() and stem() are tested with the ranker, in packages/search/test.
 
 describe('describe_tool guides', () => {
   it('every business operation has a guide; every write says what it changes', async () => {

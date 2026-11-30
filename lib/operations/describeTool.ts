@@ -9,7 +9,7 @@ import { ShortText, DescribedToolSchema } from "./schemas";
 import { creditCost } from "@/lib/credits/policy";
 import { isIdempotentOp } from "@/lib/idempotency/port";
 import { GUIDES } from "./guides";
-import { wrapUntrusted, wrappedShape } from "@/lib/untrusted";
+import { wrapUntrusted, wrappedShape } from "@navwebmcp/untrusted";
 
 type Example = { input: Record<string, unknown>; output: unknown };
 // Loaded on first use: the registry is bundled into the browser, the examples needn't be.

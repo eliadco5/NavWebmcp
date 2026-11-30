@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// setup.ts calls vi.resetModules() before each test, so each dynamic import
-// produces a fresh module. The polyfill installs modelContext with
+// Each test resets modules first, so each dynamic import produces a fresh
+// module (the package's tests don't depend on the app's tests/setup.ts). The polyfill installs modelContext with
 // configurable: false, so we can't delete it from the same document object.
 // Instead, replace global.document with a fresh plain object each test; the
 // polyfill only needs `typeof document !== "undefined"` and a writable object
 // to defineProperty on.
 
 beforeEach(() => {
+  vi.resetModules();
   try {
     Object.defineProperty(global, "document", {
       value: Object.create(null),
@@ -24,13 +25,13 @@ beforeEach(() => {
 
 describe("installWebMCPPolyfill", () => {
   it("installs document.modelContext! after calling", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     expect(document.modelContext!).toBeDefined();
   });
 
   it("is idempotent: calling twice returns the same modelContext object", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const first = document.modelContext!;
     installWebMCPPolyfill();
@@ -38,32 +39,32 @@ describe("installWebMCPPolyfill", () => {
   });
 
   it("installed modelContext has registerTool method", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     expect(typeof document.modelContext!.registerTool).toBe("function");
   });
 
   it("installed modelContext has executeTool method", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     expect(typeof document.modelContext!.executeTool).toBe("function");
   });
 
   it("installed modelContext has getTools method", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     expect(typeof document.modelContext!.getTools).toBe("function");
   });
 
   it("installed modelContext has ontoolchange property (initially null)", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     expect("ontoolchange" in document.modelContext!).toBe(true);
     expect(document.modelContext!.ontoolchange).toBeNull();
   });
 
   it("installed modelContext has instructions property", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     expect("instructions" in document.modelContext!).toBe(true);
   });
@@ -81,32 +82,32 @@ function makeTool(name: string) {
 
 describe("registerTool — valid names", () => {
   it("simple name registers without error", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     await expect(document.modelContext!.registerTool(makeTool("myTool"))).resolves.toBeUndefined();
   });
 
   it("name with dots is accepted", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     await expect(document.modelContext!.registerTool(makeTool("my.tool.v2"))).resolves.toBeUndefined();
   });
 
   it("name with underscores and dashes is accepted", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     await expect(document.modelContext!.registerTool(makeTool("my_tool-v2"))).resolves.toBeUndefined();
   });
 
   it("name exactly 128 characters long is accepted", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const longName = "a".repeat(128);
     await expect(document.modelContext!.registerTool(makeTool(longName))).resolves.toBeUndefined();
   });
 
   it("after registering, getTools() contains the tool", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     await document.modelContext!.registerTool(makeTool("myTool"));
     const found = document.modelContext!.getTools!().find((t) => t.name === "myTool");
@@ -118,7 +119,7 @@ describe("registerTool — valid names", () => {
 
 describe("registerTool — invalid names (DOMException DataError)", () => {
   it("empty string throws DOMException DataError", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     await expect(document.modelContext!.registerTool(makeTool(""))).rejects.toMatchObject({
       name: "DataError",
@@ -126,7 +127,7 @@ describe("registerTool — invalid names (DOMException DataError)", () => {
   });
 
   it("129-char name throws DOMException DataError", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const tooLong = "a".repeat(129);
     await expect(document.modelContext!.registerTool(makeTool(tooLong))).rejects.toMatchObject({
@@ -135,7 +136,7 @@ describe("registerTool — invalid names (DOMException DataError)", () => {
   });
 
   it("name with '/' throws DOMException DataError", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     await expect(document.modelContext!.registerTool(makeTool("my/tool"))).rejects.toMatchObject({
       name: "DataError",
@@ -143,7 +144,7 @@ describe("registerTool — invalid names (DOMException DataError)", () => {
   });
 
   it("name with spaces throws DOMException DataError", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     await expect(document.modelContext!.registerTool(makeTool("my tool"))).rejects.toMatchObject({
       name: "DataError",
@@ -151,7 +152,7 @@ describe("registerTool — invalid names (DOMException DataError)", () => {
   });
 
   it("name with '@' throws DOMException DataError", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     await expect(document.modelContext!.registerTool(makeTool("my@tool"))).rejects.toMatchObject({
       name: "DataError",
@@ -163,7 +164,7 @@ describe("registerTool — invalid names (DOMException DataError)", () => {
 
 describe("executeTool", () => {
   it("throws DOMException NotFoundError for unknown tool", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     await expect(document.modelContext!.executeTool!("unknown", {})).rejects.toMatchObject({
       name: "NotFoundError",
@@ -171,7 +172,7 @@ describe("executeTool", () => {
   });
 
   it("calls the tool's execute function with the provided input", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const execute = vi.fn().mockResolvedValue("done");
     await document.modelContext!.registerTool({ name: "myTool", description: "d", execute });
@@ -180,7 +181,7 @@ describe("executeTool", () => {
   });
 
   it("forwards the execute function's return value", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const execute = vi.fn().mockResolvedValue({ answer: 42 });
     await document.modelContext!.registerTool({ name: "calcTool", description: "d", execute });
@@ -189,7 +190,7 @@ describe("executeTool", () => {
   });
 
   it("execute function receives exactly the input passed", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const execute = vi.fn().mockResolvedValue(null);
     await document.modelContext!.registerTool({ name: "t", description: "d", execute });
@@ -203,7 +204,7 @@ describe("executeTool", () => {
 
 describe("AbortSignal / unregister", () => {
   it("tool appears in getTools() before abort", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const controller = new AbortController();
     await document.modelContext!.registerTool(makeTool("abortable"), { signal: controller.signal });
@@ -211,7 +212,7 @@ describe("AbortSignal / unregister", () => {
   });
 
   it("tool is removed from getTools() after controller.abort()", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const controller = new AbortController();
     await document.modelContext!.registerTool(makeTool("abortable"), { signal: controller.signal });
@@ -224,7 +225,7 @@ describe("AbortSignal / unregister", () => {
 
 describe("ontoolchange event", () => {
   it("registering a tool dispatches a 'toolchange' CustomEvent", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const listener = vi.fn();
     document.modelContext!.addEventListener("toolchange", listener);
@@ -234,7 +235,7 @@ describe("ontoolchange event", () => {
   });
 
   it("toolchange event has tool property equal to the registered tool", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const listener = vi.fn();
     document.modelContext!.addEventListener("toolchange", listener);
@@ -246,7 +247,7 @@ describe("ontoolchange event", () => {
   });
 
   it("toolchange event has action === 'registered' on register", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const listener = vi.fn();
     document.modelContext!.addEventListener("toolchange", listener);
@@ -257,7 +258,7 @@ describe("ontoolchange event", () => {
   });
 
   it("toolchange event has action === 'unregistered' after abort", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const controller = new AbortController();
     await document.modelContext!.registerTool(makeTool("abortEvt"), { signal: controller.signal });
@@ -270,7 +271,7 @@ describe("ontoolchange event", () => {
   });
 
   it("ontoolchange callback property is called on register", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const cb = vi.fn();
     document.modelContext!.ontoolchange = cb;
@@ -283,20 +284,20 @@ describe("ontoolchange event", () => {
 
 describe("instructions field", () => {
   it("is initially null", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     expect(document.modelContext!.instructions).toBeNull();
   });
 
   it("can be set and read back", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     document.modelContext!.instructions = "test instructions";
     expect(document.modelContext!.instructions).toBe("test instructions");
   });
 
   it("can be updated multiple times", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     document.modelContext!.instructions = "first";
     document.modelContext!.instructions = "second";
@@ -308,20 +309,20 @@ describe("instructions field", () => {
 
 describe("protocolVersion field", () => {
   it("is initially null", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     expect(document.modelContext!.protocolVersion).toBeNull();
   });
 
   it("can be set and read back", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     document.modelContext!.protocolVersion = "1.0.0";
     expect(document.modelContext!.protocolVersion).toBe("1.0.0");
   });
 
   it("can be updated multiple times", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     document.modelContext!.protocolVersion = "1.0.0";
     document.modelContext!.protocolVersion = "1.1.0";
@@ -335,7 +336,7 @@ describe("registerTool — schemas and annotations", () => {
   const outputSchema = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] };
 
   it("getTools() returns outputSchema and annotations", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     await document.modelContext!.registerTool({
       ...makeTool("withOutput"),
@@ -348,7 +349,7 @@ describe("registerTool — schemas and annotations", () => {
   });
 
   it("getTools() returns deep copies of the schemas, as the spec does", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const schema = structuredClone(outputSchema);
     await document.modelContext!.registerTool({ ...makeTool("copied"), outputSchema: schema });
@@ -361,14 +362,14 @@ describe("registerTool — schemas and annotations", () => {
   });
 
   it("an omitted outputSchema stays undefined", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     await document.modelContext!.registerTool(makeTool("noOutput"));
     expect(document.modelContext!.getTools!().find((x) => x.name === "noOutput")!.outputSchema).toBeUndefined();
   });
 
   it("a non-object outputSchema rejects with TypeError", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     await expect(
       document.modelContext!.registerTool({ ...makeTool("bad"), outputSchema: "" as unknown as Record<string, unknown> })
@@ -376,7 +377,7 @@ describe("registerTool — schemas and annotations", () => {
   });
 
   it("a circular outputSchema rejects with TypeError and is not registered", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const circular: Record<string, unknown> = { type: "object" };
     circular.self = circular;
@@ -385,7 +386,7 @@ describe("registerTool — schemas and annotations", () => {
   });
 
   it("executeTool() defaults a missing input to {}", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const tool = makeTool("noInput");
     await document.modelContext!.registerTool(tool);
@@ -398,7 +399,7 @@ describe("registerTool — schemas and annotations", () => {
 
 describe("registerTool — duplicate names", () => {
   it("a second registration with the same name rejects with InvalidStateError", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const first = makeTool("dup");
     await document.modelContext!.registerTool(first);
@@ -408,7 +409,7 @@ describe("registerTool — duplicate names", () => {
   });
 
   it("the name can be reused after the first registration is aborted", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const controller = new AbortController();
     await document.modelContext!.registerTool(makeTool("reuse"), { signal: controller.signal });
@@ -419,7 +420,7 @@ describe("registerTool — duplicate names", () => {
 
 describe("executeTool — toolactivated", () => {
   it("fires toolactivated with toolName after execute is invoked, before it settles", async () => {
-    const { installWebMCPPolyfill, ToolActivatedEvent } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill, ToolActivatedEvent } = await import("../src/index");
     installWebMCPPolyfill();
     const order: string[] = [];
     let finish!: (v: unknown) => void;
@@ -444,7 +445,7 @@ describe("executeTool — toolactivated", () => {
 
 describe("executeTool — cancellation", () => {
   async function registerSlow() {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     let toolSignal!: AbortSignal;
     let finish!: (v: unknown) => void;
@@ -466,7 +467,7 @@ describe("executeTool — cancellation", () => {
   });
 
   it("aborting rejects with the caller's reason, aborts the tool's signal and fires toolcancel", async () => {
-    const { ToolCancelEvent } = await import("@/lib/webmcp-polyfill");
+    const { ToolCancelEvent } = await import("../src/index");
     const { getToolSignal, finish } = await registerSlow();
     const cancels: Event[] = [];
     document.modelContext!.addEventListener("toolcancel", (e) => cancels.push(e));
@@ -483,7 +484,7 @@ describe("executeTool — cancellation", () => {
   });
 
   it("an already-aborted signal rejects without invoking execute", async () => {
-    const { installWebMCPPolyfill } = await import("@/lib/webmcp-polyfill");
+    const { installWebMCPPolyfill } = await import("../src/index");
     installWebMCPPolyfill();
     const tool = makeTool("never");
     await document.modelContext!.registerTool(tool);
