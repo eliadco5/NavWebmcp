@@ -38,6 +38,19 @@
     },
     "./package.json": "./package.json"
   },
+  "typesVersions": {
+    "*": {
+      "schema": [
+        "./dist/schema.d.ts"
+      ],
+      "react": [
+        "./dist/react/index.d.ts"
+      ],
+      "player": [
+        "./dist/react/player.d.ts"
+      ]
+    }
+  },
   "files": [
     "src",
     "dist",
@@ -72,5 +85,14 @@
     "react": {
       "optional": true
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/eliadco5/NavWebmcp.git",
+    "directory": "packages/bug-reporter"
+  },
+  "homepage": "https://github.com/eliadco5/NavWebmcp/tree/master/packages/bug-reporter#readme",
+  "bugs": {
+    "url": "https://github.com/eliadco5/NavWebmcp/issues"
   }
 }

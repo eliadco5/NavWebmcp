@@ -13,7 +13,7 @@ An in-app "Report a bug" button for any web app. When someone presses it, the re
   - optionally, a screen video;
   - a Playwright test draft and the list of API calls to replay.
 
-This is the browser half. The server half, which stores reports and sends them on to Jira, is [`@navwebmcp/bug-reporter-server`](../bug-reporter-server/README.md).
+This is the browser half. The server half, which stores reports and sends them on to Jira, is [`@navwebmcp/bug-reporter-server`](https://github.com/eliadco5/NavWebmcp/tree/master/packages/bug-reporter-server#readme).
 
 ```bash
 npm install @navwebmcp/bug-reporter @navwebmcp/bug-reporter-server

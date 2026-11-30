@@ -91,11 +91,11 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 8b-2 | 2.12.0 | Shipped (PR #38) | Our OAuth authorization server, refresh tokens | MCP clients connect with standard OAuth instead of a pasted token |
 | 8b-3 | 2.13.0 | Shipped (PR #39) | Enterprise-Managed Authorization (ID-JAG) | IT decides in the IdP which agents may connect; no per-user consent |
 | 9–10a | 2.14.0 | Shipped (PR #40) | `SPEC.md`, JSON Schemas, the conformance kit | The protocol is written down and any server can be checked against it |
-| 9–10b | — | Shipped (PR #41) | npm workspace pipeline and the three uncoupled packages | Polyfill, untrusted text and search usable in any app |
-| 9–10c | — | This PR | `@navwebmcp/bug-reporter` (browser and server parts) | The bug reporter in any web app |
-| 9–10d | — | | Feature intros and agent-operable UI components | Tours and agent-operable UI in any app |
-| 9–10e | — | | `@navwebmcp/server`, then audit, credits, telemetry | NavWebMcp itself usable outside this repo |
-| 3.x A | 3.x | | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
+| 9–10b | — | Shipped (PR #41; untrusted and search back in `lib/`, PR #45) | npm workspace pipeline and the WebMCP polyfill package | `document.modelContext` in any app |
+| 9–10c | — | Shipped (PR #42) | `@navwebmcp/bug-reporter` (browser and server parts) | The bug reporter in any web app |
+| 9–10d, 9–10e | — | Dropped (2026-11-30) | Feature intros, UI components, `@navwebmcp/server`, audit, credits, telemetry as packages | — (they stay app code) |
+| 3.0.0 | 3.0.0 | Next | The breaking defaults parked in 2.x: free text wrapped as `{ untrusted }`, confirmation tokens required | Safe by default, without opting in |
+| 3.x A | 3.1.0 | After 3.0.0 | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
 | 3.x B | 3.x | | Events: push and webhook delivery | Hosts that don't poll (ChatGPT, OpenCode) receive our events |
 | 3.x C | 3.x | | OAuth Client Credentials | Background services connect without a person signing in |
 | 3.x D | 3.x | | Tasks: long-running calls | Work longer than the 15-second deadline, and approvals that wait |
@@ -598,12 +598,16 @@ a removed permission takes to stop an agent, against the cache setting.
 
 ## Days 9–10: Make it a protocol, not just this app
 
-**Split into five PRs** (agreed 2026-11-30): spec first, then packages. (a) 2.14.0: `SPEC.md`,
-the JSON Schemas and the conformance kit. (b) The workspace pipeline and the three uncoupled
-packages. (c) The bug reporter. (d) Intros and UI components. (e) `@navwebmcp/server`, then
-audit, credits and telemetry. Packages don't bump the protocol. Publishing: **workspace only
-for now** (decided 2026-11-30); the packages stay publish-ready, and npmjs.com can be added
-without code changes.
+**Done (2026-11-30).** Shipped in three PRs: (a) 2.14.0, `SPEC.md`, the JSON Schemas and the
+conformance kit; (b) the workspace pipeline and the first packages; (c) the bug reporter.
+The rest of the original plan, (d) intros and UI components and (e) `@navwebmcp/server`
+with audit, credits and telemetry, is **dropped**: they stay app code. `@navwebmcp/server`
+was built (PR #43) and reverted (PR #44). Packages don't bump the protocol. Publishing:
+**workspace only** (decided 2026-11-30); the packages stay publish-ready, and are handed to
+other developers as `npm pack` tarballs until a registry is chosen.
+
+**What is a package now:** `@navwebmcp/webmcp-polyfill`, `@navwebmcp/bug-reporter` and
+`@navwebmcp/bug-reporter-server`, under `packages/`. Everything else is in `lib/`.
 
 **As built in 2.14.0 (shipped, PR #40):**
 - `spec/SPEC.md` with numbered rules; `spec/schemas/` generated from the Zod schemas
@@ -641,7 +645,7 @@ are app code again: `lib/untrusted.ts`, `lib/search/rank.ts` and `lib/conformanc
 the caller's field weights. Only `webmcp-polyfill` and the two bug-reporter packages stay in
 `packages/`.
 
-**As built in 9–10c (this PR):**
+**As built in 9–10c (shipped, PR #42):**
 - `@navwebmcp/bug-reporter` (browser): the capture, inspector, scenario recorder, rrweb
   replay, video, screenshot and the React UI. Entry points: `.` (capture and helpers),
   `./react` (`<BugReporter>` and the dialog), `./player` (the replay player, which imports
@@ -668,60 +672,11 @@ the caller's field weights. Only `webmcp-polyfill` and the two bug-reporter pack
   half mounted from its README; in a real browser, an element report and a recorded
   scenario reached the in-memory store with provenance, logs, screenshots and the replay.
 
-- **`SPEC.md`:** numbered MUST/SHOULD rules extracted from the PRD, README, changelog and
-  skill, plus JSON Schemas for the 12 always-on operations, the `Result` envelope, the
-  error object and the error-code catalogue. It becomes the normative source; the README
-  links to it.
-- **Conformance kit:** `npm run conformance -- <url> --token …` runs the spec's checks
-  against any server. The e2e scripts from each day become its first checks.
-- **Package:** extract the registry, `execute()`, the adapters and the result/error
-  types as `@navwebmcp/server`. This repo becomes its first consumer.
-- **Feature libraries as their own npm packages.** Several features in this repo are
-  useful to any web app, with or without NavWebMcp. Each becomes a package under
-  `packages/` (npm workspaces, versioned with Changesets, ESM with types), and this app
-  consumes it like any other user would.
-
-  **Rule for a package:** it runs without this app's code. Whatever it needs from the host
-  (the signed-in user, a store, Redis, the operation registry) comes through a small
-  interface it declares, and this repo provides the adapter. Each package ships a README,
-  a runnable example, its own tests (moved from `tests/unit`), and a bundle-size budget for
-  anything that runs in the browser. `react`, `zod` and `redis` are peer dependencies.
-
-  **Candidates**, from least to most work. "Couples to" is what the code imports from the
-  rest of the app today, which has to become an interface first.
-
-  | Package | From | What it does | Couples to |
-  |---|---|---|---|
-  | `@navwebmcp/webmcp-polyfill` | `lib/webmcp-polyfill.ts` (now `packages/webmcp-polyfill`) | `document.modelContext` for browsers without native WebMCP | Nothing |
-  | `@navwebmcp/untrusted` | `lib/untrusted.ts` (was `packages/untrusted` in 9–10b; back in `lib/`) | `UntrustedText()` for Zod: mark people's free text, wrap it as `{ untrusted }` for agents | Nothing (Zod) |
-  | `@navwebmcp/search` | `lib/search/rank.ts` (was `packages/search` in 9–10b; back in `lib/`) | Small BM25 ranker over named fields, with "matched on" per hit | Nothing |
-  | **`@navwebmcp/bug-reporter`** | `lib/bugreport/`, `components/bugreport/`, `app/api/bug-report` (now `packages/bug-reporter`, `packages/bug-reporter-server`) | The in-app "Report a bug": console and network ring buffers from page load, element inspector, screenshot and annotation, video, session replay, recorded steps to reproduce, and sinks (store, Jira, chat) | The app context (`useBridge`), the upload token (`lib/auth-tokens`), shared state and Redis |
-  | `@navwebmcp/feature-intros` | `lib/feature-intros/`, `components/FeatureIntro/` | Spotlight tours per tab, versioned so a changed feature is shown again, and a "What's new" list | Roles (`lib/auth`), Redis for "seen" |
-  | `@navwebmcp/ui-components` | `lib/ui-components/`, `lib/ui-relay/` | Agent-operable UI components: state, a `stateSchema` and actions per component, and the relay that lets a remote agent operate the user's open tab | `lib/result`, `lib/schema`, Redis |
-  | `@navwebmcp/audit` | `lib/audit/` | Tamper-evident, hash-chained audit trail with redaction, retention and sinks | `Actor` and `CallMeta` (`lib/operations/types`), Redis |
-  | `@navwebmcp/credits` | `lib/credits/` | Credit-based flow control: admission, ledgers, backpressure, hints, the request gate | `execute()` and operation types, the shared-state mutex, Redis |
-  | `@navwebmcp/telemetry` | `lib/telemetry/` | Usage metrics (human vs agent, latency, error rates) and OTLP export | Management sessions, operation types, Redis |
-
-  Not candidates: `lib/shared-state/` (it knows this app's stores) and the domain modules
-  (reservations, CRM, front office, finance). The Redis client with its timeouts and
-  cooldown (`lib/shared-state/redis.ts`), which most packages use, is passed in rather than
-  packaged.
-
-  **Order:** the three with no coupling first, to set up the workspace, build and publish
-  pipeline. Then the bug reporter, split in two: a browser part (capture and the React UI)
-  and a server part (the route handler and sinks). Then intros and UI components. Audit,
-  credits and telemetry come last, once `@navwebmcp/server` defines the operation and actor
-  types they depend on.
-
-  **Done when:** each package installs into an empty Next.js app and works from its
-  README; this repo's tests, e2e and bench pass unchanged on the packaged code; and
-  `npm pack --dry-run` shows only the intended files.
-
 ## 3.x: MCP extensions we don't support yet
 
 Four official extensions from the [client matrix](https://modelcontextprotocol.io/extensions/client-matrix)
 that 2.x doesn't cover. Planned for the 3.x line, after Days 9–10, so they're built on the
-spec and the package. Each is additive and opt-in (the client declares the extension in
+spec. Each is additive and opt-in (the client declares the extension in
 its per-request capabilities), so after 3.0.0 each can ship as a 3.x MINOR. The 3.0.0
 release itself also carries the breaking defaults parked in 2.x: wrapping people's free
 text as `{ untrusted }` by default, and requiring confirmation tokens by default.
@@ -744,6 +699,18 @@ Nothing renders inside the conversation; the agent describes results in text.
   audit apply as for any other call. The view gets no session cookie and no token.
 - `_meta.ui.csp` lists no external origins: views are self-contained bundles.
 - Hosts without Apps support get the same text and `structuredContent` as today.
+
+**Decided (2026-11-30):**
+- **Order:** 3.0.0 (the breaking defaults) ships first, as its own PR; MCP Apps follows as 3.1.0.
+- **Discovery:** when the client declares `io.modelcontextprotocol/ui`, the operations with a
+  view are listed as native tools with `_meta.ui.resourceUri`. Other clients keep exactly
+  today's always-on set, so their connect cost doesn't change.
+- **First views:** availability (pick a slot, then book it through `tools/call`), the booking
+  confirmation, the reservation list, and a generic dashboard / report view that renders an
+  operation's result (figures, a table or a chart) for the read operations that suit one.
+- **No `@modelcontextprotocol/ext-apps` dependency on the server:** it needs Zod 4 and this
+  app is on Zod 3. The `_meta.ui` fields and the `ui://` resources are plain MCP, and the views
+  speak the postMessage dialect themselves.
 
 **Tests:** each view's resource is served and matches its tool; a call from a view is
 audited like any other; a scoped token's view can't reach past the scope. Manual check in
@@ -848,5 +815,6 @@ extension blocks as before; cancel, TTL expiry, and a restarted instance still s
     (events that ChatGPT and OpenCode can receive), then C, then D. Change it?
 11. **Webhook delivery queue (3.x B):** which queue on Vercel (Vercel Queues, a Redis list
     drained by a cron, an external service)?
-12. **npm scope and registry:** publish as `@navwebmcp/*` on the public npm registry,
-    or keep the packages private (GitHub Packages) at first?
+12. **npm scope and registry:** for now, neither: workspace only, and other developers get
+    `npm pack` tarballs. Still open for later: `@navwebmcp/*` on the public npm registry, or
+    private (GitHub Packages)?

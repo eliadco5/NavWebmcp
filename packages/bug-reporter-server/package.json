@@ -42,5 +42,14 @@
   },
   "peerDependencies": {
     "zod": "^3.23.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/eliadco5/NavWebmcp.git",
+    "directory": "packages/bug-reporter-server"
+  },
+  "homepage": "https://github.com/eliadco5/NavWebmcp/tree/master/packages/bug-reporter-server#readme",
+  "bugs": {
+    "url": "https://github.com/eliadco5/NavWebmcp/issues"
   }
 }

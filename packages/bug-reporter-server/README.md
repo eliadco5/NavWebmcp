@@ -1,6 +1,6 @@
 # @navwebmcp/bug-reporter-server
 
-The server half of [`@navwebmcp/bug-reporter`](../bug-reporter/README.md). It:
+The server half of [`@navwebmcp/bug-reporter`](https://github.com/eliadco5/NavWebmcp/tree/master/packages/bug-reporter#readme). It:
 
 - validates incoming reports;
 - stores reports and their attachments (screenshots, the DOM replay, video);
