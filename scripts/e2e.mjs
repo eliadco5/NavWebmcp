@@ -717,5 +717,33 @@ console.log("2.14.0: the conformance kit against this server (spec/SPEC.md)");
   check("the server serves its spec at the path getCapabilities names", spec.status === 200 && (await spec.text()).includes(`**Version ${VERSION}.**`), spec.status);
 }
 
+console.log("3.1.0: MCP Apps (io.modelcontextprotocol/ui)");
+{
+  const UI = "io.modelcontextprotocol/ui";
+  const appsClient = async (token) => {
+    const t = new StreamableHTTPClientTransport(new URL(`${BASE}/api/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } });
+    const c = new Client({ name: "e2e-apps-host", version: "1.0.0" }, {
+      capabilities: { extensions: { [UI]: { mimeTypes: ["text/html;profile=mcp-app"] } } },
+      ...(ERA === "modern" ? { versionNegotiation: { mode: { pin: MODERN } } } : {}),
+    });
+    await c.connect(t);
+    return c;
+  };
+  const host = await appsClient(alice.token);
+  const listed = (await host.listTools()).tools;
+  const byName = new Map(listed.map((t) => [t.name, t]));
+  check("an Apps host's tools/list: searchAvailability points at its view", byName.get("searchAvailability")?._meta?.ui?.resourceUri === "ui://navwebmcp/availability", byName.get("searchAvailability")?._meta);
+  check("...book is app-only and show_dashboard is listed", JSON.stringify(byName.get("book")?._meta?.ui?.visibility) === '["app"]' && byName.has("show_dashboard"), [...byName.keys()]);
+  const view = (await host.readResource({ uri: "ui://navwebmcp/availability" })).contents[0];
+  check("resources/read serves the view as text/html;profile=mcp-app", view?.mimeType === "text/html;profile=mcp-app" && view.text.startsWith("<!DOCTYPE html>"), view?.mimeType);
+  const plainClient = await mcp(alice.token);
+  const plainNames = (await plainClient.listTools()).tools.map((t) => t.name);
+  check("a client without the extension: tools/list unchanged", !plainNames.includes("show_dashboard") && !plainNames.includes("searchAvailability"), plainNames);
+  const adminHost = await appsClient(bob.token);
+  const dash = await adminHost.callTool({ name: "show_dashboard", arguments: { panels: [{ name: "getOccupancy" }, { name: "listAllReservations" }] } });
+  check("show_dashboard runs its panels", !dash.isError && dash.structuredContent?.panels?.every((p) => p.success), dash.structuredContent ?? dash.content);
+  await Promise.all([host.close(), plainClient.close(), adminHost.close()]);
+}
+
 console.log(`\n${pass} passed, ${failCount} failed`);
 process.exit(failCount ? 1 : 0);

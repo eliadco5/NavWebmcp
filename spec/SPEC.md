@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 3.0.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.1.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
@@ -151,7 +151,14 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 
 ## 13. Extensions and the in-page surface
 
-- **13.1** A server MAY offer the MCP Events extension (`io.modelcontextprotocol/events`), Skills over MCP (`io.modelcontextprotocol/skills`) and enterprise-managed authorization; it MUST advertise each one it offers in `server/discover` capabilities.
+- **13.1** A server MAY offer the MCP Events extension (`io.modelcontextprotocol/events`), Skills over MCP (`io.modelcontextprotocol/skills`), MCP Apps (`io.modelcontextprotocol/ui`, ≥ 3.1.0) and enterprise-managed authorization; it MUST advertise each one it offers in `server/discover` capabilities.
+
+### 13.3 MCP Apps (optional feature, ≥ 3.1.0)
+- **13.3.1** A client is an Apps host when it declares `io.modelcontextprotocol/ui` with `text/html;profile=mcp-app` among its `mimeTypes`: in a request's client capabilities (2026-07-28), or in `initialize` (2025-era clients; a stateless server SHOULD remember that per bearer token). Only Apps hosts MAY be given the tools below; every other client's `tools/list` MUST be unchanged.
+- **13.3.2** A tool whose result has a view MUST carry `_meta.ui.resourceUri`, a `ui://` URI the server serves through `resources/read` as `text/html;profile=mcp-app`. A tool only a view calls MUST carry `_meta.ui.visibility: ["app"]`.
+- **13.3.3** A call from a view is an ordinary `tools/call` on the user's connection: it MUST pass the same checks as any other call (role, scope, input, confirmation, credits) and be audited the same way (§ 6.7). A view MUST NOT receive a token or a session of its own.
+- **13.3.4** A view that changes something MUST use the server's confirmation flow (§ 9.2): the preview first, the `confirmationToken` only on the user's action in the view.
+- **13.3.5** A server SHOULD serve views that load nothing from outside the host's sandbox (no `_meta.ui.csp` domains).
 - **13.2** A server MAY expose the registry in the page through WebMCP `document.modelContext`. If it does, the same operations, schemas, checks and Results (§§ 4–9) MUST apply there.
 
 ## Appendix A. Schemas

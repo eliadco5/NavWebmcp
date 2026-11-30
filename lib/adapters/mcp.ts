@@ -14,6 +14,7 @@ import { fail } from "@/lib/result";
 import { accessOf, canAccess, type Access, type TokenScope } from "@/lib/scope";
 import type { Principal } from "@/lib/access/types";
 import { getLoaded } from "@/lib/loadedTools";
+import { appsToolMeta, registerAppsTools } from "@/lib/apps/register";
 import { flushCurrentSharedState } from "@/lib/shared-state";
 import { inputObject, outputObject, toJsonSchema } from "@/lib/schema";
 // Installs the UI relay the ui_* ops reach through lib/ui-relay/port.ts.
@@ -145,6 +146,9 @@ interface McpContext {
   scope?: TokenScope;
   /** The IdP principal's grants and denies (2.11.0), for tools/list too. */
   principal?: Principal;
+  /** The client renders MCP Apps views (3.1.0; lib/apps/hosts.ts). Set by the
+   *  route once it has read the request's messages (setAppsHost). */
+  apps?: boolean;
 }
 
 // Per-request ALS holding the caller's role and bearer token.
@@ -153,6 +157,13 @@ const mcpContext = new AsyncLocalStorage<McpContext>();
 
 export function getMcpContext(): McpContext | undefined {
   return mcpContext.getStore();
+}
+
+/** The route calls this after reading the request body: whether this client
+ *  renders MCP Apps views decides which tools tools/list carries (3.1.0). */
+export function setAppsHost(apps: boolean): void {
+  const ctx = mcpContext.getStore();
+  if (ctx) ctx.apps = apps;
 }
 
 // Back-compat: callers that only need role
@@ -366,13 +377,118 @@ export function registerMcpTools(server: McpServer) {
 
   // Determine which non-alwaysOn ops are currently loaded for this token
   const loaded = getLoaded(token);
+  // MCP Apps hosts (3.1.0) also get the operations that have a view, and those
+  // a view calls (app-only, hidden from the model); everyone else sees no change.
+  const apps = ctx?.apps === true;
+
+  // One tool call: the caller, then execute(), then the MCP result. Shared by
+  // every registered tool and by the Apps dashboard (lib/apps/register.ts).
+  const callTool = (op: AnyOp) => async (input: Record<string, unknown>, sdkCtx: ToolCallContext) => {
+    // mcp-handler's Streamable HTTP transport resolves the route's own
+    // Response before this callback finishes running (the body is a
+    // stream, and the tool call executes as part of writing to it) — so
+    // withSharedState's wrapper-level flush (app/api/[transport]/route.ts)
+    // can fire before the mutation below happens. flushCurrentSharedState()
+    // here flushes at the moment completion is actually known, using the
+    // AsyncLocalStorage baseline that survives this same async boundary
+    // (mcpContext, right below, already relies on the same guarantee).
+    try {
+      const authInfo = sdkCtx?.http?.authInfo;
+      const reqMeta = sdkCtx?.mcpReq?._meta;
+      const userId = authInfo?.extra?.userId as string | undefined;
+      const role = authInfo?.extra?.role as Role | undefined;
+      const scope = authInfo?.extra?.scope as TokenScope | undefined;
+      const principal = authInfo?.extra?.principal as Principal | undefined;
+      const elicitation = elicitationAnswer(sdkCtx?.mcpReq);
+      const meta: CallMeta = {
+        ...mcpRequestMeta(sdkCtx?.http?.req?.headers),
+        creditRequest: creditRequestOf(reqMeta),
+        ...(elicitation && { elicitation }),
+        ...(untrusted === "wrap" && { untrusted }),
+      };
+      const format: TextFormat = asFormat(reqMeta?.[FORMAT_META_KEY]) ?? connectionFormat;
+
+      if (!userId || !role) {
+        const err = fail("UNAUTHENTICATED", "A valid user token is required.");
+        const denied = {
+          operation: op.name,
+          input,
+          success: false,
+          output: err.error,
+          errorCode: err.error.code,
+          actor: { type: "agent", userId: "anonymous", role: "customer", assurance: "asserted" } satisfies Actor,
+          meta: { ...meta, callId: crypto.randomUUID() },
+        };
+        auditLog.recordCall(denied);
+        await Promise.all([
+          auditOperation({ ...denied, op }),
+          observeCall({ ...denied, permission: op.permission, durationMs: 0, startedAt: Date.now() }),
+        ]);
+        return errorResult(err.error, undefined, false, format);
+      }
+
+      // The client's name and version: from the request's own envelope on
+      // 2026-07-28, or from `initialize` on 2025-era clients (the SDK fills
+      // this accessor in either way). Unknown when neither carried it.
+      const client = server.server?.getClientVersion?.();
+      const clientId: string = authInfo?.clientId ?? userId;
+      await noteAgentSoftware(clientId, client?.name, client?.version);
+      const actor: Actor = {
+        type: "agent",
+        userId,
+        role,
+        assurance: "verified",
+        sessionId: authInfo?.extra?.sid as string | undefined,
+        agent: {
+          clientId,
+          name: client?.name,
+          version: client?.version,
+        },
+        ...idpOf(principal),
+      };
+      const bearerToken: string = authInfo?.token ?? "";
+      // execute() re-checks the role on every call (defense-in-depth on
+      // top of the registration-time gate above) and audits the outcome.
+      const { result, credits } = await executeDetailed(
+        op.name,
+        input,
+        { userId, role, token: bearerToken, ...(scope && { scope }), ...(principal && { principal }), actor, meta }
+      );
+      // A client that can elicit gets the approval question asked of its user
+      // directly, instead of a CONFIRMATION_REQUIRED for the model to relay.
+      if (server.server?.getClientCapabilities?.()?.elicitation) {
+        const asks = pendingConfirmations(op, input, result);
+        if (asks) return elicitationRequest(asks) as never;
+      }
+      const hinted = Boolean(result.credits?.hint);
+      if (!result.success) return errorResult(result.error, credits, hinted, format);
+      const data = untrusted === "wrap" ? wrapOutput(op, input, result.data) : result.data;
+      // The text block is kept for clients that predate structuredContent
+      // (and for scripts/bench.mjs, which parses content[0].text).
+      const content = [{ type: "text" as const, text: formatText(data, format) }];
+      if (hinted && credits) content.push(hintBlock(credits));
+      // A replay says so in a block the model reads; structuredContent stays the op's own data.
+      if (result.idempotency) {
+        content.push({ type: "text" as const, text: `[idempotency] Replayed the earlier result for idempotencyKey '${result.idempotency.key}'; nothing ran again.` });
+      }
+      return {
+        content,
+        structuredContent: data as Record<string, unknown>,
+        ...creditsMeta(credits, result.idempotency),
+      };
+    } finally {
+      await flushCurrentSharedState();
+    }
+  };
 
   for (const op of registry) {
     // Role and token-scope gate (applies to all ops)
     if (!canAccess(callerAccess, op)) continue;
 
-    // Non-alwaysOn ops are only registered if explicitly loaded
-    if (!op.alwaysOn && !loaded.has(op.name)) continue;
+    const ui = apps ? appsToolMeta(op.name, loaded.has(op.name)) : undefined;
+    // Non-alwaysOn ops are only registered if explicitly loaded, or on an Apps host
+    // when they have a view or a view calls them.
+    if (!op.alwaysOn && !loaded.has(op.name) && !ui) continue;
 
     server.registerTool(
       op.name,
@@ -389,105 +505,11 @@ export function registerMcpTools(server: McpServer) {
         annotations: mcpAnnotations(op),
         // The tool's credit cost on its own, for protocol-aware clients; the
         // same number explore/search/describe_tool/getCapabilities report.
-        _meta: { [CREDITS_META_KEY]: { cost: creditCost(op) } },
+        _meta: { [CREDITS_META_KEY]: { cost: creditCost(op) }, ...ui },
       },
-      async (input: Record<string, unknown>, sdkCtx: ToolCallContext) => {
-        // mcp-handler's Streamable HTTP transport resolves the route's own
-        // Response before this callback finishes running (the body is a
-        // stream, and the tool call executes as part of writing to it) — so
-        // withSharedState's wrapper-level flush (app/api/[transport]/route.ts)
-        // can fire before the mutation below happens. flushCurrentSharedState()
-        // here flushes at the moment completion is actually known, using the
-        // AsyncLocalStorage baseline that survives this same async boundary
-        // (mcpContext, right below, already relies on the same guarantee).
-        try {
-          const authInfo = sdkCtx?.http?.authInfo;
-          const reqMeta = sdkCtx?.mcpReq?._meta;
-          const userId = authInfo?.extra?.userId as string | undefined;
-          const role = authInfo?.extra?.role as Role | undefined;
-          const scope = authInfo?.extra?.scope as TokenScope | undefined;
-          const principal = authInfo?.extra?.principal as Principal | undefined;
-          const elicitation = elicitationAnswer(sdkCtx?.mcpReq);
-          const meta: CallMeta = {
-            ...mcpRequestMeta(sdkCtx?.http?.req?.headers),
-            creditRequest: creditRequestOf(reqMeta),
-            ...(elicitation && { elicitation }),
-            ...(untrusted === "wrap" && { untrusted }),
-          };
-          const format: TextFormat = asFormat(reqMeta?.[FORMAT_META_KEY]) ?? connectionFormat;
-
-          if (!userId || !role) {
-            const err = fail("UNAUTHENTICATED", "A valid user token is required.");
-            const denied = {
-              operation: op.name,
-              input,
-              success: false,
-              output: err.error,
-              errorCode: err.error.code,
-              actor: { type: "agent", userId: "anonymous", role: "customer", assurance: "asserted" } satisfies Actor,
-              meta: { ...meta, callId: crypto.randomUUID() },
-            };
-            auditLog.recordCall(denied);
-            await Promise.all([
-              auditOperation({ ...denied, op }),
-              observeCall({ ...denied, permission: op.permission, durationMs: 0, startedAt: Date.now() }),
-            ]);
-            return errorResult(err.error, undefined, false, format);
-          }
-
-          // The client's name and version: from the request's own envelope on
-          // 2026-07-28, or from `initialize` on 2025-era clients (the SDK fills
-          // this accessor in either way). Unknown when neither carried it.
-          const client = server.server?.getClientVersion?.();
-          const clientId: string = authInfo?.clientId ?? userId;
-          await noteAgentSoftware(clientId, client?.name, client?.version);
-          const actor: Actor = {
-            type: "agent",
-            userId,
-            role,
-            assurance: "verified",
-            sessionId: authInfo?.extra?.sid as string | undefined,
-            agent: {
-              clientId,
-              name: client?.name,
-              version: client?.version,
-            },
-            ...idpOf(principal),
-          };
-          const bearerToken: string = authInfo?.token ?? "";
-          // execute() re-checks the role on every call (defense-in-depth on
-          // top of the registration-time gate above) and audits the outcome.
-          const { result, credits } = await executeDetailed(
-            op.name,
-            input,
-            { userId, role, token: bearerToken, ...(scope && { scope }), ...(principal && { principal }), actor, meta }
-          );
-          // A client that can elicit gets the approval question asked of its user
-          // directly, instead of a CONFIRMATION_REQUIRED for the model to relay.
-          if (server.server?.getClientCapabilities?.()?.elicitation) {
-            const asks = pendingConfirmations(op, input, result);
-            if (asks) return elicitationRequest(asks) as never;
-          }
-          const hinted = Boolean(result.credits?.hint);
-          if (!result.success) return errorResult(result.error, credits, hinted, format);
-          const data = untrusted === "wrap" ? wrapOutput(op, input, result.data) : result.data;
-          // The text block is kept for clients that predate structuredContent
-          // (and for scripts/bench.mjs, which parses content[0].text).
-          const content = [{ type: "text" as const, text: formatText(data, format) }];
-          if (hinted && credits) content.push(hintBlock(credits));
-          // A replay says so in a block the model reads; structuredContent stays the op's own data.
-          if (result.idempotency) {
-            content.push({ type: "text" as const, text: `[idempotency] Replayed the earlier result for idempotencyKey '${result.idempotency.key}'; nothing ran again.` });
-          }
-          return {
-            content,
-            structuredContent: data as Record<string, unknown>,
-            ...creditsMeta(credits, result.idempotency),
-          };
-        } finally {
-          await flushCurrentSharedState();
-        }
-      }
+      callTool(op)
     );
   }
+
+  if (apps) registerAppsTools(server, { access: callerAccess, callTool });
 }

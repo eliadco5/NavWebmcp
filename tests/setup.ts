@@ -4,6 +4,7 @@ const SINGLETON_KEYS = [
   "__bookingStore",
   "__auditLog",
   "__loadedToolsStore",
+  "__appsHostStore",
   "__crmGuests",
   "__crmPreferences",
   "__crmLoyalty",

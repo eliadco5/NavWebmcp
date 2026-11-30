@@ -68,7 +68,7 @@ ends with a "behind master?" check.
 
 **Versioning:** every day is additive, so it's a **2.x MINOR** bump. The one item that
 would change confirmation semantics (enforcing confirmation tokens) is opt-in, so it
-stays MINOR too. Making enforcement the default would be 3.0.0 (see open questions).
+stays MINOR too. Enforcement became the default in 3.0.0 (PR #47).
 
 ## Overview
 
@@ -94,8 +94,8 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 9–10b | — | Shipped (PR #41; untrusted and search back in `lib/`, PR #45) | npm workspace pipeline and the WebMCP polyfill package | `document.modelContext` in any app |
 | 9–10c | — | Shipped (PR #42) | `@navwebmcp/bug-reporter` (browser and server parts) | The bug reporter in any web app |
 | 9–10d, 9–10e | — | Dropped (2026-11-30) | Feature intros, UI components, `@navwebmcp/server`, audit, credits, telemetry as packages | — (they stay app code) |
-| 3.0.0 | 3.0.0 | Next | The breaking defaults parked in 2.x: free text wrapped as `{ untrusted }`, confirmation tokens required | Safe by default, without opting in |
-| 3.x A | 3.1.0 | After 3.0.0 | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
+| 3.0.0 | 3.0.0 | Shipped (PR #47) | The breaking defaults parked in 2.x: free text wrapped as `{ untrusted }`, confirmation tokens required | Safe by default, without opting in |
+| 3.x A | 3.1.0 | This PR | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
 | 3.x B | 3.x | | Events: push and webhook delivery | Hosts that don't poll (ChatGPT, OpenCode) receive our events |
 | 3.x C | 3.x | | OAuth Client Credentials | Background services connect without a person signing in |
 | 3.x D | 3.x | | Tasks: long-running calls | Work longer than the 15-second deadline, and approvals that wait |
@@ -374,7 +374,7 @@ a client that doesn't use them.
   `X-NavWebMcp-Untrusted` header) gets them as `{ "untrusted": "..." }` in
   `structuredContent` and the text block, and the wrapped schema in `tools/list` and
   `describe_tool`; `invoke` wraps relayed results by each called operation's schema.
-  Opt-in because it changes the field's type (wrapping by default is a 3.0.0 change);
+  Opt-in because it changes the field's type (wrapping became the default in 3.0.0);
   `/api/call` and the UI always get strings. Event payloads are always wrapped.
 - **`load_tools` / `unload_tools` return `loaded`**, the promoted set, inline. Returning
   the loaded tools' input schemas too was tried and dropped: it added 350 to 1,500 tokens
@@ -678,7 +678,7 @@ Four official extensions from the [client matrix](https://modelcontextprotocol.i
 that 2.x doesn't cover. Planned for the 3.x line, after Days 9–10, so they're built on the
 spec. Each is additive and opt-in (the client declares the extension in
 its per-request capabilities), so after 3.0.0 each can ship as a 3.x MINOR. The 3.0.0
-release itself also carries the breaking defaults parked in 2.x: wrapping people's free
+release (PR #47) carried the breaking defaults parked in 2.x: wrapping people's free
 text as `{ untrusted }` by default, and requiring confirmation tokens by default.
 
 Re-read each extension's spec at the start of its day: they change faster than the core.
@@ -711,6 +711,20 @@ Nothing renders inside the conversation; the agent describes results in text.
 - **No `@modelcontextprotocol/ext-apps` dependency on the server:** it needs Zod 4 and this
   app is on Zod 3. The `_meta.ui` fields and the `ui://` resources are plain MCP, and the views
   speak the postMessage dialect themselves.
+
+**As built in 3.1.0 (this PR):**
+- `lib/apps/`: host detection (`hosts.ts`; the 2026-07-28 envelope per request, a 2025
+  `initialize` remembered per token in shared state), the tool `_meta` and `show_dashboard`
+  (`register.ts`), and three views in plain JavaScript (`views/`, compiled by
+  `npm run gen:apps`). No `@modelcontextprotocol/ext-apps` dependency on the server.
+- Views: availability (book with a click, name from `getContext`, an `idempotencyKey` per
+  attempt), reservations (cancel shows the server's preview, then sends the token), and a
+  report view that renders any read result by its shape (figures, tables, single-series bar
+  charts with a table each) plus `show_dashboard`'s panels.
+- `book` and `cancelReservation` are app-only on Apps hosts; the model keeps `invoke`.
+- Checked: unit tests over the SDK (listing, scope, resources, audit, confirmation,
+  dashboard), and every view in a browser host built on the official `AppBridge`
+  (ext-apps 2.0.4), over both MCP eras, light and dark. Not yet: Claude Desktop itself.
 
 **Tests:** each view's resource is served and matches its tool; a call from a view is
 audited like any other; a scoped token's view can't reach past the scope. Manual check in

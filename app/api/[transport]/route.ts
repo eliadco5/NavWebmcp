@@ -1,6 +1,9 @@
 import { createMcpHandler, withMcpAuth } from "mcp-handler";
 import type { AuthInfo } from "@modelcontextprotocol/server";
-import { formatFromRequest, formatText, registerMcpTools, withMcpAuthRole } from "@/lib/adapters/mcp";
+import { formatFromRequest, formatText, registerMcpTools, setAppsHost, withMcpAuthRole } from "@/lib/adapters/mcp";
+import { registerAppsResources } from "@/lib/apps/register";
+import { appsDeclared, isAppsHost, noteInitialize } from "@/lib/apps/hosts";
+import { APPS_EXTENSION_ID } from "@/lib/apps/constants";
 import { registerEvents } from "@/lib/adapters/mcp-events";
 import { EMA_EXTENSION_ID, emaEnabled } from "@/lib/oauth/id-jag";
 import { attachSkills } from "@/lib/skills";
@@ -30,12 +33,15 @@ export const maxDuration = 60;
 // request's caller and loaded tools. The old HTTP+SSE transport is gone.
 // Since 2.9.0 it also serves two MCP extensions, advertised in server/discover:
 // Events (events/list, events/poll) and Skills (skills/list, skills/get and the
-// skill's files through resources/read).
+// skill's files through resources/read). Since 3.1.0, MCP Apps: views as ui://
+// resources, and on hosts that render them, the tools that show one.
 const mcpHandler = createMcpHandler(
   async (server) => {
     registerMcpTools(server);
     registerEvents(server);
     await attachSkills(server);
+    registerAppsResources(server);
+    server.server.registerCapabilities({ extensions: { [APPS_EXTENSION_ID]: {} } });
     // 2.13.0: tokens can come from the organisation's IdP (an ID-JAG at /api/oauth/token).
     if (emaEnabled()) server.server.registerCapabilities({ extensions: { [EMA_EXTENSION_ID]: {} } });
   },
@@ -123,6 +129,11 @@ async function gatedMcp(req: Request): Promise<Response> {
     "agent",
     async () => {
       const messages = await bodyMessages(req);
+      // 3.1.0: does this client render MCP Apps views? (lib/apps/hosts.ts)
+      const apps = appsDeclared(messages);
+      const token = auth?.token ?? "";
+      if (apps.initialize !== undefined) noteInitialize(token, apps.initialize);
+      setAppsHost(isAppsHost(token, apps.request ?? apps.initialize));
       // 2.11.0: whose permissions can't be worked out right now get a
       // retryable refusal, never a guess (UNAUTHENTICATED, retryable).
       const unavailable = auth?.extra?.unavailable as string | undefined;
@@ -137,7 +148,7 @@ async function gatedMcp(req: Request): Promise<Response> {
   );
 }
 
-type RpcMessage = { id?: unknown; method?: unknown };
+type RpcMessage = { id?: unknown; method?: unknown; params?: unknown };
 
 async function bodyMessages(req: Request): Promise<RpcMessage[]> {
   try {
