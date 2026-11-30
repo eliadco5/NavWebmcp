@@ -44,6 +44,9 @@ export interface AgentClient {
   /** "oauth" clients (2.12.0): the OAuth client_id that connected it (a CIMD
    *  URL or a registered id), and that client's name as it gave it. */
   oauthClientId?: string;
+  /** How an "oauth" client got its tokens: unset, the browser flow (2.12.0);
+   *  "id-jag", the organisation's IdP vouched (2.13.0, enterprise-managed). */
+  grant?: "id-jag";
 }
 
 export interface EndRecord {

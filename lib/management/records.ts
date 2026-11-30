@@ -24,7 +24,10 @@ export type RecordKind =
   | "sessions" | "clients" | "ended" | "seen" | "software" | "idpUsers"
   // 2.12.0, the OAuth authorization server: dynamically registered clients,
   // refresh tokens (stored hashed), and the one-use marks of used refresh tokens.
-  | "oauthClients" | "refreshTokens" | "refreshUsed";
+  | "oauthClients" | "refreshTokens" | "refreshUsed"
+  // 2.13.0, enterprise-managed authorization: an IdP identity linked by email to
+  // an existing SSO account, and the agent client of each (OAuth client, person).
+  | "idpLinks" | "emaClients";
 
 function keyFor(kind: RecordKind): string {
   return `webmcp:mgmt:${NAMESPACE}:${kind}`;

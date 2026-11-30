@@ -1,6 +1,6 @@
 # NavWebMcp protocol guide
 
-How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.12.0** (`lib/protocol.ts`). What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
+How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.13.0** (`lib/protocol.ts`). What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
 
 ```
 WebMCP          W3C Web Machine Learning CG draft standard (document.modelContext)
@@ -149,7 +149,7 @@ sequenceDiagram
         Platform-->>Agent: { user: { id, displayName }, role, today: "2026-07-22", timezone: "UTC" }
     and
         Agent->>Platform: getCapabilities()
-        Platform-->>Agent: { protocolVersion: "2.12.0", capabilityHash: "3f2a1b4c", tools: [{ name, permission, requiresConfirmation, credits }] }
+        Platform-->>Agent: { protocolVersion: "2.13.0", capabilityHash: "3f2a1b4c", tools: [{ name, permission, requiresConfirmation, credits }] }
     end
 
     Note over Agent: Knows who the user is and what<br/>their role allows — before asking anything
@@ -521,6 +521,18 @@ The scope is signed into the token (a 7th field in its payload), so every instan
 
 Discovery shows only what the token can call: `tools/list`, `explore`, `search`, `describe_tool`, `load_tools` and `getCapabilities`, whose `capabilityHash` covers the scoped set and which returns the `scope` itself. The always-on tools are always callable. Events: `events/list` and `events/poll` offer an event type only when the token can use an operation in its modules, checked at subscribe time and on every poll. The OAuth `scopes` the MCP auth layer sees drop `booking:write` on a read-only token. Revoking the agent client rejects its token from the next call.
 
+### Enterprise-managed authorization (≥ 2.13.0)
+
+The `io.modelcontextprotocol/enterprise-managed-authorization` extension: the organisation's IdP decides which agents may connect, and the person never sees a consent screen here.
+
+1. The MCP client signs the person in at the IdP (its own SSO), then exchanges the ID token there (RFC 8693, `requested_token_type=urn:ietf:params:oauth:token-type:id-jag`, `audience` = this app's issuer, `resource` = `/api/mcp`) for an **ID-JAG**. The IdP applies its policy at this step.
+2. It sends the ID-JAG to `POST /api/oauth/token` with `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer` and `assertion=<ID-JAG>`, authenticating with its client secret (public clients get `invalid_client`).
+3. The app checks it (draft-ietf-oauth-identity-assertion-authz-grant §4.4.1): `typ` `oauth-id-jag+jwt`; `iss` a trusted IdP (the sign-in IdP, or `EMA_TRUSTED_ISSUERS`); the signature against that IdP's keys; `aud` this issuer; `client_id` the authenticated client; `exp`, with at most 15 minutes of life; `resource`, if present, this server; `tenant` if configured. Each ID-JAG is accepted once. A failed check is `invalid_grant`.
+4. The person is found by issuer and subject; on first contact, an existing SSO account with the same email is linked. Their role and grants come from their groups (in the ID-JAG, else from their last sign-in) or the permissions platform, as for sign-in; none gives `access_denied`.
+5. The response is an access token (the usual agent token, an hour by default) and no refresh token. A `scope` of `booking:read` in the ID-JAG makes it read only. Each client and person pair is one agent client of kind `oauth`, shown on the Agent tab as connected by the organisation, and revocable there.
+
+The authorization server metadata lists the grant in `grant_types_supported`, `urn:ietf:params:oauth:grant-profile:id-jag` in `authorization_grant_profiles_supported`, and the extension; `server/discover` lists the extension too.
+
 ### Connecting with OAuth (≥ 2.12.0)
 
 An MCP client no longer needs a pasted token. The app is its own OAuth 2.1 authorization server, as the MCP authorization spec (2026-07-28) describes:
@@ -648,6 +660,7 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 2.7.0 | Optional paging (`limit`, `cursor`, `nextCursor`) and field selection (`fields`) on the list operations |
 | 2.8.0 | Ranked `search({ query })`; `describe_tool` side effects, preconditions, next steps, undo operation and opt-in examples |
 | 2.9.0 | MCP Events (poll), the agent skill over MCP, opt-in `{ untrusted }` wrapping of people's free text, `load_tools` / `unload_tools` return the promoted set |
+| 2.13.0 | Enterprise-managed authorization: the JWT bearer grant with the organisation's ID-JAG, trusted issuers, account linking by subject then email, no refresh token |
 | 2.12.0 | OAuth 2.1 authorization server for MCP clients: CIMD and DCR, consent with narrowing, PKCE, one-use codes, rotating refresh tokens, revocation |
 | 2.11.0 | Organisation sign-in: OIDC and SAML, roles and per-operation grants from IdP groups or a permissions platform, re-resolved per request |
 | 2.10.0 | Scoped agent tokens (permissions, modules, operations, `maxRefundAmount`, `maxCallsPerHour`, shorter expiry), discovery and events filtered by the scope, `RATE_LIMITED`, the per-write audit `reason` |

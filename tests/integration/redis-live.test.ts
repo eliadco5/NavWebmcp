@@ -3,6 +3,7 @@
 //   REDIS_LIVE_URL=redis://localhost:6379 npx vitest run tests/integration/redis-live.test.ts
 // Skipped otherwise. Uses its own namespace and deletes its keys afterwards.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import crypto from 'node:crypto'
 
 const URL = process.env.REDIS_LIVE_URL
 const NS = `livetest${Date.now()}`
@@ -210,5 +211,18 @@ describe.skipIf(!URL)('against a real Redis', () => {
     expect(await putRecordIfAbsent('refreshUsed', 'live-rt-1', { at: 'now' })).toBe(true)
     globalThis.__mgmtRecords = undefined
     expect(await putRecordIfAbsent('refreshUsed', 'live-rt-1', { at: 'now' })).toBe(false)
+  })
+
+  it('EMA: an ID-JAG is accepted once across "instances"; an email link reads back', async () => {
+    const { markOnce } = await import('@/lib/one-use')
+    const jti = `https://idp.live|${crypto.randomUUID()}`
+    expect(await markOnce('id-jag', jti, 60_000)).toBe(true)
+    globalThis.__oneUse = undefined // another instance
+    expect(await markOnce('id-jag', jti, 60_000)).toBe(false)
+    const { getRecord, putRecord } = await import('@/lib/management/records')
+    const id = `idp_live${crypto.randomUUID().slice(0, 8)}`
+    await putRecord('idpLinks', id, { userId: 'idp_target' })
+    globalThis.__mgmtRecords = undefined
+    expect(await getRecord('idpLinks', id)).toEqual({ userId: 'idp_target' })
   })
 })

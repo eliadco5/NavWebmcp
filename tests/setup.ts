@@ -50,6 +50,8 @@ const SINGLETON_KEYS = [
   "__oneUse",
   "__cimdFetch",
   "__cimdCache",
+  "__emaJwks",
+  "__emaJwksUri",
 ] as const;
 
 beforeEach(() => {

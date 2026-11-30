@@ -46,6 +46,15 @@ Every environment variable the app reads. All are optional: with none set, the a
 | `OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `2592000` (30 days) | How long a refresh token lives unused, 1 hour to 90 days. Each use issues a new one; reusing an old one revokes the connection |
 | `OAUTH_TRUSTED_CLIENT_HOSTS` | unset (any public https host) | Comma-separated hosts allowed as Client ID Metadata Document client_ids |
 
+**Enterprise-managed authorization** (2.13.0). An MCP client that signed the person in at the organisation's IdP sends an ID-JAG (an identity assertion the IdP issues for this app, after applying its own policy) to `/api/oauth/token` with the JWT bearer grant, and gets an access token with no browser and no consent screen here. On when at least one IdP is trusted and OAuth is on.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `EMA_ENABLED` | on | `false`: the ID-JAG grant is refused and not advertised |
+| `EMA_TRUSTED_ISSUERS` | unset | JSON array of extra ID-JAG issuers: a string, or `{ "issuer", "jwks_uri"?, "algorithms"?, "groups_claim"?, "tenant"? }`. Without `jwks_uri` the keys come from the issuer's discovery document. Asymmetric algorithms only. The sign-in IdP (`IDP_ISSUER`) is always trusted |
+
+The person's role and grants come from the same `IDP_ROLE_MAP`, `IDP_PERMISSION_MAP` or permissions platform as SSO sign-in. Only confidential OAuth clients (registered with a client secret) may use the grant. Each ID-JAG is accepted once and may live at most 15 minutes; no refresh token is issued, so the client asks the IdP for a new ID-JAG when its access token expires.
+
 **Organisation sign-in** (2.11.0). With `AUTH_MODE=idp`, people sign in with the organisation's IdP and there are no app passwords or role switcher. Configure OIDC, SAML or both; the login page offers whichever is set.
 
 | Variable | Default | What it does |

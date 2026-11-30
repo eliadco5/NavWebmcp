@@ -12,9 +12,19 @@
 // contractor (support, cancelReservation and listAllReservations denied) and
 // stranger (no mapped group). Every check signs in through Keycloak's own login
 // page, by OIDC and by SAML, then calls the app as that person and as their agent.
+//
+// Enterprise-managed authorization (2.13.0): an MCP client signs a person in at
+// Keycloak (its own client, "mcp-agent"), exchanges the ID token for an ID-JAG,
+// and redeems that at our token endpoint. Keycloak (26.4 here, and as of 26.7
+// only on the accepting side) doesn't issue ID-JAGs, so a small token exchange
+// service in this script plays the IdP's ID-JAG issuer: it checks Keycloak's ID
+// token against Keycloak's keys and signs the ID-JAG with its own key, which the
+// app trusts through EMA_TRUSTED_ISSUERS.
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
+import http from "node:http";
+import crypto from "node:crypto";
 
 const args = process.argv.slice(2);
 const keep = args.includes("--keep");
@@ -26,6 +36,8 @@ const req = createRequire(pathToFileURL(process.cwd() + "/package.json"));
 const pw = await import(pathToFileURL(req.resolve("playwright")));
 const chromium = pw.chromium ?? pw.default.chromium;
 const { Client, StreamableHTTPClientTransport } = await import(pathToFileURL(req.resolve("@modelcontextprotocol/client")));
+const jose = await import(pathToFileURL(req.resolve("jose")));
+const XCHG = "http://localhost:8190"; // the ID-JAG issuer (token exchange)
 
 let pass = 0;
 let failCount = 0;
@@ -68,11 +80,38 @@ const env = {
   SAML_ENTRY_POINT: `${REALM}/protocol/saml`,
   SAML_IDP_CERT: samlCert,
   SAML_IDP_ISSUER: REALM,
+  EMA_TRUSTED_ISSUERS: JSON.stringify([{ issuer: XCHG, jwks_uri: `${XCHG}/jwks`, algorithms: ["ES256"] }]),
 };
+
+// The ID-JAG issuer: RFC 8693 token exchange of a Keycloak ID token for an ID-JAG.
+const xKeys = await jose.generateKeyPair("ES256");
+const xJwk = { ...(await jose.exportJWK(xKeys.publicKey)), kid: "x1", alg: "ES256", use: "sig" };
+const kcKeys = jose.createRemoteJWKSet(new URL(`${REALM}/protocol/openid-connect/certs`));
+const exchange = http.createServer(async (rq, rs) => {
+  const send = (status, body) => { rs.writeHead(status, { "Content-Type": "application/json" }); rs.end(JSON.stringify(body)); };
+  if (rq.url === "/jwks") return send(200, { keys: [xJwk] });
+  if (rq.url !== "/token" || rq.method !== "POST") return send(404, { error: "not_found" });
+  let raw = "";
+  for await (const chunk of rq) raw += chunk;
+  const f = new URLSearchParams(raw);
+  if (f.get("grant_type") !== "urn:ietf:params:oauth:grant-type:token-exchange" || f.get("requested_token_type") !== "urn:ietf:params:oauth:token-type:id-jag") return send(400, { error: "invalid_request" });
+  try {
+    const { payload: id } = await jose.jwtVerify(f.get("subject_token") ?? "", kcKeys, { issuer: REALM, audience: "mcp-agent" });
+    const now = Math.floor(Date.now() / 1000);
+    const jag = await new jose.SignJWT({ sub: id.sub, email: id.email, groups: id.groups, client_id: f.get("client_id_at_as"), ...(f.get("resource") && { resource: f.get("resource") }), ...(f.get("scope") && { scope: f.get("scope") }), jti: crypto.randomUUID() })
+      .setProtectedHeader({ alg: "ES256", kid: "x1", typ: "oauth-id-jag+jwt" })
+      .setIssuer(XCHG).setAudience(f.get("audience")).setIssuedAt(now).setExpirationTime(now + 300).sign(xKeys.privateKey);
+    send(200, { access_token: jag, issued_token_type: "urn:ietf:params:oauth:token-type:id-jag", token_type: "N_A", expires_in: 300 });
+  } catch (e) {
+    send(400, { error: "invalid_request", error_description: String(e) });
+  }
+});
+await new Promise((r) => exchange.listen(8190, r));
 const server = spawn("npx", ["next", "start", "-p", "3000"], { env, shell: process.platform === "win32", stdio: ["ignore", "ignore", "inherit"] });
 const stop = () => {
   if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(server.pid), "/T", "/F"], { stdio: "ignore" });
   else server.kill();
+  exchange.close();
 };
 let browser;
 try {
@@ -149,12 +188,53 @@ try {
   const codySaml = await signIn("contractor", "saml");
   check("contractor by SAML is support with the deny", codySaml.me.body?.user?.role === "support" && (await codySaml.call("listAllReservations", {})).error?.code === "FORBIDDEN", { url: codySaml.url, me: codySaml.me });
 
-  console.log("access removed at the IdP");
   const admin = await (await fetch(`${KC}/realms/master/protocol/openid-connect/token`, {
     method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ grant_type: "password", client_id: "admin-cli", username: "admin", password: "admin" }),
   })).json();
   const kc = (path, init = {}) => fetch(`${KC}/admin/realms/navwebmcp${path}`, { ...init, headers: { Authorization: `Bearer ${admin.access_token}`, "Content-Type": "application/json", ...(init.headers ?? {}) } });
+
+  console.log("2.13.0: enterprise-managed authorization (ID-JAG)");
+  {
+    // The MCP client's own client at the IdP, for its SSO (password grant here, in place of its browser sign-in).
+    if (!(await (await kc("/clients?clientId=mcp-agent")).json()).length) {
+      await kc("/clients", { method: "POST", body: JSON.stringify({
+        clientId: "mcp-agent", publicClient: false, secret: "mcp-agent-secret", directAccessGrantsEnabled: true, standardFlowEnabled: false,
+        protocolMappers: [{ name: "groups", protocol: "openid-connect", protocolMapper: "oidc-group-membership-mapper", config: { "claim.name": "groups", "full.path": "false", "id.token.claim": "true" } }],
+      }) });
+    }
+    const asm = await (await fetch(`${APP}/.well-known/oauth-authorization-server`)).json();
+    const GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+    check("AS metadata advertises the jwt-bearer grant and the ID-JAG profile", asm.grant_types_supported.includes(GRANT) && asm.authorization_grant_profiles_supported?.includes("urn:ietf:params:oauth:grant-profile:id-jag"), asm.grant_types_supported);
+    const reg = await (await fetch(`${APP}/api/oauth/register`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_name: "Org MCP client", redirect_uris: ["https://mcp-client.example/cb"], token_endpoint_auth_method: "client_secret_post" }) })).json();
+    const form = (body) => ({ method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body) });
+    async function idJagFor(username) {
+      const sso = await (await fetch(`${REALM}/protocol/openid-connect/token`, form({ grant_type: "password", client_id: "mcp-agent", client_secret: "mcp-agent-secret", username, password: "password", scope: "openid email" }))).json();
+      const x = await (await fetch(`${XCHG}/token`, form({ grant_type: "urn:ietf:params:oauth:grant-type:token-exchange", requested_token_type: "urn:ietf:params:oauth:token-type:id-jag",
+        subject_token: sso.id_token ?? "", subject_token_type: "urn:ietf:params:oauth:token-type:id_token", audience: asm.issuer, resource: `${APP}/api/mcp`, client_id_at_as: reg.client_id }))).json();
+      return x.access_token;
+    }
+    const redeem = (assertion, c = reg) => fetch(`${APP}/api/oauth/token`, form({ grant_type: GRANT, assertion, client_id: c.client_id, ...(c.client_secret && { client_secret: c.client_secret }) }));
+    const jag = await idJagFor("frontdesk");
+    check("the person signs in at Keycloak and the ID token is exchanged for an ID-JAG", typeof jag === "string" && jose.decodeProtectedHeader(jag).typ === "oauth-id-jag+jwt");
+    const t = await (await redeem(jag)).json();
+    check("the ID-JAG gives an access token, without a browser at this app and without a refresh token", t.access_token?.startsWith("ab1.") && t.token_type === "Bearer" && !t.refresh_token, Object.keys(t));
+    const emaAgent = await mcp(t.access_token);
+    const emaCtx = (await emaAgent.callTool({ name: "getContext", arguments: {} })).structuredContent;
+    check("the agent is frontdesk (support), linked by email to their OIDC account", emaCtx.role === "support" && emaCtx.signIn?.protocol === "oidc" && emaCtx.signIn.issuer === REALM, { role: emaCtx.role, signIn: emaCtx.signIn });
+    const listed = await fran.page.evaluate(async () => (await (await fetch("/api/agent-clients")).json()).clients);
+    check("it is on frontdesk's Agent tab as connected by the organisation", listed.some((c) => c.kind === "oauth" && c.grant === "id-jag" && c.label === "Org MCP client"), listed.map((c) => [c.kind, c.grant]));
+    const again = await (await redeem(jag)).json();
+    check("the same ID-JAG a second time → invalid_grant", again.error === "invalid_grant", again);
+    const denied = await (await redeem(await idJagFor("stranger"))).json();
+    check("a person with no mapped group → access_denied", denied.error === "access_denied", denied);
+    const pub = await (await fetch(`${APP}/api/oauth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ redirect_uris: ["http://127.0.0.1:9/cb"] }) })).json();
+    const pubRes = await redeem(await idJagFor("frontdesk"), pub);
+    check("a public client may not use the ID-JAG grant (invalid_client)", pubRes.status === 401 && (await pubRes.json()).error === "invalid_client");
+  }
+
+  console.log("access removed at the IdP");
   const [readerUser] = await (await kc("/users?username=reader&exact=true")).json();
   const groups = await (await kc("/groups")).json();
   const fin = groups.find((g) => g.name === "finance-readers");

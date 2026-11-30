@@ -2,12 +2,14 @@
 // talks to this app's own authorization server.
 import { ENDPOINTS, issuer, oauthEnabled, refreshTokensEnabled } from "@/lib/oauth/config";
 import { SUPPORTED_SCOPES } from "@/lib/oauth/grants";
+import { EMA_EXTENSION_ID, ID_JAG_PROFILE, JWT_BEARER_GRANT, emaEnabled } from "@/lib/oauth/id-jag";
 
 export const dynamic = "force-dynamic";
 
 export function GET() {
   if (!oauthEnabled()) return Response.json({ error: "not_found" }, { status: 404 });
   const iss = issuer();
+  const ema = emaEnabled();
   const metadata = {
     issuer: iss,
     authorization_endpoint: `${iss}${ENDPOINTS.authorize}`,
@@ -16,7 +18,9 @@ export function GET() {
     revocation_endpoint: `${iss}${ENDPOINTS.revoke}`,
     response_types_supported: ["code"],
     response_modes_supported: ["query"],
-    grant_types_supported: ["authorization_code", ...(refreshTokensEnabled() ? ["refresh_token"] : [])],
+    grant_types_supported: ["authorization_code", ...(refreshTokensEnabled() ? ["refresh_token"] : []), ...(ema ? [JWT_BEARER_GRANT] : [])],
+    // 2.13.0: enterprise-managed authorization (draft-ietf-oauth-identity-assertion-authz-grant §7.2).
+    ...(ema && { authorization_grant_profiles_supported: [ID_JAG_PROFILE], extensions: { [EMA_EXTENSION_ID]: {} } }),
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
     revocation_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],

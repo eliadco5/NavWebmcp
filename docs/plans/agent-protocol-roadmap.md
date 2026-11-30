@@ -88,8 +88,8 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 7 | 2.9.0 | Shipped (PR #34) | Events, skills over MCP, output safety | No polling; the skill comes from the server; prompt-injection-aware output |
 | 8 | 2.10.0 | Shipped (PR #35) | Least-privilege agent tokens | Safe to hand an agent a token |
 | 8b-1 | 2.11.0 | Shipped (PR #37) | Organisation sign-in: OIDC and SAML, groups → roles and per-operation grants | Companies with an IdP sign in, and their agents act under the organisation's permissions |
-| 8b-2 | 2.12.0 | This PR | Our OAuth authorization server, refresh tokens | MCP clients connect with standard OAuth instead of a pasted token |
-| 8b-3 | 2.13.0 | Next | Enterprise-Managed Authorization (ID-JAG) | IT decides in the IdP which agents may connect; no per-user consent |
+| 8b-2 | 2.12.0 | Shipped (PR #38) | Our OAuth authorization server, refresh tokens | MCP clients connect with standard OAuth instead of a pasted token |
+| 8b-3 | 2.13.0 | This PR | Enterprise-Managed Authorization (ID-JAG) | IT decides in the IdP which agents may connect; no per-user consent |
 | 9–10 | — | | Spec, conformance kit, packages (the server and feature libraries such as the bug reporter) | NavWebMcp and its features usable outside this repo |
 | 3.x A | 3.x | | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
 | 3.x B | 3.x | | Events: push and webhook delivery | Hosts that don't poll (ChatGPT, OpenCode) receive our events |
@@ -468,7 +468,7 @@ Connect cost unchanged (2,096 tokens); `AGENT_INSTRUCTIONS` +57 tokens.
   with roles *and* per-operation grants and denies, both permission sources,
   deprovisioning, option A (the card issues tokens for SSO users), `getContext`, audit.
   Tested with an in-process mock and a real Keycloak in Docker.
-- **8b-2, 2.12.0 (this PR):** option B, our own OAuth 2.1 authorization server, as built:
+- **8b-2, 2.12.0 (shipped, PR #38):** option B, our own OAuth 2.1 authorization server, as built:
   - Metadata (RFC 8414, RFC 9728 also path-suffixed), Client ID Metadata Documents (SSRF
     guarded) and Dynamic Client Registration (deprecated, kept), PKCE S256 only, exact
     redirect URIs (loopback any port), RFC 8707 `resource`, RFC 9207 `iss`, RFC 7009
@@ -484,8 +484,22 @@ Connect cost unchanged (2,096 tokens); `AGENT_INSTRUCTIONS` +57 tokens.
     the MCP SDK client already has a `dpop()` hook), pinning the CIMD fetch to the
     resolved address (a DNS-rebinding gap between the check and the fetch).
   - Tested with the MCP SDK client's own OAuth flow in e2e.
-- **8b-3, 2.13.0:** option C, Enterprise-Managed Authorization: the JWT bearer grant that
-  accepts the organisation's ID-JAG (draft-ietf-oauth-identity-assertion-authz-grant).
+- **8b-3, 2.13.0 (this PR):** option C, Enterprise-Managed Authorization, as built:
+  - The JWT bearer grant (RFC 7523) with an ID-JAG (draft-ietf-oauth-identity-assertion-authz-grant,
+    revision 06 of 2026-10-31) at our token endpoint; advertised in AS metadata
+    (`authorization_grant_profiles_supported`) and `server/discover`.
+  - Trusted issuers: the sign-in IdP by default, more in `EMA_TRUSTED_ISSUERS`. Every
+    §4.4.1 check; confidential clients only (decided: the draft's SHOULD); each ID-JAG
+    once, at most 15 minutes of life; no refresh token (the draft's SHOULD NOT).
+  - Account linking by subject, then email on first contact; role and grants from
+    `lib/access` as for sign-in. One agent client per client and person, on the Agent tab.
+  - Not built: DPoP-bound ID-JAGs (`jwt-dpop`, `cnf`; SEP-1932 still open, re-checked
+    2026-11-30), `private_key_jwt` client authentication, SAML-NameID `sub_id`,
+    multi-tenant resolution beyond one configured `tenant`. SEP-1933 (workload identity)
+    also still open.
+  - Tested: unit (a mock IdP), and `test:idp` against Keycloak with a token exchange
+    service in the script (Keycloak 26.4 doesn't issue ID-JAGs; 26.7 only accepts them).
+  - OAuth Client Credentials stays 3.x C (decided: not in this PR).
 
 **As built in 2.11.0** (where it differs from the design below):
 - Groups map to the three roles **and** to per-operation `grant` / `deny` lists
