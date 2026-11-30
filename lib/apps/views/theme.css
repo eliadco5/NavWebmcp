@@ -1,0 +1,96 @@
+/* The views' theme (NavWebMcp 3.2.0). app/base.css (imported with this file)
+   gives the site's tokens and primitives; here they follow the host:
+   - the host's MCP Apps style variables (useHostStyles sets them on <html>)
+     win where it sends them;
+   - otherwise the site's light values, or the dark ones below when the host's
+     theme is dark (data-theme, set from the host context).
+   Chart colours follow the reference data-viz palette: one series, stepped
+   separately for light and dark. */
+:root {
+  --nav-font: var(--font-sans, system-ui, -apple-system, sans-serif);
+  --nav-bg: var(--color-background-primary, #fff);
+  --nav-text: var(--color-text-primary, #1a1a2e);
+  --nav-surface: var(--color-background-primary, #fff);
+  --nav-surface-2: var(--color-background-secondary, #f9fafb);
+  --nav-border: var(--color-border-primary, #e5e7eb);
+  --nav-input-border: var(--color-border-primary, #cdd1d9);
+  --nav-muted: var(--color-text-secondary, #6b7280);
+  --nav-faint: var(--color-text-tertiary, #9ca3af);
+  --nav-radius-sm: var(--border-radius-sm, 6px);
+  --nav-radius-md: var(--border-radius-md, 8px);
+  --nav-radius-lg: var(--border-radius-lg, 12px);
+  --nav-card-shadow: none;
+  --series-1: #2a78d6;
+  --grid: var(--color-border-secondary, #e8e7e3);
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --nav-bg: var(--color-background-primary, #1a1a19);
+  --nav-text: var(--color-text-primary, #f0efec);
+  --nav-surface: var(--color-background-primary, #1a1a19);
+  --nav-surface-2: var(--color-background-secondary, #252523);
+  --nav-border: var(--color-border-primary, #3d3d3a);
+  --nav-input-border: var(--color-border-primary, #4a4a46);
+  --nav-muted: var(--color-text-secondary, #c3c2b7);
+  --nav-faint: var(--color-text-tertiary, #9a998f);
+  --nav-accent: #6d6af2;
+  --nav-danger-bg: #3b1716;
+  --nav-danger-text: #f97066;
+  --nav-ok-bg: #12301c;
+  --nav-ok-text: #4ade80;
+  --nav-warn-bg: #3a2a0d;
+  --nav-warn-text: #fbbf24;
+  --nav-info-bg: #0f2a3d;
+  --nav-info-text: #7cc4f8;
+  --nav-ui-bg: #2a2147;
+  --nav-ui-text: #c4b5fd;
+  --nav-agent-bg: #12301c;
+  --series-1: #3987e5;
+  --grid: var(--color-border-secondary, #2f2f2d);
+  color-scheme: dark;
+}
+
+html, body { background: var(--nav-bg); min-height: 0; }
+body { font-size: 14px; line-height: 1.45; padding: 14px 16px; }
+h1 { font-size: 16px; font-weight: 600; }
+h2 { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.sub { color: var(--nav-muted); font-size: 12.5px; margin: 2px 0 12px; }
+.stack { display: flex; flex-direction: column; gap: 10px; }
+.inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 10px; }
+.header .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.header button, .small { font-size: 12.5px; padding: 5px 10px; }
+.view-card { border: 1px solid var(--nav-border); border-radius: var(--nav-radius-lg); padding: 14px; background: var(--nav-surface); }
+.note { border-radius: var(--nav-radius-sm); padding: 10px 12px; background: var(--nav-surface-2); }
+.note.error { background: var(--nav-danger-bg); color: var(--nav-danger-text); }
+.note.ok { background: var(--nav-ok-bg); color: var(--nav-ok-text); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 13px; }
+.kv dt { color: var(--nav-muted); }
+.grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
+.stat { border: 1px solid var(--nav-border); border-radius: var(--nav-radius-md); padding: 10px 12px; }
+.stat .v { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat .k { font-size: 12px; color: var(--nav-muted); }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { color: var(--nav-muted); font-weight: 500; }
+td.num, th.num { text-align: right; }
+.table-wrap { overflow-x: auto; }
+details > summary { cursor: pointer; color: var(--nav-muted); font-size: 12.5px; margin: 8px 0 4px; }
+.panel + .panel { margin-top: 14px; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart .bar { fill: var(--series-1); }
+.chart .bar.hover { opacity: .8; }
+.chart .hit { fill: transparent; }
+.chart .axis { fill: var(--nav-muted); font-size: 11px; }
+.chart .gridline { stroke: var(--grid); stroke-width: 1; }
+.chart .label { fill: var(--nav-text); font-size: 11px; font-weight: 600; }
+.tip {
+  position: absolute; pointer-events: none; transform: translate(-50%, -100%); white-space: nowrap;
+  background: var(--nav-text); color: var(--nav-bg); font-size: 12px; padding: 4px 8px; border-radius: var(--nav-radius-sm);
+}
+.skeleton { background: var(--nav-surface-2); border-radius: var(--nav-radius-md); height: 38px; animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+@media (forced-colors: active) { .chart .bar { fill: CanvasText; } }
+button:focus-visible { outline: 2px solid var(--nav-accent); outline-offset: 2px; }

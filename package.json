@@ -33,9 +33,11 @@
     "gen:spec": "node scripts/gen-spec.mjs",
     "conformance": "node lib/conformance/cli.mjs",
     "test:idp": "node scripts/e2e-idp.mjs",
-    "gen:apps": "node scripts/gen-apps.mjs"
+    "gen:apps": "node scripts/gen-apps.mjs",
+    "test:apps": "node tests/apps-host/drive.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@modelcontextprotocol/server": "^2.4.0",
     "@node-saml/node-saml": "^5.2.0",
     "@xmldom/xmldom": "^0.8.15",
@@ -55,12 +57,16 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.3.0",
     "@vitest/coverage-v8": "^4.1.10",
     "ajv": "^8.17.1",
     "jsdom": "^29.1.1",
     "playwright": "^1.52.0",
     "pptxgenjs": "^4.0.1",
+    "preact": "^11.2.0",
     "typescript": "^5.6.0",
+    "vite": "^8.4.0",
+    "vite-plugin-singlefile": "^2.3.4",
     "vitest": "^4.1.10"
   }
 }

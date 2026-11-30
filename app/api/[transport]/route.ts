@@ -1,6 +1,7 @@
 import { createMcpHandler, withMcpAuth } from "mcp-handler";
 import type { AuthInfo } from "@modelcontextprotocol/server";
-import { formatFromRequest, formatText, registerMcpTools, setAppsHost, withMcpAuthRole } from "@/lib/adapters/mcp";
+import { formatFromRequest, formatText, getMcpContext, registerMcpTools, setAppsHost, setSiteOrigin, withMcpAuthRole } from "@/lib/adapters/mcp";
+import { appOrigin } from "@/lib/access/signin";
 import { registerAppsResources } from "@/lib/apps/register";
 import { appsDeclared, isAppsHost, noteInitialize } from "@/lib/apps/hosts";
 import { APPS_EXTENSION_ID } from "@/lib/apps/constants";
@@ -40,7 +41,7 @@ const mcpHandler = createMcpHandler(
     registerMcpTools(server);
     registerEvents(server);
     await attachSkills(server);
-    registerAppsResources(server);
+    registerAppsResources(server, { origin: getMcpContext()?.siteOrigin });
     server.server.registerCapabilities({ extensions: { [APPS_EXTENSION_ID]: {} } });
     // 2.13.0: tokens can come from the organisation's IdP (an ID-JAG at /api/oauth/token).
     if (emaEnabled()) server.server.registerCapabilities({ extensions: { [EMA_EXTENSION_ID]: {} } });
@@ -134,6 +135,7 @@ async function gatedMcp(req: Request): Promise<Response> {
       const token = auth?.token ?? "";
       if (apps.initialize !== undefined) noteInitialize(token, apps.initialize);
       setAppsHost(isAppsHost(token, apps.request ?? apps.initialize));
+      setSiteOrigin(appOrigin(req));
       // 2.11.0: whose permissions can't be worked out right now get a
       // retryable refusal, never a guess (UNAUTHENTICATED, retryable).
       const unavailable = auth?.extra?.unavailable as string | undefined;

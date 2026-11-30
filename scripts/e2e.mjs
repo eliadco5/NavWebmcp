@@ -742,6 +742,23 @@ console.log("3.1.0: MCP Apps (io.modelcontextprotocol/ui)");
   const adminHost = await appsClient(bob.token);
   const dash = await adminHost.callTool({ name: "show_dashboard", arguments: { panels: [{ name: "getOccupancy" }, { name: "listAllReservations" }] } });
   check("show_dashboard runs its panels", !dash.isError && dash.structuredContent?.panels?.every((p) => p.success), dash.structuredContent ?? dash.content);
+
+  console.log("3.2.0: the views on the MCP Apps SDK, review_action");
+  check("the views carry the site's origin for their link", view.text.includes(`<meta name="navwebmcp-origin" content="${BASE}">`), view.text.slice(0, 300));
+  const confirmView = (await host.readResource({ uri: "ui://navwebmcp/confirm" })).contents[0];
+  check("the confirm view is served", confirmView?.mimeType === "text/html;profile=mcp-app");
+  check("review_action is listed on an Apps host, with its view", byName.get("review_action")?._meta?.ui?.resourceUri === "ui://navwebmcp/confirm" && !plainNames.includes("review_action"));
+  // A new Apps connection: on the 2025 handshake the token's Apps answer comes from
+  // its latest initialize, and plainClient's (without the extension) replaced it.
+  const host2 = await appsClient(alice.token);
+  const slots = (await host2.callTool({ name: "searchAvailability", arguments: { date: "2026-12-22", partySize: 2 } })).structuredContent.slots;
+  const slot = slots.find((s) => s.available);
+  const booked = (await host2.callTool({ name: "book", arguments: { date: slot.date, time: slot.time, partySize: 2, name: "E2E review" } })).structuredContent.reservation;
+  const review = await host2.callTool({ name: "review_action", arguments: { name: "cancelReservation", args: { reservationId: booked.id } } });
+  const reviewToken = review._meta?.["io.navwebmcp/confirmationToken"];
+  check("review_action: a preview, nothing run, the token only in _meta", !review.isError && /Cancel reservation/.test(review.structuredContent?.preview?.summary) && typeof reviewToken === "string" && !review.content[0].text.includes(reviewToken), review.structuredContent ?? review.content);
+  const approved = await host2.callTool({ name: "invoke", arguments: { name: "cancelReservation", args: { reservationId: booked.id, confirmationToken: reviewToken } } });
+  check("...the view's Approve (invoke with the token) cancels it", !approved.isError, approved.content);
   await Promise.all([host.close(), plainClient.close(), adminHost.close()]);
 }
 

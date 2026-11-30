@@ -11,6 +11,8 @@ npm test                     # unit + integration (Vitest); add --maxWorkers=4 o
 npm run test:redis           # the Redis-backed paths against a real Redis (needs Docker)
 npm run type-check           # app and tests
 npm run build
+npm run gen:apps             # after editing a view or a component it uses (lib/apps/views.manifest.json lists them)
+npm run test:apps            # the MCP Apps views in Chromium, against a running server (like scripts/e2e.mjs)
 
 REDIS_URL= npm start                                          # in another terminal
 node scripts/e2e.mjs                                          # real MCP HTTP + /api/call, one section per protocol feature
@@ -271,6 +273,9 @@ docs/                      ← the guides linked from the README; plans/ holds t
   revision and, through its stateless fallback, 2025-era clients
 - **`mcp-handler`** 2.x — the Next.js route handler around it
 - **`@modelcontextprotocol/client`** (dev) — the client in `scripts/` (e2e, bench)
+- **`@modelcontextprotocol/ext-apps`** — the MCP Apps SDK: the server helpers, and the
+  views' runtime (`lib/apps/views/`); the views are built with **Vite** and run on
+  **Preact compat** (`npm run gen:apps`)
 - **Playwright**, **Vitest** — benchmark and test harnesses
 
 ## Testing against a real Redis locally

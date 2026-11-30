@@ -1,0 +1,32 @@
+{
+  "hash": "cb746f63378380ec4422968df9fc2922c1cad10e2ff5805cd123c8d7150f58ad",
+  "budgetBytes": 300000,
+  "views": {
+    "availability": 265425,
+    "reservations": 267590,
+    "report": 268019,
+    "confirm": 264329
+  },
+  "packages": {
+    "preact": "11.2.0",
+    "@modelcontextprotocol/ext-apps": "2.0.4",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/core": "2.4.0",
+    "zod": "4.6.7"
+  },
+  "files": [
+    "app/base.css",
+    "components/AvailabilityList.tsx",
+    "components/ProvenanceBadge.tsx",
+    "components/ReservationList.tsx",
+    "lib/apps/views/availability.tsx",
+    "lib/apps/views/confirm.tsx",
+    "lib/apps/views/report.tsx",
+    "lib/apps/views/reservations.tsx",
+    "lib/apps/views/shared.tsx",
+    "lib/apps/views/theme.css",
+    "lib/constants.ts",
+    "lib/provenance.ts",
+    "packages/bug-reporter/src/annotate.ts"
+  ]
+}

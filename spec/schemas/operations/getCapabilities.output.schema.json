@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:3.1.1:operations/getCapabilities.output",
+  "$id": "urn:navwebmcp:spec:3.2.0:operations/getCapabilities.output",
   "title": "getCapabilities output (the success data)",
   "type": "object",
   "properties": {
