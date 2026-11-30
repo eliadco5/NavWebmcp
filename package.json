@@ -10,10 +10,17 @@
   },
   "scripts": {
     "dev": "next dev",
+    "build:packages": "npm run build --workspaces --if-present",
+    "prebuild": "npm run build:packages",
     "build": "next build",
     "start": "next start",
+    "pretype-check": "npm run build:packages",
     "type-check": "tsc --noEmit && tsc --noEmit -p tsconfig.tests.json",
-    "test": "vitest run tests/unit tests/integration",
+    "pretest": "npm run build:packages",
+    "test": "vitest run tests/unit tests/integration packages",
+    "check:packages": "node scripts/check-packages.mjs",
+    "changeset": "changeset",
+    "version-packages": "changeset version",
     "test:redis": "node scripts/test-redis.mjs",
     "test:stress": "node scripts/credits-stress.mjs",
     "test:watch": "vitest",
@@ -45,6 +52,7 @@
     "zod-to-json-schema": "^3.23.0"
   },
   "devDependencies": {
+    "@changesets/cli": "^3.1.0",
     "@modelcontextprotocol/client": "^2.4.0",
     "@types/jsdom": "^28.0.3",
     "@types/node": "^22.0.0",

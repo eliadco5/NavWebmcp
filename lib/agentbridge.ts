@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { getModelContext } from "./webmcp-polyfill";
-import type { ModelContextLike, ToolAnnotations } from "./webmcp-polyfill";
+import { getModelContext } from "@navwebmcp/webmcp-polyfill";
+import type { ModelContextLike, ToolAnnotations } from "@navwebmcp/webmcp-polyfill";
 import { inputObject, envelopeSchema, outputObject, toJsonSchema } from "./schema";
 import { auditLog } from "./auditlog";
 import { fail, invalidInput, type ActionPreview, type ConfirmationInfo } from "./result";
@@ -72,7 +72,7 @@ export class AgentBridge {
 
   constructor(options: AgentBridgeOptions = {}) {
     // getModelContext() prefers a native implementation over the polyfill and
-    // only installs the polyfill as a fallback — see lib/webmcp-polyfill.ts.
+    // only installs the polyfill as a fallback — see @navwebmcp/webmcp-polyfill (packages/webmcp-polyfill).
     this.mc = getModelContext();
     this.confirmationHandler =
       options.onConfirmation ?? (() => Promise.resolve(true));

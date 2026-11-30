@@ -4,7 +4,7 @@ import { useEffect, useRef, createContext, useContext, useState, useCallback } f
 import { useRouter } from "next/navigation";
 import type { AuditEntry } from "@/lib/auditlog";
 import { fail, type ActionPreview } from "@/lib/result";
-import { getModelContext } from "@/lib/webmcp-polyfill";
+import { getModelContext } from "@navwebmcp/webmcp-polyfill";
 import { initAgentBridge } from "@/lib/adapters/webmcp";
 import { book } from "@/lib/ui-tools/book";
 import { seatGuest } from "@/lib/ui-tools/seatGuest";
@@ -141,7 +141,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   // detection: `document.modelContext` may be a NATIVE WebMCP implementation
   // (Chrome with the flag on, or eventually shipped by default) rather than the
   // polyfill, and a native object doesn't have `getTools()`/`executeTool()` (see
-  // lib/webmcp-polyfill.ts) and may reject the non-spec `instructions`/
+  // packages/webmcp-polyfill) and may reject the non-spec `instructions`/
   // `protocolVersion` extensions outright (AgentBridge's own constructor
   // already try/catches that specific assignment, but registerTool() itself
   // could still throw on a spec-drifted native implementation).

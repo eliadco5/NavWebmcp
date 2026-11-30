@@ -1,0 +1,44 @@
+{
+  "name": "@navwebmcp/search",
+  "version": "0.1.0",
+  "description": "A small BM25F ranker over named, weighted fields, with \"matched on\" per hit",
+  "keywords": [
+    "bm25",
+    "search",
+    "ranking",
+    "bm25f"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run test",
+    "example": "node examples/run.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "navwebmcp": {
+    "gzipBudgetBytes": 2500,
+    "runsInBrowser": true
+  }
+}

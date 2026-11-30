@@ -39,6 +39,7 @@ Measured on the booking flow over real MCP HTTP, the composite uses **67 % fewer
 
 | Feature | What it gives you | Guide |
 |---|---|---|
+| Feature packages | Parts of this app as npm packages any web app can use: [`@navwebmcp/webmcp-polyfill`](packages/webmcp-polyfill/README.md), [`@navwebmcp/untrusted`](packages/untrusted/README.md), [`@navwebmcp/search`](packages/search/README.md). The app consumes them through the npm workspace | [packages/](packages/) |
 | The specification and a conformance kit (≥ 2.14.0) | [`spec/SPEC.md`](spec/SPEC.md): numbered MUST/SHOULD rules, JSON Schemas for the always-on operations, the `Result` envelope and the errors. `npx navwebmcp-conformance <url> --token …` checks any server against it | [Spec](spec/SPEC.md), [kit](packages/conformance/README.md) |
 | Progressive tool disclosure | 12 small always-on tools at connect (about 2,000 tokens); the other 61 operations are found with `explore` / `search` and called with `invoke`, or loaded as native tools | [Protocol § 4](docs/protocol.md#4-discover) |
 | Composite operations | `book`, `seatGuest`, `hostVipGuest`: multi-step flows with validation, in one call | [Protocol § 1](docs/protocol.md#1-the-core-idea) |

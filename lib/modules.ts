@@ -1,7 +1,12 @@
 import { canAccess, type Access } from "@/lib/scope";
 import type { Operation } from "@/lib/operations/types";
 import { creditCost } from "@/lib/credits/policy";
-import { buildIndex, rank, type SearchField, type SearchIndex } from "@/lib/search/rank";
+import { buildIndex, rank, type SearchIndex } from "@navwebmcp/search";
+
+/** search({ query }) ranks by these fields (NavWebMcp 2.8.0), in the order `matchedOn`
+ *  lists them: a word in an operation's name says more than one in a sentence. */
+const SEARCH_WEIGHTS = { name: 3, title: 2.5, tags: 2, description: 1, module: 0.75 } as const;
+export type SearchField = keyof typeof SEARCH_WEIGHTS;
 
 export interface ModuleNode {
   path: string;
@@ -248,8 +253,8 @@ export function platformManifest(access: Access, ops: Operation<any, any>[]): Pl
 // ── Ranked search (2.8.0) ────────────────────────────────────────────────────
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const opIndexCache = new WeakMap<Operation<any, any>[], SearchIndex>();
-let moduleIndex: SearchIndex | undefined;
+const opIndexCache = new WeakMap<Operation<any, any>[], SearchIndex<SearchField>>();
+let moduleIndex: SearchIndex<SearchField> | undefined;
 
 /** The text a module contributes to its operations' search document: its own
  *  title and description, and its top-level module's title. */
@@ -260,7 +265,7 @@ function moduleText(path: string): string {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function opIndex(ops: Operation<any, any>[]): SearchIndex {
+function opIndex(ops: Operation<any, any>[]): SearchIndex<SearchField> {
   let idx = opIndexCache.get(ops);
   if (!idx) {
     idx = buildIndex(ops.filter((op) => !op.alwaysOn && op.module).map((op) => ({
@@ -272,7 +277,7 @@ function opIndex(ops: Operation<any, any>[]): SearchIndex {
         description: op.description,
         module: moduleText(op.module!),
       },
-    })));
+    })), SEARCH_WEIGHTS);
     opIndexCache.set(ops, idx);
   }
   return idx;
@@ -301,7 +306,7 @@ export function rankedSearch(query: string, access: Access, ops: Operation<any, 
         matchedOn: h.matchedOn,
       };
     });
-  moduleIndex ??= buildIndex(MODULE_DEFS.map((m) => ({ id: m.path, fields: { title: m.title, description: m.description } })));
+  moduleIndex ??= buildIndex(MODULE_DEFS.map((m) => ({ id: m.path, fields: { title: m.title, description: m.description } })), SEARCH_WEIGHTS);
   const grouped = groupByModule(ops);
   const modules = rank(moduleIndex, query, MODULE_DEFS.length)
     .map((h) => MODULE_DEFS.find((m) => m.path === h.id)!)

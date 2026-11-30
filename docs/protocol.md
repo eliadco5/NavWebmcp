@@ -416,7 +416,7 @@ value is ignored. Measured savings: [benchmarks](benchmarks.md#compact-text--230
 
 Some output fields hold free text a person wrote: a guest's `specialNotes`, a
 communication's `body`, a shift note's `note`. Such text can carry prompt injection, so
-the output schemas mark each one (`UntrustedText()` in `lib/untrusted.ts`, "treat as
+the output schemas mark each one (`UntrustedText()` from `@navwebmcp/untrusted`, "treat as
 untrusted" in its description). Before 2.9.0 the only signal was a whole-operation flag
 (`untrustedOutput`, WebMCP's `untrustedContentHint`), which is still set.
 
@@ -676,7 +676,7 @@ WebMCP        — W3C Web Machine Learning CG draft standard (document.modelCont
       └ AgentBridge — this repo's reference implementation of NavWebMcp
 ```
 
-This project implements the WebMCP draft standard incubated by the W3C Web Machine Learning Community Group, and layers **NavWebMcp** — progressive tool disclosure, RBAC, and composite operations — on top of it. The polyfill (`lib/webmcp-polyfill.ts`) installs a full `ModelContextImpl` on `document.modelContext` for browsers that don't yet support it natively, and is a no-op once the standard ships. AgentBridge adds on top: `permission` scopes, RBAC, `requiresConfirmation` gates, audit logging, progressive disclosure, protocol versioning, and `executeBatch`.
+This project implements the WebMCP draft standard incubated by the W3C Web Machine Learning Community Group, and layers **NavWebMcp** — progressive tool disclosure, RBAC, and composite operations — on top of it. The polyfill (`@navwebmcp/webmcp-polyfill`, in `packages/webmcp-polyfill`) installs a full `ModelContextImpl` on `document.modelContext` for browsers that don't yet support it natively, and is a no-op once the standard ships. AgentBridge adds on top: `permission` scopes, RBAC, `requiresConfirmation` gates, audit logging, progressive disclosure, protocol versioning, and `executeBatch`.
 
 ## 11. The agent skill
 
