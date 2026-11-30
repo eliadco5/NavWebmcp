@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { accessOf } from "@/lib/scope";
 import { defineOperation } from "./types";
 import { ok, fail } from "@/lib/result";
 import { rankedSearch, searchTree } from "@/lib/modules";
@@ -32,7 +33,7 @@ export const search = defineOperation({
         details: [{ path: query === undefined ? "query" : "pattern", message: "Pass exactly one of query or pattern" }],
       }) as never;
     }
-    if (query !== undefined) return ok(rankedSearch(query, ctx.role, registry, limit));
-    return ok(searchTree(pattern!, ctx.role, registry));
+    if (query !== undefined) return ok(rankedSearch(query, accessOf(ctx), registry, limit));
+    return ok(searchTree(pattern!, accessOf(ctx), registry));
   },
 });

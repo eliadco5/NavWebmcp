@@ -2,7 +2,7 @@ import type { FeatureIntro } from "../types";
 
 export const agentTabIntro: FeatureIntro = {
   id: "agent-tab",
-  version: 1,
+  version: 2,
   tab: "agent",
   title: "The Agent tab",
   steps: [
@@ -19,6 +19,14 @@ export const agentTabIntro: FeatureIntro = {
       body:
         "Copy this command to add the app as an MCP server in Claude Code. " +
         "The token is tied to your current role, so the agent sees only what you can see.",
+    },
+    {
+      target: "agent-restricted",
+      placement: "right",
+      title: "Give an agent less access",
+      body:
+        "Make a token that can do less than your role: read only, some modules, a shorter " +
+        "life, a call or refund limit. The agent only sees what the token allows.",
     },
     {
       target: "agent-capabilities",

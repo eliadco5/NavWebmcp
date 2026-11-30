@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { accessOf } from "@/lib/scope";
 import { defineOperation } from "./types";
 import { ok, fail } from "@/lib/result";
 import { getNode, expandWildcard, platformManifest } from "@/lib/modules";
@@ -38,19 +39,19 @@ export const explore = defineOperation({
       .describe("One entry per requested path (array form)"),
   },
   async handler({ path }, ctx) {
-    const role = ctx.role;
-    if (path === undefined || path === null) return ok(platformManifest(role, registry));
+    const access = accessOf(ctx);
+    if (path === undefined || path === null) return ok(platformManifest(access, registry));
     if (typeof path === "string" && (path === "*" || path.endsWith(".*"))) {
-      return ok({ nodes: expandWildcard(path, role, registry) });
+      return ok({ nodes: expandWildcard(path, access, registry) });
     }
     if (typeof path === "string") {
-      const node = getNode(path, role, registry);
+      const node = getNode(path, access, registry);
       if (!node) return fail("NOT_FOUND", `Module '${path}' not found.`);
       return ok(node);
     }
     const results = path.map((p) => {
-      if (p === "*" || p.endsWith(".*")) return { path: p, nodes: expandWildcard(p, role, registry) };
-      const node = getNode(p, role, registry);
+      if (p === "*" || p.endsWith(".*")) return { path: p, nodes: expandWildcard(p, access, registry) };
+      const node = getNode(p, access, registry);
       if (!node) return { path: p, error: `Module '${p}' not found.` };
       return node;
     });

@@ -30,23 +30,29 @@ export const Points = () => z.number().int().positive().max(100_000);
 // ── Output entity schemas ─────────────────────────────────────────────────────
 
 /** lib/provenance.ts — who made / last changed a record. A factory, like the
- *  input helpers above: one shared instance would be emitted as a $ref. */
-export const ProvenanceSchema = () => z.object({
-  at: z.string(),
-  actorType: z.enum(["human", "agent", "system"]).describe("human = a person in the app; agent = an AI agent acting for userId"),
-  userId: z.string().describe("Accountable user (for agents, the user who authorised it)"),
-  role: z.enum(["customer", "support", "admin"]),
-  channel: z.enum(["ui", "webmcp", "mcp", "internal"]),
-  agentClientId: z.string().optional(),
-  agentName: z.string().optional().describe("Self-reported agent software name"),
-  sessionId: z.string().optional(),
-  auditId: z.string().optional().describe("Audit event with the full details of this change"),
-  requestId: z.string().optional(),
-});
+ *  input helpers above: one shared instance would be emitted as a $ref.
+ *  `described: false` leaves out the field descriptions: lastModifiedBy has the
+ *  same shape as createdBy right next to it, so saying it twice only costs
+ *  tokens (2.10.0: about 200 bytes off every schema that carries both). */
+export const ProvenanceSchema = (described = true) => {
+  const d = <T extends z.ZodTypeAny>(s: T, text: string): T => (described ? s.describe(text) : s);
+  return z.object({
+    at: z.string(),
+    actorType: d(z.enum(["human", "agent", "system"]), "human = a person in the app; agent = an AI agent acting for userId"),
+    userId: d(z.string(), "Accountable user (for agents, the user who authorised it)"),
+    role: z.enum(["customer", "support", "admin"]),
+    channel: z.enum(["ui", "webmcp", "mcp", "internal"]),
+    agentClientId: z.string().optional(),
+    agentName: d(z.string().optional(), "Self-reported agent software name"),
+    sessionId: z.string().optional(),
+    auditId: d(z.string().optional(), "Audit event with the full details of this change"),
+    requestId: z.string().optional(),
+  });
+};
 
 const Stamps = () => ({
   createdBy: ProvenanceSchema().optional().describe("Who created this record; absent on seed/legacy data"),
-  lastModifiedBy: ProvenanceSchema().optional().describe("Who last changed this record"),
+  lastModifiedBy: ProvenanceSchema(false).optional().describe("Who last changed this record (fields as in createdBy)"),
 });
 
 export const SlotSchema = z.object({

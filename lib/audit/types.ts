@@ -55,6 +55,8 @@ export interface AuditEventBody {
   approvedBy?: ApprovedBy;
   /** A dryRun: previewed only, nothing written. */
   dryRun?: true;
+  /** Why the caller made this write, in its own words (NavWebMcp 2.10.0). */
+  reason?: string;
 }
 
 /** A stored event: the body plus its link in the tamper-evident chain. */
@@ -73,6 +75,7 @@ const DENIAL_CODES = new Set([
   "CONFIRMATION_DENIED",
   "INVALID_CREDENTIALS",
   "SESSION_ENDED",
+  "RATE_LIMITED",
 ]);
 
 export function outcomeFor(success: boolean, errorCode?: string): AuditOutcome {

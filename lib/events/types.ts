@@ -13,6 +13,9 @@ export interface EventType {
   description: string;
   /** Roles that may subscribe (hierarchical, like Operation.roles). */
   roles: Role[];
+  /** The modules it belongs to (2.10.0): a scoped agent token may subscribe
+   *  only when it may use an operation in one of them. */
+  modules: string[];
   /** A caller below support only receives events it owns (its own reservations). */
   ownerScoped?: boolean;
   /** Subscription arguments: filters, all optional. */
@@ -33,6 +36,7 @@ const sameText = (want: unknown, got: unknown) =>
 export const EVENT_TYPES: readonly EventType[] = [
   {
     name: "reservation.created",
+    modules: ["reservation"],
     description: "A reservation was booked (by a guest, the front desk or an agent). Customers receive only their own.",
     roles: ["customer", "support", "admin"],
     ownerScoped: true,
@@ -51,6 +55,7 @@ export const EVENT_TYPES: readonly EventType[] = [
   },
   {
     name: "reservation.cancelled",
+    modules: ["reservation"],
     description: "A reservation was cancelled. Customers receive only their own.",
     roles: ["customer", "support", "admin"],
     ownerScoped: true,
@@ -67,6 +72,7 @@ export const EVENT_TYPES: readonly EventType[] = [
   },
   {
     name: "table.status_changed",
+    modules: ["housekeeping", "frontoffice"],
     description: "A table changed status: occupancy (a guest was seated or left) or cleaning (housekeeping).",
     roles: ["support", "admin"],
     args: {
@@ -83,6 +89,7 @@ export const EVENT_TYPES: readonly EventType[] = [
   },
   {
     name: "task.assigned",
+    modules: ["tasks"],
     description: "A task was created with an assignee, or given a new one.",
     roles: ["support", "admin"],
     args: {

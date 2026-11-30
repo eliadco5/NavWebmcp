@@ -6,6 +6,7 @@
 // user authorised (its `cid` is inside the bearer token). Ending either is
 // enforced on the next request by lib/management/auth.ts.
 import type { Role } from "@/lib/auth";
+import type { TokenScope } from "@/lib/scope";
 import { getRecord, listEntries, listRecords, putRecord, putRecordIfAbsent } from "./records";
 
 /** Activity within this window counts as a live connection. */
@@ -36,6 +37,10 @@ export interface AgentClient {
   /** Human session that authorised it. */
   sid?: string;
   createdAt: string;
+  /** What its token may do, when narrower than the role (2.10.0). */
+  scope?: TokenScope;
+  /** When its token expires (2.10.0; connected clients only). */
+  expiresAt?: string;
 }
 
 export interface EndRecord {

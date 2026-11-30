@@ -8,6 +8,7 @@
 import crypto from "node:crypto";
 import { SESSION_COOKIE, AGENT_TOKEN_PREFIX } from "@/lib/constants";
 import { getUserById, type User, type Role } from "@/lib/auth";
+import { TOKEN_TTL_S, TokenScopeSchema, normaliseScope, type TokenScope } from "@/lib/scope";
 
 // The canonical resource URI this server is the audience for (RFC 8707).
 // Must match the URL callers use to reach the MCP endpoint.
@@ -193,6 +194,26 @@ export interface IssueTokenOptions {
   clientId?: string;
   /** Human session that authorised it, if any. */
   sid?: string;
+  /** What the token may do, narrower than the role (NavWebMcp 2.10.0). */
+  scope?: TokenScope;
+  /** Lifetime in seconds, at most the default 8 hours (TOKEN_TTL_S). */
+  expiresInS?: number;
+}
+
+/** The scope inside the signed payload: base64url JSON, since the payload's
+ *  fields are dot-separated and module paths contain dots. */
+function encodeScope(scope: TokenScope | undefined): string {
+  return scope ? Buffer.from(JSON.stringify(scope), "utf8").toString("base64url") : "";
+}
+
+function decodeScope(field: string | undefined): TokenScope | undefined | null {
+  if (!field) return undefined;
+  try {
+    const parsed = TokenScopeSchema.safeParse(JSON.parse(Buffer.from(field, "base64url").toString("utf8")));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -200,13 +221,24 @@ export interface IssueTokenOptions {
  * agents of the same user are distinguishable in the audit trail and each can
  * be revoked on its own. Same user+role+client within an hour bucket still
  * re-issues a byte-identical token.
+ *
+ * A scoped or shortened token (2.10.0) carries its scope as a 7th field and an
+ * exact expiry: rounding a 15-minute token up to the hour bucket would let it
+ * outlive what the user chose. Tokens without one keep the 6-field form, so
+ * every token minted before 2.10.0 still verifies.
  */
 export function issueToken(user: User, options: IssueTokenOptions = {}): string {
-  const exp = bucketedExpiry(TOKEN_TTL_MS, TOKEN_BUCKET_MS);
+  const scope = normaliseScope(options.scope);
+  const ttlS = options.expiresInS === undefined
+    ? undefined
+    : Math.min(TOKEN_TTL_S.max, Math.max(TOKEN_TTL_S.min, Math.floor(options.expiresInS)));
+  const exp = ttlS !== undefined ? Date.now() + ttlS * 1000 : bucketedExpiry(TOKEN_TTL_MS, TOKEN_BUCKET_MS);
   const audHash = djb2(MCP_RESOURCE);
   const cid = options.clientId ?? (options.sid ? defaultClientId(options.sid, user.role) : `legacy-${user.id}`);
   const sid = options.sid ?? "";
-  const signed = signPayload(DOMAIN_TOKEN, `${user.id}.${user.role}.${exp}.${audHash}.${cid}.${sid}`);
+  const fields = [user.id, user.role, exp, audHash, cid, sid];
+  if (scope) fields.push(encodeScope(scope));
+  const signed = signPayload(DOMAIN_TOKEN, fields.join("."));
   return `${AGENT_TOKEN_PREFIX}.${signed}`;
 }
 
@@ -215,6 +247,8 @@ export interface TokenClaims {
   clientId: string;
   sid?: string;
   exp: number;
+  /** Present on a scoped token (2.10.0); absent means the role's full reach. */
+  scope?: TokenScope;
 }
 
 /** Decode + verify a bearer token, enforcing audience binding (RFC 8707) and
@@ -227,14 +261,24 @@ export function claimsForToken(token: string): TokenClaims | null {
   const payload = verifySigned(DOMAIN_TOKEN, token.slice(prefix.length));
   if (!payload) return null;
 
-  const [userId, role, expStr, audHash, cid, sid] = payload.split(".");
+  const [userId, role, expStr, audHash, cid, sid, scopeField] = payload.split(".");
   const exp = Number(expStr);
   if (!userId || !role || !isRole(role) || !Number.isFinite(exp) || exp <= Date.now()) return null;
   if (audHash !== djb2(MCP_RESOURCE)) return null;
+  // A scope that doesn't parse can only be our own bug; refusing the token is
+  // the safe answer (treating it as unscoped would widen it).
+  const scope = decodeScope(scopeField);
+  if (scope === null) return null;
 
   const base = getUserById(userId);
   if (!base) return null;
-  return { user: { ...base, role }, clientId: cid || `legacy-${userId}`, sid: sid || undefined, exp };
+  return {
+    user: { ...base, role },
+    clientId: cid || `legacy-${userId}`,
+    sid: sid || undefined,
+    exp,
+    ...(scope && { scope }),
+  };
 }
 
 /** Like userForSession, the role comes from the payload, not the USERS table. */

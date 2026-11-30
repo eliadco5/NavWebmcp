@@ -1,6 +1,6 @@
 # NavWebMcp protocol guide
 
-How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.9.0** (`lib/protocol.ts`). What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
+How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.10.0** (`lib/protocol.ts`). What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
 
 ```
 WebMCP          W3C Web Machine Learning CG draft standard (document.modelContext)
@@ -149,7 +149,7 @@ sequenceDiagram
         Platform-->>Agent: { user: { id, displayName }, role, today: "2026-07-22", timezone: "UTC" }
     and
         Agent->>Platform: getCapabilities()
-        Platform-->>Agent: { protocolVersion: "2.9.0", capabilityHash: "3f2a1b4c", tools: [{ name, permission, requiresConfirmation, credits }] }
+        Platform-->>Agent: { protocolVersion: "2.10.0", capabilityHash: "3f2a1b4c", tools: [{ name, permission, requiresConfirmation, credits }] }
     end
 
     Note over Agent: Knows who the user is and what<br/>their role allows — before asking anything
@@ -501,6 +501,30 @@ keeps its full rules for now.
 
 Every operation carries a `roles` array checked on every call. Three roles exist: `customer` (own-data read/write), `support` (customer ops + cross-user read), and `admin` (all ops).
 
+### Scoped agent tokens (≥ 2.10.0)
+
+An agent token can do less than its user's role. The user narrows it when connecting the agent (the *Connect an agent with less access* card, or `POST /api/agent-clients`):
+
+```json
+{ "label": "Finance reader", "expiresIn": 3600,
+  "scope": { "permissions": ["read"], "modules": ["finance.*"], "operations": ["getContext"],
+             "limits": { "maxRefundAmount": 100, "maxCallsPerHour": 500 } } }
+```
+
+- **`permissions`**: `["read"]` makes a read-only token.
+- **`modules`** and **`operations`**: an allow-list. `reservation` and `reservation.*` both cover the module and everything under it; with both lists, an operation in either is allowed. Every entry must exist and be callable by the role: a scope only narrows (`INVALID_INPUT` otherwise).
+- **`limits.maxRefundAmount`**: the largest single `issueRefund`, checked in the preview too, so nobody is asked to approve a refund the token can't issue.
+- **`limits.maxCallsPerHour`**: per agent client, per clock hour, shared by every instance with `REDIS_URL`. Only top-level calls count: one `invoke` batch is one call. Past it: `RATE_LIMITED` (retryable).
+- **`expiresIn`**: seconds, 15 minutes to 8 hours. A scope can only shorten a token, never extend it past the default 8 hours.
+
+The scope is signed into the token (a 7th field in its payload), so every instance enforces it without a lookup; tokens without one are unchanged. `execute()` checks it right after the role, for every call, nested ones included: `invoke` and composites can't reach past it. A refusal is `FORBIDDEN` with `details: [{ path: "scope.permissions" | "scope.modules" | "scope.operations" | "scope" | "scope.limits.maxRefundAmount" }]`.
+
+Discovery shows only what the token can call: `tools/list`, `explore`, `search`, `describe_tool`, `load_tools` and `getCapabilities`, whose `capabilityHash` covers the scoped set and which returns the `scope` itself. The always-on tools are always callable. Events: `events/list` and `events/poll` offer an event type only when the token can use an operation in its modules, checked at subscribe time and on every poll. The OAuth `scopes` the MCP auth layer sees drop `booking:write` on a read-only token. Revoking the agent client rejects its token from the next call.
+
+### Why a write was made: `reason` (≥ 2.10.0)
+
+Every write that runs on the server accepts an optional `reason` (at most 200 characters), recorded in the audit trail as `reason`. It never reaches the handler, and doesn't count in the idempotency or confirmation binding. A write that already has its own `reason` input (`issueRefund`, `applyNoShowFee`, `logManualAdjustment`, …) keeps it, and that is the recorded reason. The writes a composite makes are recorded with the composite's reason.
+
 ### Confirmation: previews and tokens (≥ 2.6.0)
 
 Destructive operations carry `requiresConfirmation: true`: `cancelReservation`, `cancelAnyReservation`, `checkOutGuest`, `deleteTask`, `issueRefund`, `applyNoShowFee`, and the admin `revokeSession`, `revokeAgentClient` and `setClientCreditPolicy`. The gate is in `execute()`, so it holds on every surface (MCP, in-page WebMCP, `/api/call`) and at every depth (inside `invoke` too).
@@ -543,7 +567,7 @@ Every error has the same shape on every surface (≥ 2.0.0), so an agent can act
 - `details`: one `{ path, message }` per bad field (`INVALID_INPUT`, `DEPENDENCY_FAILED`, `IDEMPOTENCY_CONFLICT`).
 - `confirmation`: the preview and token on `CONFIRMATION_REQUIRED` and `CONFIRMATION_STALE` (≥ 2.6.0).
 - `hint`: the server's one-line next step.
-- `suggestions`: did-you-mean names for `UNKNOWN_TOOL`, only from operations the caller's role can see.
+- `suggestions`: did-you-mean names for `UNKNOWN_TOOL`, only from operations the caller's role and token scope allow.
 - `requestId` / `callId`: find the call in the audit trail. When `invoke` relays a failure, `callId` is the inner call's.
 
 The protocol-level codes (`PROTOCOL_ERROR_CODES` in `lib/result.ts`). Operations add their own domain codes (`NO_AVAILABILITY`, `SLOT_UNAVAILABLE`, `ALREADY_CHECKED_IN`, …), which default to not retryable.
@@ -551,7 +575,7 @@ The protocol-level codes (`PROTOCOL_ERROR_CODES` in `lib/result.ts`). Operations
 | Code | Retryable | Meaning |
 |---|---|---|
 | `UNAUTHENTICATED` | no | Credentials missing or expired |
-| `FORBIDDEN` | no | The caller's role can't do this |
+| `FORBIDDEN` | no | The caller's role, or its agent token's scope (`details[].path` starts with `scope`, ≥ 2.10.0), doesn't allow this |
 | `INVALID_INPUT` | no | Arguments failed validation; fix the fields in `details` |
 | `UNKNOWN_TOOL` | no | No operation has this name; try `suggestions` |
 | `NOT_FOUND` | no | A referenced entity doesn't exist |
@@ -566,6 +590,7 @@ The protocol-level codes (`PROTOCOL_ERROR_CODES` in `lib/result.ts`). Operations
 | `HANDLER_ERROR` | yes | Unexpected server failure; retry at most once |
 | `IDEMPOTENCY_CONFLICT` | no | The key was used with other arguments (≥ 2.1.0) |
 | `IDEMPOTENCY_IN_PROGRESS` | yes | The keyed call is still running (≥ 2.1.0) |
+| `RATE_LIMITED` | yes | The agent token's `maxCallsPerHour` is reached; the message says when it resets (≥ 2.10.0) |
 | `DEPENDENCY_FAILED` | no | A `$ref`'s earlier call failed or lacks that path (≥ 2.2.0) |
 
 The `ui_*` operations have their own codes; see the [UI components guide](ui-components-guide.md#error-codes).
@@ -602,6 +627,7 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 2.7.0 | Optional paging (`limit`, `cursor`, `nextCursor`) and field selection (`fields`) on the list operations |
 | 2.8.0 | Ranked `search({ query })`; `describe_tool` side effects, preconditions, next steps, undo operation and opt-in examples |
 | 2.9.0 | MCP Events (poll), the agent skill over MCP, opt-in `{ untrusted }` wrapping of people's free text, `load_tools` / `unload_tools` return the promoted set |
+| 2.10.0 | Scoped agent tokens (permissions, modules, operations, `maxRefundAmount`, `maxCallsPerHour`, shorter expiry), discovery and events filtered by the scope, `RATE_LIMITED`, the per-write audit `reason` |
 
 ## 10. WebMCP standard and polyfill
 

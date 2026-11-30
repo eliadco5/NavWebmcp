@@ -5,6 +5,7 @@ import { registerEvents } from "@/lib/adapters/mcp-events";
 import { attachSkills } from "@/lib/skills";
 import { scopesForRole } from "@/lib/auth";
 import type { Role } from "@/lib/auth";
+import type { TokenScope } from "@/lib/scope";
 import { authenticateAgentToken, requestInfo } from "@/lib/management/auth";
 import { PROTOCOL_VERSION } from "@/lib/protocol";
 import { AGENT_INSTRUCTIONS } from "@/lib/agent-instructions";
@@ -52,12 +53,17 @@ async function verifyToken(req: Request, bearer?: string): Promise<AuthInfo | un
   if (!bearer) return undefined;
   const claims = await authenticateAgentToken(bearer, requestInfo(req.headers));
   if (!claims) return undefined;
-  const { user } = claims;
+  const { user, scope } = claims;
+  // A read-only token (2.10.0) doesn't carry the write OAuth scope.
+  const scopes = scope?.permissions && !scope.permissions.includes("write")
+    ? scopesForRole(user.role).filter((s) => s !== "booking:write")
+    : scopesForRole(user.role);
   return {
     token: bearer,
     clientId: claims.clientId,
-    scopes: scopesForRole(user.role),
-    extra: { userId: user.id, role: user.role, sid: claims.sid },
+    scopes,
+    expiresAt: Math.floor(claims.exp / 1000),
+    extra: { userId: user.id, role: user.role, sid: claims.sid, ...(scope && { scope }) },
   };
 }
 
@@ -73,6 +79,11 @@ function getRole(req: Request): Role | undefined {
 function getToken(req: Request): string | undefined {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return (req as any).auth?.token as string | undefined;
+}
+
+function getScope(req: Request): TokenScope | undefined {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (req as any).auth?.extra?.scope as TokenScope | undefined;
 }
 
 // withSharedState wraps mcpHandler specifically (not withMcpAuthRole as a
@@ -144,7 +155,7 @@ function refusal(messages: RpcMessage[], message: string, retryAfterMs?: number,
   return Response.json(out.length === 1 ? out[0] : out, { status: 200, headers: { "Retry-After": retryS } });
 }
 
-const mcpHandlerWithRole = withMcpAuthRole(gatedMcp, getRole, getToken);
+const mcpHandlerWithRole = withMcpAuthRole(gatedMcp, getRole, getToken, getScope);
 
 // No resourceUrl here: mcp-handler builds the metadata URL as `${resourceUrl}${path}`,
 // so passing the full MCP_RESOURCE (".../api/mcp") produces a malformed

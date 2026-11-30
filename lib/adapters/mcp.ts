@@ -11,7 +11,7 @@ import { z } from "zod";
 import { registry } from "@/lib/operations";
 import { auditLog } from "@/lib/auditlog";
 import { fail } from "@/lib/result";
-import { roleSatisfies } from "@/lib/auth";
+import { canAccess, type Access, type TokenScope } from "@/lib/scope";
 import { getLoaded } from "@/lib/loadedTools";
 import { flushCurrentSharedState } from "@/lib/shared-state";
 import { inputObject, outputObject, toJsonSchema } from "@/lib/schema";
@@ -41,6 +41,8 @@ import "@/lib/idempotency";
 import "@/lib/confirmation";
 // ...and the event log and the hooks that write to it (lib/events/port.ts).
 import "@/lib/events";
+// maxCallsPerHour counted across instances (2.10.0).
+import "@/lib/call-limit";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyOp = Operation<any, any>;
@@ -137,6 +139,8 @@ interface McpContext {
   format?: TextFormat;
   /** Whether people's free text goes out wrapped (untrustedFromRequest). */
   untrusted?: UntrustedMode;
+  /** The bearer token's scope (2.10.0): tools/list only lists what it allows. */
+  scope?: TokenScope;
 }
 
 // Per-request ALS holding the caller's role and bearer token.
@@ -156,12 +160,14 @@ export function getRoleContext(): Role | undefined {
 export function withMcpAuthRole(
   handler: (req: Request) => Promise<Response>,
   getRole: (req: Request) => Role | undefined,
-  getToken: (req: Request) => string | undefined
+  getToken: (req: Request) => string | undefined,
+  getScope: (req: Request) => TokenScope | undefined = () => undefined
 ): (req: Request) => Promise<Response> {
   return (req: Request) => {
     const role = getRole(req) ?? ("customer" as Role);
     const token = getToken(req) ?? "";
-    return mcpContext.run({ role, token, format: formatFromRequest(req), untrusted: untrustedFromRequest(req) }, () => handler(req));
+    const scope = getScope(req);
+    return mcpContext.run({ role, token, ...(scope && { scope }), format: formatFromRequest(req), untrusted: untrustedFromRequest(req) }, () => handler(req));
   };
 }
 
@@ -344,6 +350,7 @@ export function wrapOutput(op: AnyOp, input: Record<string, unknown>, data: unkn
 export function registerMcpTools(server: McpServer) {
   const ctx = mcpContext.getStore();
   const callerRole: Role = ctx?.role ?? "customer";
+  const callerAccess: Access = ctx?.scope ? { role: callerRole, scope: ctx.scope } : callerRole;
   const token: string = ctx?.token ?? "";
   const connectionFormat: TextFormat = ctx?.format ?? "pretty";
   const untrusted: UntrustedMode = ctx?.untrusted ?? "plain";
@@ -352,8 +359,8 @@ export function registerMcpTools(server: McpServer) {
   const loaded = getLoaded(token);
 
   for (const op of registry) {
-    // Role gate (applies to all ops)
-    if (!roleSatisfies(callerRole, op.roles)) continue;
+    // Role and token-scope gate (applies to all ops)
+    if (!canAccess(callerAccess, op)) continue;
 
     // Non-alwaysOn ops are only registered if explicitly loaded
     if (!op.alwaysOn && !loaded.has(op.name)) continue;
@@ -389,6 +396,7 @@ export function registerMcpTools(server: McpServer) {
           const reqMeta = sdkCtx?.mcpReq?._meta;
           const userId = authInfo?.extra?.userId as string | undefined;
           const role = authInfo?.extra?.role as Role | undefined;
+          const scope = authInfo?.extra?.scope as TokenScope | undefined;
           const elicitation = elicitationAnswer(sdkCtx?.mcpReq);
           const meta: CallMeta = {
             ...mcpRequestMeta(sdkCtx?.http?.req?.headers),
@@ -441,7 +449,7 @@ export function registerMcpTools(server: McpServer) {
           const { result, credits } = await executeDetailed(
             op.name,
             input,
-            { userId, role, token: bearerToken, actor, meta }
+            { userId, role, token: bearerToken, ...(scope && { scope }), actor, meta }
           );
           // A client that can elicit gets the approval question asked of its user
           // directly, instead of a CONFIRMATION_REQUIRED for the model to relay.

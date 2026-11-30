@@ -1,5 +1,4 @@
-import type { Role } from "@/lib/auth";
-import { roleSatisfies } from "@/lib/auth";
+import { canAccess, type Access } from "@/lib/scope";
 import type { Operation } from "@/lib/operations/types";
 import { creditCost } from "@/lib/credits/policy";
 import { buildIndex, rank, type SearchField, type SearchIndex } from "@/lib/search/rank";
@@ -140,30 +139,30 @@ function groupByModule(ops: AnyOp[]): Map<string, AnyOp[]> {
   return map;
 }
 
-function fnsForModule(path: string, role: Role, ops: AnyOp[]): FnSummary[] {
+function fnsForModule(path: string, access: Access, ops: AnyOp[]): FnSummary[] {
   return (groupByModule(ops).get(path) ?? [])
-    .filter((op) => roleSatisfies(role, op.roles))
+    .filter((op) => canAccess(access, op))
     .map(fnSummary);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function getNode(path: string, role: Role, ops: Operation<any, any>[]): ExploreNode | null {
+export function getNode(path: string, access: Access, ops: Operation<any, any>[]): ExploreNode | null {
   const mod = moduleByPath.get(path);
   if (!mod) return null;
   return {
     path: mod.path, title: mod.title, description: mod.description,
     submodules: directChildrenOf(path),
-    functions: fnsForModule(path, role, ops),
+    functions: fnsForModule(path, access, ops),
   };
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function expandWildcard(pattern: string, role: Role, ops: Operation<any, any>[]): ExploreNode[] {
+export function expandWildcard(pattern: string, access: Access, ops: Operation<any, any>[]): ExploreNode[] {
   if (pattern === "*") {
     return MODULE_DEFS.map((m) => ({
       path: m.path, title: m.title, description: m.description,
       submodules: directChildrenOf(m.path),
-      functions: fnsForModule(m.path, role, ops),
+      functions: fnsForModule(m.path, access, ops),
     }));
   }
   const base = pattern.slice(0, -2);
@@ -172,7 +171,7 @@ export function expandWildcard(pattern: string, role: Role, ops: Operation<any, 
     .map((m) => ({
       path: m.path, title: m.title, description: m.description,
       submodules: directChildrenOf(m.path),
-      functions: fnsForModule(m.path, role, ops),
+      functions: fnsForModule(m.path, access, ops),
     }));
 }
 
@@ -213,12 +212,12 @@ export interface SearchResult {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function searchTree(pattern: string, role: Role, ops: Operation<any, any>[]): SearchResult {
+export function searchTree(pattern: string, access: Access, ops: Operation<any, any>[]): SearchResult {
   const re = globToRegExp(pattern);
   const grouped = groupByModule(ops);
 
   const functions = ops
-    .filter((op) => !op.alwaysOn && op.module && roleSatisfies(role, op.roles))
+    .filter((op) => !op.alwaysOn && op.module && canAccess(access, op))
     .filter((op) => re.test(`${op.module!.replace(/\./g, "/")}/${op.name}`))
     .map((op) => ({
       ...fnSummary(op),
@@ -230,7 +229,7 @@ export function searchTree(pattern: string, role: Role, ops: Operation<any, any>
     .filter((m) => re.test(m.path.replace(/\./g, "/")))
     .filter((m) => {
       for (const [modPath, bucket] of grouped) {
-        if (isChildOf(modPath, m.path) && bucket.some((op) => roleSatisfies(role, op.roles))) return true;
+        if (isChildOf(modPath, m.path) && bucket.some((op) => canAccess(access, op))) return true;
       }
       return false;
     });
@@ -239,9 +238,9 @@ export function searchTree(pattern: string, role: Role, ops: Operation<any, any>
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function platformManifest(role: Role, ops: Operation<any, any>[]): PlatformManifest {
+export function platformManifest(access: Access, ops: Operation<any, any>[]): PlatformManifest {
   const visible = topLevelModules().filter((m) =>
-    ops.some((op) => op.module && isChildOf(op.module, m.path) && !op.alwaysOn && roleSatisfies(role, op.roles))
+    ops.some((op) => op.module && isChildOf(op.module, m.path) && !op.alwaysOn && canAccess(access, op))
   );
   return { ...APP_INFO, modules: visible };
 }
@@ -283,11 +282,11 @@ function opIndex(ops: Operation<any, any>[]): SearchIndex {
  *  the fields each matched on; only those the role may call. The ranking itself
  *  doesn't depend on the role. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function rankedSearch(query: string, role: Role, ops: Operation<any, any>[], limit = 10): SearchResult {
+export function rankedSearch(query: string, access: Access, ops: Operation<any, any>[], limit = 10): SearchResult {
   const byName = new Map(ops.map((op) => [op.name, op]));
   const visible = (name: string) => {
     const op = byName.get(name);
-    return op !== undefined && roleSatisfies(role, op.roles);
+    return op !== undefined && canAccess(access, op);
   };
   const functions = rank(opIndex(ops), query, Number.MAX_SAFE_INTEGER)
     .filter((h) => visible(h.id))
@@ -308,7 +307,7 @@ export function rankedSearch(query: string, role: Role, ops: Operation<any, any>
     .map((h) => MODULE_DEFS.find((m) => m.path === h.id)!)
     .filter((m) => {
       for (const [modPath, bucket] of grouped) {
-        if (isChildOf(modPath, m.path) && bucket.some((op) => roleSatisfies(role, op.roles))) return true;
+        if (isChildOf(modPath, m.path) && bucket.some((op) => canAccess(access, op))) return true;
       }
       return false;
     })

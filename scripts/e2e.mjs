@@ -302,6 +302,66 @@ console.log("confirmation previews, tokens and dry-run (2.6.0)");
   await Promise.all([a.close(), b.close(), cc.close()]);
 }
 
+console.log("2.10.0: scoped agent tokens, RATE_LIMITED, reason");
+{
+  const Any = { "~standard": { version: 1, vendor: "e2e", validate: (value) => ({ value }) } };
+  const mint = async (cookie, body) => {
+    const res = await fetch(`${BASE}/api/agent-clients`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  };
+  const scope = { permissions: ["read"], modules: ["reservation"], limits: { maxCallsPerHour: 12 } };
+  const m = await mint(bob.cookie, { label: `e2e scoped ${Date.now().toString(36)}`, scope, expiresIn: 900 });
+  const ttl = Date.parse(m.body.expiresAt ?? "") - Date.now();
+  check("POST /api/agent-clients mints a scoped token with a 15-minute life", m.status === 200 && typeof m.body.agentToken === "string" && ttl > 0 && ttl <= 902_000 && m.body.scope?.permissions?.join() === "read", { ttl, status: m.status, scope: m.body.scope });
+  const bad = await mint(alice.cookie, { label: "bad", scope: { modules: ["nope"], operations: ["issueRefund"] } });
+  check("a scope naming an unknown module or an op beyond the role → 400 INVALID_INPUT with details", bad.status === 400 && bad.body.error?.details?.length === 2, bad.body);
+  const long = await mint(alice.cookie, { label: "long", expiresIn: 9 * 3600 });
+  check("a lifetime past 8 hours → 400", long.status === 400, long.body);
+
+  const cs = await mcp(m.body.agentToken);
+  const capsS = (await cs.callTool({ name: "getCapabilities", arguments: {} })).structuredContent;
+  const capsB = (await (await mcp(bob.token)).callTool({ name: "getCapabilities", arguments: {} })).structuredContent;
+  const alwaysOn = new Set((await cs.listTools()).tools.map((t) => t.name));
+  check("getCapabilities: only reads in reservation (plus the always-on tools), the scope, its own hash",
+    capsS.scope?.modules?.join() === "reservation" && capsS.capabilityHash !== capsB.capabilityHash && capsS.count < capsB.count
+      && capsS.tools.every((t) => alwaysOn.has(t.name) || t.permission === "read") && capsS.tools.some((t) => t.name === "listAllReservations") && !capsS.tools.some((t) => t.name === "getDailyRevenueSummary"),
+    { count: capsS.count, scope: capsS.scope });
+  const lt = text(await cs.callTool({ name: "load_tools", arguments: { names: ["searchAvailability", "createReservation"] } }));
+  check("load_tools: a write outside the scope is FORBIDDEN, a read in it LOADED",
+    lt.results?.find((x) => x.name === "createReservation")?.status === "FORBIDDEN" && lt.results?.find((x) => x.name === "searchAvailability")?.status === "LOADED", lt);
+  const listed = (await (await mcp(m.body.agentToken)).listTools()).tools.map((t) => t.name);
+  check("tools/list carries the loaded read, never the write", listed.includes("searchAvailability") && !listed.includes("createReservation"), listed);
+  const w = text(await cs.callTool({ name: "invoke", arguments: { name: "createReservation", args: { slotId: "slot_x", name: "X", partySize: 2 } } }));
+  check("invoke of a write → FORBIDDEN, details scope.permissions", w.code === "FORBIDDEN" && w.details?.[0]?.path === "scope.permissions", w);
+  const f = text(await cs.callTool({ name: "invoke", arguments: { name: "getDailyRevenueSummary", args: { date } } }));
+  check("invoke of a read in another module → FORBIDDEN, details scope.modules", f.code === "FORBIDDEN" && f.details?.[0]?.path === "scope.modules", f);
+  const ev = await cs.request({ method: "events/list", params: {} }, Any);
+  check("events/list offers only the reservation events", ev.events?.map((e) => e.name).sort().join() === "reservation.cancelled,reservation.created", ev.events?.map((e) => e.name));
+  let limited;
+  for (let i = 0; i < 15 && !limited; i++) {
+    const r = await cs.callTool({ name: "getContext", arguments: {} });
+    if (r.isError && text(r).code === "RATE_LIMITED") limited = text(r);
+  }
+  check("past maxCallsPerHour: RATE_LIMITED, retryable, scope.limits.maxCallsPerHour", limited?.retryable === true && limited?.details?.[0]?.path === "scope.limits.maxCallsPerHour", limited);
+
+  const capped = await mint(bob.cookie, { label: "refund cap", scope: { limits: { maxRefundAmount: 10 } } });
+  const cr = await mcp(capped.body.agentToken);
+  const rf = text(await cr.callTool({ name: "invoke", arguments: { name: "issueRefund", args: { paymentId: "pay_004", reason: "e2e over the cap", dryRun: true } } }));
+  check("issueRefund over maxRefundAmount is refused in the preview", rf.code === "FORBIDDEN" && rf.details?.[0]?.path === "scope.limits.maxRefundAmount", rf);
+
+  const del = await fetch(`${BASE}/api/agent-clients`, { method: "DELETE", headers: { "Content-Type": "application/json", Cookie: bob.cookie }, body: JSON.stringify({ clientId: m.body.clientId }) });
+  const after = await fetch(`${BASE}/api/mcp`, { method: "POST", headers: { Authorization: `Bearer ${m.body.agentToken}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) });
+  check("a revoked scoped client is refused with 401", del.status === 200 && after.status === 401, { del: del.status, after: after.status });
+
+  const rDate = new Date(Date.now() + 4 * 86400000).toISOString().slice(0, 10);
+  const why = `e2e reason ${Date.now().toString(36)}`;
+  const ca = await mcp(alice.token);
+  const open = (await ca.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: rDate, partySize: 2 } } })).structuredContent?.slots?.find((x) => x.available);
+  const bk = await ca.callTool({ name: "invoke", arguments: { name: "book", args: { date: rDate, time: open?.time ?? "18:00", partySize: 2, name: "E2E reason", reason: why } } });
+  const trail = await (await fetch(`${BASE}/api/admin/audit?action=createReservation&limit=20`, { headers: { Cookie: bob.cookie } })).json();
+  check("a write's reason (via a composite) is in the audit trail", !bk.isError && (trail.data?.events ?? []).some((e) => e.reason === why), { bk: bk.isError ? text(bk) : "ok", n: trail.data?.events?.length });
+}
+
 console.log("2.9.0: events, the skill over MCP, untrusted text, load_tools inline");
 {
   const { createHash } = await import("node:crypto");

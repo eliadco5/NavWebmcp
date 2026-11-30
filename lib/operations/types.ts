@@ -6,6 +6,8 @@ import {
   CONFIRMATION_TOKEN_FIELD, ConfirmationTokenSchema, DRY_RUN_FIELD, DryRunSchema, type ApprovedBy,
 } from "@/lib/confirmation/port";
 import { installList, type ListInfo, type ListSpec } from "./paging";
+import type { TokenScope } from "@/lib/scope";
+import { REASON_FIELD, ReasonSchema, markReasonInjected } from "@/lib/reason";
 
 export type { Role };
 export type Permission = "read" | "write";
@@ -82,12 +84,19 @@ export interface CallMeta {
   /** "wrap" when the MCP connection asked for people's free text as
    *  { untrusted } (2.9.0); describe_tool then shows that shape. */
   untrusted?: "plain" | "wrap";
+  /** Why the caller made this write, as it said (2.10.0): the `reason` control
+   *  field, or the op's own `reason` input. Stored in the audit trail. Per call. */
+  reason?: string;
 }
 
 export interface OperationContext {
   userId: string;
   role: Role;
   token: string;
+  /** The agent token's scope (2.10.0), narrower than `role`. Absent for people
+   *  and unscoped tokens. Nested calls inherit it with the rest of the context,
+   *  so a composite or invoke can't reach past it. */
+  scope?: TokenScope;
   /** Filled by execute() when the caller didn't supply one (tests, scripts). */
   actor?: Actor;
   meta?: CallMeta;
@@ -176,6 +185,11 @@ export function defineOperation<
   // Previews and confirmation tokens (2.6.0), injected the same way.
   if (acceptsDryRun(op) && !(DRY_RUN_FIELD in op.inputSchema)) {
     (op.inputSchema as z.ZodRawShape)[DRY_RUN_FIELD] = DryRunSchema().optional();
+  }
+  // The audit reason (2.10.0), unless the op already takes its own.
+  if (acceptsDryRun(op) && !(REASON_FIELD in op.inputSchema)) {
+    (op.inputSchema as z.ZodRawShape)[REASON_FIELD] = ReasonSchema().optional();
+    markReasonInjected(op);
   }
   if (op.requiresConfirmation && !(CONFIRMATION_TOKEN_FIELD in op.inputSchema)) {
     (op.inputSchema as z.ZodRawShape)[CONFIRMATION_TOKEN_FIELD] = ConfirmationTokenSchema().optional();

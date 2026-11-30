@@ -28,7 +28,7 @@ instead of inventing our own versions of them.
 | Spec **2026-07-28** (stateless; `server/discover`; protocol version in each request's `_meta`) | Current revision | Day 6, shipped in 2.4.0 (`mcp-handler` 2.4, `@modelcontextprotocol/server` 2.4) |
 | [Events](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`, SEP-3415) | Beta; not in the TypeScript SDK 2.4 (re-checked 2026-11-29) | Day 7, replaces our own push plan; built on the SDK's custom request handlers |
 | [Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview) (`io.modelcontextprotocol/skills`, SEP-2640) | Spec final; the TypeScript SDK 2.4 ships it (`@modelcontextprotocol/server/ext/skills`); host support still being built | Day 7, serves `skills/navwebmcp-agent` |
-| Token binding to the client ([#1932](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1932)), agent identity for cloud agents ([#1933](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1933)) | Drafts | Day 8 aligns with them |
+| Token binding to the client ([#1932](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1932), now "DPoP Profile for MCP"), agent identity for cloud agents ([#1933](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1933), now "Workload Identity Federation") | Open SEPs, not merged (re-checked 2026-11-29) | Both are about OAuth access tokens; they land with Day 8b's authorization server. Day 8 binds each token to its agent client (`cid`) |
 | Enterprise-Managed Authorization | Stable | Day 8b, option C |
 | File uploads | Prototype | Not relevant to this app |
 | Next spec release | March 2027 | Re-check this table then |
@@ -73,9 +73,9 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 3 | 2.6.0 | Shipped (PR #30) | Confirmation previews, tokens, dry-run, elicitation | Real human-in-the-loop; check a plan before asking |
 | 4 | 2.7.0 | Shipped (PR #31) | Optional pagination, filters, field selection | Lists stop eating the context window |
 | 5 | 2.8.0 | Shipped (PR #33) | Discovery quality | Find the right operation, and call it right, first time |
-| 7 | 2.9.0 | This PR | Events, skills over MCP, output safety | No polling; the skill comes from the server; prompt-injection-aware output |
-| 8 | 2.10.0 | Next | Least-privilege agent tokens | Safe to hand an agent a token |
-| 8b | 2.11.0 | | Organisation sign-in (SSO / IdP) | Companies with an IdP connect agents under their own identity and permissions |
+| 7 | 2.9.0 | Shipped (PR #34) | Events, skills over MCP, output safety | No polling; the skill comes from the server; prompt-injection-aware output |
+| 8 | 2.10.0 | This PR | Least-privilege agent tokens | Safe to hand an agent a token |
+| 8b | 2.11.0 | Next | Organisation sign-in (SSO / IdP) | Companies with an IdP connect agents under their own identity and permissions |
 | 9–10 | — | | Spec, conformance kit, package | NavWebMcp usable outside this repo |
 | Later | — | | Code mode, second implementation, real-LLM benchmark | Proof the protocol carries the claim |
 
@@ -386,38 +386,70 @@ poll's don't. Connect cost: 2,088 → 2,096 tokens.
 
 **Problem:** an agent token carries the user's whole role for 8 hours.
 
-**Design**
-- When minting a token (the "Connect an AI Agent" card and an admin API), the user can
-  restrict it:
+**Design (as built)**
+- **Minting:** `POST /api/agent-clients { label, scope?, expiresIn? }` and a *Connect an
+  agent with less access* card on the Agent tab (read only or read and write, all modules
+  or some, a lifetime of 15 minutes, 1 hour or 8 hours, calls per hour, and for an admin
+  the largest refund), with the user's restricted tokens listed and revocable there. The
+  scope:
   - `permissions: ["read"]`
-  - `modules: ["reservation.*"]`
-  - `operations: [...]`
+  - `modules: ["reservation.*"]` (`reservation` means the same: the module and everything
+    under it)
+  - `operations: [...]`; with `modules`, an operation in either list is allowed
   - `limits: { maxRefundAmount, maxCallsPerHour }`
-  - `expiresIn`
-- `execute()` checks the token's scope after RBAC. Discovery is already filtered by role
-  (`visibleOps`); it now also applies the token's scope, so `getCapabilities` and `search`
-  show only what the token can call, and `capabilityHash` follows. A token without a scope
-  sees exactly what it sees today. A refusal is `FORBIDDEN` with
-  `details: [{ path: "scope" }]`.
-- Refresh tokens: short access tokens plus a refresh token that the management layer can
-  revoke.
-- Follow the two MCP auth drafts rather than invent our own versions: bind each token to
-  the client that requested it ([#1932](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1932)),
-  and leave room for cloud agents that sign in with their own identity
-  ([#1933](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1933)).
-  Re-read both at the start of the day, since they may have changed or merged.
-- Event subscriptions (Day 7) obey the token's scope too, at subscribe time and at
-  delivery.
-- A per-write `reason` (optional, ≤ 200 chars), stored in the SOC2 audit trail, so an
-  audit can answer "why did the agent refund this?".
+  - `expiresIn`: 15 minutes to 8 hours. A scope only shortens a token, never extends it.
+  A scope may only narrow the role: an unknown entry, or one the role can't call, is
+  `INVALID_INPUT`. Admins mint for themselves through the same API; minting for another
+  user is left to Day 8b's IdP flows.
+- **Signed into the token** (`lib/auth-tokens.ts`): a 7th payload field (base64url JSON)
+  and an exact expiry, so every instance enforces it without a lookup. Tokens without a
+  scope keep the 6-field form, so every token issued before still verifies. The client
+  record stores the scope and expiry for display and audit.
+- **`execute()`** checks the scope right after RBAC (`lib/scope.ts`), at every depth:
+  `ctx.scope` is inherited by nested calls, so `invoke` and composites are held to it.
+  A refusal is `FORBIDDEN` with `details: [{ path: "scope.permissions" | "scope.modules" |
+  "scope.operations" | "scope" }]`. The always-on tools stay callable.
+- **Limits:** `issueRefund` refuses over `maxRefundAmount` in its preview and on the
+  write. `maxCallsPerHour` is a clock-hour counter per agent client (`lib/call-limit`,
+  Redis `INCR` when configured, the in-process count otherwise); one `invoke` batch is one
+  call; past it, the new `RATE_LIMITED` (retryable). Roadmap said `FORBIDDEN` for every
+  refusal; a rate limit clears by itself, so it gets its own retryable code.
+- **Discovery** (`visibleOps`, `explore`, `search`, `describe_tool`, `load_tools`,
+  `UNKNOWN_TOOL` suggestions, MCP `tools/list`) applies the scope, so `capabilityHash`
+  follows; `getCapabilities` also returns the `scope`. A read-only token's OAuth scopes
+  (MCP `AuthInfo`) drop `booking:write`.
+- **Events** obey the scope at subscribe time and on every poll: an event type belongs to
+  modules (`reservation`; `housekeeping` and `frontoffice`; `tasks`) and is offered when
+  the token can use an operation in one of them.
+- **Per-write `reason`** (optional, ≤ 200 chars) on every write that runs on the server,
+  stored in the audit trail. Writes with their own `reason` input keep it as the audit
+  reason; the writes a composite makes record the composite's. To make room for it, the
+  `lastModifiedBy` schema no longer repeats `createdBy`'s field descriptions: `describe_tool`
+  of a write returning a record got smaller (book 1,011 → 974 tokens).
+- **Refresh tokens: moved to Day 8b.** Revoking an agent client already takes effect on
+  its next request (checked on every call), and clients set up with a static header can't
+  refresh. Refresh belongs with the OAuth authorization server and IdP of Day 8b.
 
-**Tests:** every scope dimension; amount limits on `issueRefund`; refresh after revocation
-fails; `getCapabilities` is filtered by scope.
+**Tests:** `tests/unit/scope.test.ts`: the token round trip, an 8-hour cap, old tokens
+unchanged, a tampered scope rejected; each scope dimension in `execute()`, a scope never
+widening the role, `invoke` and a composite held to it; discovery (`getCapabilities` with
+its own hash and `scope`, `explore`, `search`, `describe_tool`, `load_tools`); refund limit
+in preview and write; `RATE_LIMITED` per client with batches counted once; events at list,
+subscribe and poll; `reason` in the audit trail, an op's own reason, a composite's, the
+200-character cap and idempotent retries; minting, validation and revocation through
+`/api/agent-clients`; and `tools/list` over the SDK. e2e: scoped tokens over real MCP HTTP.
+
+**Measure:** a token scoped to reading reservations gets a `getCapabilities` of 636 tokens
+against 2,774 for the full admin manifest, and `explore("*")` of 2,448 against 6,067.
+Connect cost unchanged (2,096 tokens); `AGENT_INSTRUCTIONS` +57 tokens.
 
 ## Day 8b: Organisation sign-in, SSO and an IdP (2.11.0)
 
 **Problem:** an organisation signs its people in through its own identity provider (OIDC
-or SAML), and decides what each person may do in its own user-management platform. Today
+or SAML), and decides what each person may do in its own user-management platform.
+Also carries Day 8's refresh tokens: short access tokens and a refresh token the
+management layer can revoke, issued by the authorization server below, with DPoP
+(SEP-1932) and workload identity (SEP-1933) re-checked at the start of the day. Today
 the app only knows its own users and passwords, and one role per user. Agreed: after
 Day 8, since it builds on Day 8's token scopes.
 
@@ -478,8 +510,8 @@ gets a token, not the tools, results or error codes.
 platform (cache hit, permission removed takes effect after the cache, platform down →
 `UNAUTHENTICATED`, never wider access); token scope ∩ permissions in `execute()` and in
 discovery; `capabilityHash` differs for two users with different permissions; options A,
-B and C against a mock IdP; deprovisioning revokes agent tokens; audit carries the IdP
-identity.
+B and C against a mock IdP; deprovisioning revokes agent tokens; a refresh after the
+client is revoked fails; audit carries the IdP identity.
 
 **Measure:** the latency the platform source adds per call (cold and cached), and how long
 a removed permission takes to stop an agent, against the cache setting.
