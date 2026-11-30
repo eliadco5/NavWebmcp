@@ -1,6 +1,7 @@
 // @vitest-environment node
 // The credit arithmetic (lib/credits/ledger.ts, policy.ts): pure functions, so
 // the Redis and in-process paths can't disagree.
+import { restoreSmallWindow } from './small-window'
 import { describe, it, expect } from 'vitest'
 import { freshLedger, refill, reserve, settle, effectiveProfile, updateLedger, listLedgers } from '@/lib/credits/ledger'
 import { chargeFor, extraFor, profile, principalOf, REQUEST_COST } from '@/lib/credits/policy'
@@ -17,12 +18,22 @@ describe('profiles and principals', () => {
     expect(principalOf({ type: 'human', userId: 'u_bob', role: 'admin', assurance: 'asserted' })).toEqual({ key: 'h:u_bob', profile: 'human' })
   })
 
+  it('ships agent defaults sized for real sessions (the other tests pin a small window)', () => {
+    const saved = Object.fromEntries(Object.keys(process.env).filter((k) => k.startsWith('CREDITS_AGENT_')).map((k) => [k, process.env[k]]))
+    for (const k of Object.keys(saved)) delete process.env[k]
+    try {
+      expect(profile('agent')).toMatchObject({ initialWindow: 64, minWindow: 16, maxWindow: 256, refillPerSec: 8, longCallMs: 8000 })
+    } finally {
+      Object.assign(process.env, saved)
+    }
+  })
+
   it('env overrides a profile field', () => {
     process.env.CREDITS_AGENT_MAX_WINDOW = '99'
     try {
       expect(profile('agent').maxWindow).toBe(99)
     } finally {
-      delete process.env.CREDITS_AGENT_MAX_WINDOW
+      restoreSmallWindow()
     }
   })
 })

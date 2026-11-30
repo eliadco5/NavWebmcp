@@ -2,6 +2,7 @@
 // Credits through execute(), the one path every call takes: who pays, when the
 // Result carries a hint, backpressure, refusal, and the fan-out/deadline limits
 // that ship with them.
+import { restoreSmallWindow } from './small-window'
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest'
 import type { Actor, OperationContext } from '@/lib/operations/types'
 
@@ -144,7 +145,7 @@ describe('when the caller should change course', () => {
       expect(credits!.window).toBe(8) // halved from 16
       expect(result.credits?.hint).toMatch(/because it ran 1 s.*hold at most 8 credits/)
     } finally {
-      delete process.env.CREDITS_AGENT_LONG_CALL_MS
+      restoreSmallWindow()
       registry.pop()
       invalidateOpCache()
     }

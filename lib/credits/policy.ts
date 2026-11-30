@@ -32,15 +32,19 @@ function envNum(name: string, fallback: number): number {
 
 /** Defaults, each overridable as CREDITS_<PROFILE>_<FIELD>, e.g. CREDITS_AGENT_MAX_WINDOW. */
 const DEFAULTS: Record<ProfileName, Profile> = {
+  // Sized for real agent sessions: a connect is a burst of explore/describe/
+  // invoke calls, and a serverless cold start or a slow Redis can make one call
+  // "long". The old 16 / 2 / 64 window, 2/s refill and 3 s threshold halved a
+  // window to its floor of 2 on one slow call and kept agents there.
   agent: {
-    initialWindow: 16,
-    minWindow: 2,
-    maxWindow: 64,
-    refillPerSec: 2,
+    initialWindow: 64,
+    minWindow: 16,
+    maxWindow: 256,
+    refillPerSec: 8,
     sizeUnit: 4096,
     timeUnitMs: 1000,
     timeRate: 1,
-    longCallMs: 3000,
+    longCallMs: 8000,
     maxHoldMs: 1500,
   },
   human: {

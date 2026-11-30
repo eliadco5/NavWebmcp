@@ -426,7 +426,7 @@ granted = min(asked, window − outstanding − balance) × (1 − pressure)
 
 **The window adapts (AIMD**, the same idea as TCP congestion control):
 
-- A call longer than `longCallMs` (3 s for agents), or a call that leaves the caller in
+- A call longer than `longCallMs` (8 s for agents), or a call that leaves the caller in
   debt, **halves** the window, down to `minWindow`.
 - A call that finishes quickly while pressure is low **grows** it by 1, up to `maxWindow`.
 
@@ -566,11 +566,11 @@ Nothing depends on this; it is for clients that want to manage their own pacing.
 
 | | agent (MCP clients and the in-page agent) | human (people clicking in the UI) |
 |---|---|---|
-| initial / min / max window | 16 / 2 / 64 | 128 / 32 / 512 |
-| refill | 2 credits/s | 20 credits/s |
+| initial / min / max window | 64 / 16 / 256 | 128 / 32 / 512 |
+| refill | 8 credits/s | 20 credits/s |
 | size unit | 4 KB | 16 KB |
 | run time charged | 1 credit per full second | not charged |
-| "long call" threshold | 3 s | 10 s |
+| "long call" threshold | 8 s | 10 s |
 | longest hold | 1.5 s | 1 s |
 
 People get a safety net that a person clicking can't realistically hit. System actors
