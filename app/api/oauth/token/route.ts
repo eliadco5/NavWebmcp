@@ -1,11 +1,14 @@
 // POST /api/oauth/token — the token endpoint (NavWebMcp 2.12.0):
 // grant_type=authorization_code (PKCE, exact redirect_uri, resource) and
-// grant_type=refresh_token (rotation; reuse revokes the connection).
+// grant_type=refresh_token (rotation; reuse revokes the connection), and since
+// 2.13.0 the JWT bearer grant with the organisation's ID-JAG (enterprise-managed
+// authorization, lib/oauth/id-jag.ts).
 // Form-encoded, RFC 6749 errors, never cached.
 import { NextRequest } from "next/server";
 import { oauthEnabled } from "@/lib/oauth/config";
 import { ClientError, authenticateClient, getOAuthClient } from "@/lib/oauth/clients";
 import { OAuthError, redeemCode, refresh } from "@/lib/oauth/grants";
+import { JWT_BEARER_GRANT, redeemAssertion } from "@/lib/oauth/id-jag";
 
 export const dynamic = "force-dynamic";
 
@@ -47,7 +50,11 @@ export async function POST(req: NextRequest) {
     if (grant === "refresh_token") {
       return Response.json(await refresh(form.get("refresh_token") ?? "", client), { headers: HEADERS });
     }
-    return oauthError("unsupported_grant_type", "Use authorization_code or refresh_token.");
+    if (grant === JWT_BEARER_GRANT) {
+      const tokens = await redeemAssertion(form.get("assertion") ?? "", client, form.get("scope") ?? undefined, form.get("resource") ?? undefined);
+      return Response.json(tokens, { headers: HEADERS });
+    }
+    return oauthError("unsupported_grant_type", "Use authorization_code, refresh_token or the JWT bearer grant with an ID-JAG.");
   } catch (err) {
     if (err instanceof OAuthError) return oauthError(err.code, err.message, err.status);
     console.warn("[oauth] token endpoint failed:", err);

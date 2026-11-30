@@ -391,6 +391,16 @@ console.log("2.12.0: OAuth authorization server (the SDK client's own OAuth flow
   check("an unregistered redirect_uri is refused on our own page, never redirected to", evilRes.status === 400 && !evilRes.headers.get("location"), evilRes.status);
 }
 
+console.log("2.13.0: enterprise-managed authorization off without a trusted IdP (the full flow is in test:idp)");
+{
+  const asm = await (await fetch(`${BASE}/.well-known/oauth-authorization-server`)).json();
+  const GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+  check("no IdP trusted: the jwt-bearer grant and the ID-JAG profile aren't advertised", !asm.grant_types_supported.includes(GRANT) && asm.authorization_grant_profiles_supported === undefined, asm.grant_types_supported);
+  const reg = await (await fetch(`${BASE}/api/oauth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ redirect_uris: ["https://c.example/cb"], token_endpoint_auth_method: "client_secret_post" }) })).json();
+  const r = await (await fetch(`${BASE}/api/oauth/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: GRANT, assertion: "a.b.c", client_id: reg.client_id, client_secret: reg.client_secret }) })).json();
+  check("…and the grant is refused: unsupported_grant_type", r.error === "unsupported_grant_type", r);
+}
+
 console.log("2.10.0: scoped agent tokens, RATE_LIMITED, reason");
 {
   const Any = { "~standard": { version: 1, vendor: "e2e", validate: (value) => ({ value }) } };

@@ -31,6 +31,7 @@ interface ClientRow {
   clientId: string;
   kind: string;
   label?: string;
+  grant?: string;
   expiresAt?: string;
   endedAt?: string;
   scope?: { permissions?: string[]; modules?: string[]; operations?: string[] };
@@ -192,7 +193,7 @@ export function RestrictedTokenCard() {
               <li key={c.clientId} style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
                 <span style={{ flex: 1 }}>
                   <strong>{c.label ?? c.clientId}</strong>{" "}
-                  <span style={{ color: "#6b7280" }}>{scopeSummary(c)} · {c.kind === "oauth" ? "connected by OAuth" : `until ${new Date(c.expiresAt!).toLocaleTimeString()}`}</span>
+                  <span style={{ color: "#6b7280" }}>{scopeSummary(c)} · {c.kind === "oauth" ? (c.grant === "id-jag" ? "connected by your organisation" : "connected by OAuth") : `until ${new Date(c.expiresAt!).toLocaleTimeString()}`}</span>
                 </span>
                 <button type="button" style={{ fontSize: 11, padding: "2px 8px" }} onClick={() => revoke(c.clientId)}>Revoke</button>
               </li>

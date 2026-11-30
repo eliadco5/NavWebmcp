@@ -23,6 +23,34 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 2.13.0
+
+Enterprise-managed authorization, part 3 of Day 8b. Additive: on only when an IdP is
+trusted (the sign-in IdP, or `EMA_TRUSTED_ISSUERS`); `EMA_ENABLED=false` turns it off.
+
+- **The JWT bearer grant with an ID-JAG** at `/api/oauth/token`
+  (`io.modelcontextprotocol/enterprise-managed-authorization`,
+  draft-ietf-oauth-identity-assertion-authz-grant). An MCP client that signed the person
+  in at the organisation's IdP redeems the IdP's ID-JAG for an access token: no browser
+  and no consent screen here, the organisation decided.
+- **Checks** (draft §4.4.1): `typ`, a trusted issuer, the signature against its keys
+  (from discovery or `jwks_uri`, asymmetric algorithms only), `aud`, `client_id` = the
+  authenticated client, `exp` and at most 15 minutes of life, `resource`, `tenant`.
+  Confidential clients only (a client secret). Each ID-JAG is accepted once, on any
+  instance.
+- **The person:** by issuer and subject; on first contact, linked by email to an
+  existing SSO account. Role and grants from `lib/access`, exactly as for sign-in;
+  no access → `access_denied`, audited as `auth.ema_token_issued` denied.
+- **Tokens:** the usual agent token for `OAUTH_ACCESS_TOKEN_TTL_SECONDS`, no refresh
+  token (the draft's SHOULD NOT; the client gets a new ID-JAG). A `booking:read` scope in
+  the ID-JAG makes it read only. One agent client of kind `oauth` per client and person,
+  shown on the Agent tab as connected by the organisation.
+- **Advertised** in the authorization server metadata (`grant_types_supported`,
+  `authorization_grant_profiles_supported`, `extensions`) and in `server/discover`.
+- `npm run test:idp` adds the flow against Keycloak: sign-in at Keycloak, a token
+  exchange for an ID-JAG, redemption, account linking, replay, a person without access,
+  a public client.
+
 ## 2.12.0
 
 OAuth for MCP clients, part 2 of Day 8b. Additive: pasted tokens work as before, and
@@ -54,8 +82,6 @@ OAuth for MCP clients, part 2 of Day 8b. Additive: pasted tokens work as before,
 - The login page returns to where sign-in was asked for (`returnTo`, same-app paths only).
 - e2e drives the MCP SDK client's own OAuth flow (`OAuthClientProvider`, `finishAuth`)
   against the server: registration, consent, PKCE, refresh rotation and reuse, denial.
-
-Next in Day 8b: Enterprise-Managed Authorization (2.13.0).
 
 ## 2.11.0
 

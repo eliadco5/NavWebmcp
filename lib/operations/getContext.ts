@@ -43,7 +43,7 @@ export const getContext = defineOperation({
     signIn: z
       .object({
         mode: z.literal("idp"),
-        protocol: z.enum(["oidc", "saml"]),
+        protocol: z.enum(["oidc", "saml", "id-jag"]),
         issuer: z.string(),
         groups: z.array(z.string()).describe("The organisation's groups in force for this call"),
         grants: z.array(z.string()).optional().describe("Operations granted beyond the role"),

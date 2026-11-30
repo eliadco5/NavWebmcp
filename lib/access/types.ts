@@ -9,7 +9,8 @@
 import type { Role } from "@/lib/auth";
 
 export type SignInMode = "local" | "idp";
-export type IdpProtocol = "oidc" | "saml";
+/** "id-jag" (2.13.0): first seen in an ID-JAG, before any browser sign-in. */
+export type IdpProtocol = "oidc" | "saml" | "id-jag";
 
 export interface IdpIdentity {
   protocol: IdpProtocol;

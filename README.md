@@ -8,7 +8,7 @@
 
 It comes with a demo hospitality app (reservations, front desk, CRM, tasks, housekeeping, finance), a management layer that tells people's actions from agents', and an [agent skill](skills/navwebmcp-agent/SKILL.md) for any agent talking to any NavWebMcp server.
 
-Protocol **2.12.0** · [Changelog](CHANGELOG.md) · [Roadmap](docs/plans/agent-protocol-roadmap.md) · Built on [Next.js](https://nextjs.org) and the [Model Context Protocol](https://modelcontextprotocol.io).
+Protocol **2.13.0** · [Changelog](CHANGELOG.md) · [Roadmap](docs/plans/agent-protocol-roadmap.md) · Built on [Next.js](https://nextjs.org) and the [Model Context Protocol](https://modelcontextprotocol.io).
 
 > This repo is also the implementation proof of the **AOD/ADD** methodology (AI-Oriented
 > Development / AI-Driven Development): its code and docs were produced by framing intent
@@ -47,6 +47,7 @@ Measured on the booking flow over real MCP HTTP, the composite uses **67 % fewer
 | Safe retries (≥ 2.1.0) | `idempotencyKey` on every write: a retry never writes twice, across instances | [Protocol § 5](docs/protocol.md#5-execute) |
 | Dependent batches (≥ 2.2.0) | `{ "$ref": "0.data.slots[0].id" }` threads one call's result into the next | [Protocol § 5](docs/protocol.md#5-execute) |
 | Events (≥ 2.9.0) | MCP Events by polling: `reservation.created`, `reservation.cancelled`, `table.status_changed`, `task.assigned`, so agents stop re-reading lists to notice a change | [Protocol § 6b](docs/protocol.md#6b-events--290) |
+| Enterprise-managed authorization (≥ 2.13.0) | The organisation's IdP decides which agents connect: an MCP client exchanges the person's SSO for an ID-JAG and redeems it here, with no browser or consent screen (`io.modelcontextprotocol/enterprise-managed-authorization`) | [Protocol § 7](docs/protocol.md#enterprise-managed-authorization--2130), [deployment](docs/deployment.md#configuration-reference) |
 | OAuth for MCP clients (≥ 2.12.0) | MCP clients connect with a browser sign-in instead of a pasted token: the app is its own OAuth 2.1 authorization server (Client ID Metadata Documents and Dynamic Registration, PKCE, a consent screen that can narrow access, hour-long access tokens and rotating refresh tokens) | [Protocol § 7](docs/protocol.md#connecting-with-oauth--2120), [deployment](docs/deployment.md#configuration-reference) |
 | Organisation sign-in (≥ 2.11.0) | `AUTH_MODE=idp`: people sign in with their organisation's IdP (OIDC or SAML). Their groups decide the role and per-operation grants and denies, re-checked on every request (or asked of the organisation's permissions service); agents get exactly that, narrowed by their token's scope | [Protocol § 7](docs/protocol.md#organisation-sign-in-the-idp-decides--2110), [deployment](docs/deployment.md#configuration-reference) |
 | Scoped agent tokens (≥ 2.10.0) | Connect an agent with less than your role: read-only, some modules or operations, a refund cap, calls per hour, a shorter life. Discovery and events only show what the token allows; every write can say why (`reason`) in the audit trail | [Protocol § 7](docs/protocol.md#scoped-agent-tokens--2100) |

@@ -69,6 +69,13 @@ export async function mockOidcProvider() {
   return {
     fetch: fetchImpl,
     calls,
+    /** An ID-JAG (2.13.0) signed with the provider's key; `header`/`claims` override. */
+    async idJag(claims: Record<string, unknown>, header: Record<string, unknown> = {}): Promise<string> {
+      const now = Math.floor(Date.now() / 1000)
+      return new SignJWT({ jti: crypto.randomUUID(), iat: now, exp: now + 300, iss: OIDC_ISSUER, ...claims })
+        .setProtectedHeader({ alg: 'RS256', kid: 'k1', typ: 'oauth-id-jag+jwt', ...header })
+        .sign(privateKey)
+    },
     /** The person signs in at the IdP for this authorization URL: the callback query. */
     authorize(authorizationUrl: string, person: MockPerson): URLSearchParams {
       const u = new URL(authorizationUrl)

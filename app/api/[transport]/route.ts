@@ -2,6 +2,7 @@ import { createMcpHandler, withMcpAuth } from "mcp-handler";
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { formatFromRequest, formatText, registerMcpTools, withMcpAuthRole } from "@/lib/adapters/mcp";
 import { registerEvents } from "@/lib/adapters/mcp-events";
+import { EMA_EXTENSION_ID, emaEnabled } from "@/lib/oauth/id-jag";
 import { attachSkills } from "@/lib/skills";
 import { scopesForRole } from "@/lib/auth";
 import type { Role } from "@/lib/auth";
@@ -35,6 +36,8 @@ const mcpHandler = createMcpHandler(
     registerMcpTools(server);
     registerEvents(server);
     await attachSkills(server);
+    // 2.13.0: tokens can come from the organisation's IdP (an ID-JAG at /api/oauth/token).
+    if (emaEnabled()) server.server.registerCapabilities({ extensions: { [EMA_EXTENSION_ID]: {} } });
   },
   {
     serverInfo: {
