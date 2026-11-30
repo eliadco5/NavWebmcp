@@ -38,7 +38,9 @@ function envMs(name: string, fallback: number): number {
 // black hole) is worse than one that's down: nothing errors, every command
 // just waits. Found by scripts/credits-stress.mjs (`docker pause`): every
 // request hung for 20 s+ — the app was unreachable. So, as well:
-//   - every command times out after REDIS_COMMAND_TIMEOUT_MS (default 1000)
+//   - every command times out after REDIS_COMMAND_TIMEOUT_MS (default 2500;
+//     it was 1000, which a hosted Redis 150 ms away reading the whole shared
+//     state could exceed, and a timed-out read lost that request's writes)
 //     and rejects; callers already catch and fall back;
 //   - the client PINGs every second and the socket times out after
 //     REDIS_SOCKET_TIMEOUT_MS (default 3000) without data, so a hung server
@@ -49,7 +51,7 @@ function buildClient(url: string): RedisClientType {
     url,
     disableOfflineQueue: true,
     pingInterval: envMs("REDIS_PING_INTERVAL_MS", 1000),
-    commandOptions: { timeout: envMs("REDIS_COMMAND_TIMEOUT_MS", 1000) },
+    commandOptions: { timeout: envMs("REDIS_COMMAND_TIMEOUT_MS", 2500) },
     socket: {
       connectTimeout: envMs("REDIS_CONNECT_TIMEOUT_MS", 1500),
       socketTimeout: envMs("REDIS_SOCKET_TIMEOUT_MS", 3000),
