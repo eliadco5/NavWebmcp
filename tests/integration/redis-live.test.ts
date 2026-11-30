@@ -193,11 +193,22 @@ describe.skipIf(!URL)('against a real Redis', () => {
   it('SAML: an assertion is accepted once across "instances"; an IdP user record reads back', async () => {
     const { firstUse } = await import('@/lib/access/saml')
     expect(await firstUse('_assertion-live-1')).toBe(true)
-    globalThis.__samlSeen = undefined // another instance
+    globalThis.__oneUse = undefined // another instance
     expect(await firstUse('_assertion-live-1')).toBe(false)
     const { upsertIdpUser, getIdpUser } = await import('@/lib/access/idp-users')
     const u = await upsertIdpUser({ protocol: 'oidc', issuer: 'https://idp.live', subject: 'live-1', displayName: 'Live', groups: ['g1'] })
     globalThis.__mgmtRecords = undefined
     expect((await getIdpUser(u.userId))?.groups).toEqual(['g1'])
+  })
+
+  it('OAuth: a code and a refresh token are each accepted once across "instances"', async () => {
+    const { markOnce } = await import('@/lib/one-use')
+    expect(await markOnce('oauth-code', 'live-code-1', 60_000)).toBe(true)
+    globalThis.__oneUse = undefined // another instance
+    expect(await markOnce('oauth-code', 'live-code-1', 60_000)).toBe(false)
+    const { putRecordIfAbsent } = await import('@/lib/management/records')
+    expect(await putRecordIfAbsent('refreshUsed', 'live-rt-1', { at: 'now' })).toBe(true)
+    globalThis.__mgmtRecords = undefined
+    expect(await putRecordIfAbsent('refreshUsed', 'live-rt-1', { at: 'now' })).toBe(false)
   })
 })

@@ -81,16 +81,17 @@ export function verifyUploadToken(token: string, reportId: string, now = Date.no
 // (SAML, posted back by the IdP: a cross-site POST carries no Lax cookie).
 // HMAC'd with the app secret in their own domains, and expiring.
 
-const DOMAIN_OIDC = "o:";
-const DOMAIN_SAML_RELAY = "r:";
-export type TransientKind = "oidc" | "saml";
+// 2.12.0 adds the OAuth authorization server's own: a validated authorization
+// request carried to the consent POST, and the authorization code itself.
+const TRANSIENT_DOMAINS = { oidc: "o:", saml: "r:", oauthreq: "q:", code: "k:" } as const;
+export type TransientKind = keyof typeof TRANSIENT_DOMAINS;
 
 export function signTransient(kind: TransientKind, data: Record<string, unknown>, ttlMs = 10 * 60 * 1000, now = Date.now()): string {
-  return signPayload(kind === "oidc" ? DOMAIN_OIDC : DOMAIN_SAML_RELAY, JSON.stringify({ ...data, e: now + ttlMs }));
+  return signPayload(TRANSIENT_DOMAINS[kind], JSON.stringify({ ...data, e: now + ttlMs }));
 }
 
 export function verifyTransient<T extends Record<string, unknown>>(kind: TransientKind, token: string, now = Date.now()): T | null {
-  const payload = verifySigned(kind === "oidc" ? DOMAIN_OIDC : DOMAIN_SAML_RELAY, token);
+  const payload = verifySigned(TRANSIENT_DOMAINS[kind], token);
   if (!payload) return null;
   try {
     const data = JSON.parse(payload) as T & { e?: number };

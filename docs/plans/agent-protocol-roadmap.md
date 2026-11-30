@@ -30,6 +30,7 @@ instead of inventing our own versions of them.
 | [Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview) (`io.modelcontextprotocol/skills`, SEP-2640) | Spec final; the TypeScript SDK 2.4 ships it (`@modelcontextprotocol/server/ext/skills`); host support still being built | Day 7, serves `skills/navwebmcp-agent` |
 | Token binding to the client ([#1932](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1932), now "DPoP Profile for MCP"), agent identity for cloud agents ([#1933](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1933), now "Workload Identity Federation") | Open SEPs, not merged (re-checked 2026-11-29) | Both are about OAuth access tokens; they land with Day 8b's authorization server. Day 8 binds each token to its agent client (`cid`) |
 | Enterprise-Managed Authorization (`io.modelcontextprotocol/enterprise-managed-authorization`) | Stable | Day 8b, option C |
+| `mcp-handler` 2.4: `experimental_registerMcpEvents`, `experimental_validateMcpEventDelivery` (noticed 2026-11-30) | Experimental | Could replace our custom `events/*` handlers (Day 7) once stable; check at 3.x B |
 | [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) (`io.modelcontextprotocol/ui`) | Stable (spec 2026-01-26); hosts: Claude, Claude Desktop, VS Code GitHub Copilot, Microsoft 365 Copilot, Goose, Postman, MCPJam, Archestra.AI | 3.x A |
 | [OAuth Client Credentials](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials) (`io.modelcontextprotocol/oauth-client-credentials`) | Stable (spec 2026-07-28); the TypeScript SDK client ships `ClientCredentialsProvider` and `PrivateKeyJwtProvider` | 3.x C, on Day 8b's authorization server |
 | [Tasks](https://modelcontextprotocol.io/extensions/tasks/overview) (`io.modelcontextprotocol/tasks`) | Extension (`ext-tasks`); no host support listed yet | 3.x D |
@@ -86,9 +87,9 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 5 | 2.8.0 | Shipped (PR #33) | Discovery quality | Find the right operation, and call it right, first time |
 | 7 | 2.9.0 | Shipped (PR #34) | Events, skills over MCP, output safety | No polling; the skill comes from the server; prompt-injection-aware output |
 | 8 | 2.10.0 | Shipped (PR #35) | Least-privilege agent tokens | Safe to hand an agent a token |
-| 8b-1 | 2.11.0 | This PR | Organisation sign-in: OIDC and SAML, groups → roles and per-operation grants | Companies with an IdP sign in, and their agents act under the organisation's permissions |
-| 8b-2 | 2.12.0 | Next | Our OAuth authorization server, refresh tokens | MCP clients connect with standard OAuth instead of a pasted token |
-| 8b-3 | 2.13.0 | | Enterprise-Managed Authorization (ID-JAG) | IT decides in the IdP which agents may connect; no per-user consent |
+| 8b-1 | 2.11.0 | Shipped (PR #37) | Organisation sign-in: OIDC and SAML, groups → roles and per-operation grants | Companies with an IdP sign in, and their agents act under the organisation's permissions |
+| 8b-2 | 2.12.0 | This PR | Our OAuth authorization server, refresh tokens | MCP clients connect with standard OAuth instead of a pasted token |
+| 8b-3 | 2.13.0 | Next | Enterprise-Managed Authorization (ID-JAG) | IT decides in the IdP which agents may connect; no per-user consent |
 | 9–10 | — | | Spec, conformance kit, packages (the server and feature libraries such as the bug reporter) | NavWebMcp and its features usable outside this repo |
 | 3.x A | 3.x | | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
 | 3.x B | 3.x | | Events: push and webhook delivery | Hosts that don't poll (ChatGPT, OpenCode) receive our events |
@@ -463,14 +464,26 @@ Connect cost unchanged (2,096 tokens); `AGENT_INSTRUCTIONS` +57 tokens.
 ## Day 8b: Organisation sign-in, SSO and an IdP (2.11.0)
 
 **Split into three PRs** (agreed 2026-11-30):
-- **8b-1, 2.11.0 (this PR):** `AUTH_MODE`, OIDC and SAML sign-in, the principal resolver
+- **8b-1, 2.11.0 (shipped, PR #37):** `AUTH_MODE`, OIDC and SAML sign-in, the principal resolver
   with roles *and* per-operation grants and denies, both permission sources,
   deprovisioning, option A (the card issues tokens for SSO users), `getContext`, audit.
   Tested with an in-process mock and a real Keycloak in Docker.
-- **8b-2, 2.12.0:** option B, our own OAuth 2.1 authorization server (metadata, Client ID
-  Metadata Documents, PKCE, RFC 8707 `resource`, RFC 9207 `iss`, `insufficient_scope`
-  challenges) with short access tokens and revocable, rotating refresh tokens. DPoP
-  (SEP-1932) re-checked then.
+- **8b-2, 2.12.0 (this PR):** option B, our own OAuth 2.1 authorization server, as built:
+  - Metadata (RFC 8414, RFC 9728 also path-suffixed), Client ID Metadata Documents (SSRF
+    guarded) and Dynamic Client Registration (deprecated, kept), PKCE S256 only, exact
+    redirect URIs (loopback any port), RFC 8707 `resource`, RFC 9207 `iss`, RFC 7009
+    revocation.
+  - A consent screen with the restricted-token choices; the scope it produces goes into
+    the access token, which is our usual agent token for 1 h (configurable). Each OAuth
+    connection is an agent client of kind `oauth`, revocable on the Agent tab.
+  - Refresh tokens optional (on by default), 30 days unused (configurable), hashed,
+    rotated, reuse revokes the connection; revocation of the connection or its session,
+    and an SSO user's lost access, end refresh.
+  - Not built: `insufficient_scope` HTTP challenges (a scope refusal stays an in-band
+    `FORBIDDEN` the model reads), DPoP (SEP-1932 still open, re-checked 2026-11-30;
+    the MCP SDK client already has a `dpop()` hook), pinning the CIMD fetch to the
+    resolved address (a DNS-rebinding gap between the check and the fetch).
+  - Tested with the MCP SDK client's own OAuth flow in e2e.
 - **8b-3, 2.13.0:** option C, Enterprise-Managed Authorization: the JWT bearer grant that
   accepts the organisation's ID-JAG (draft-ietf-oauth-identity-assertion-authz-grant).
 

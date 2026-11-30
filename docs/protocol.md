@@ -1,6 +1,6 @@
 # NavWebMcp protocol guide
 
-How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.11.0** (`lib/protocol.ts`). What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
+How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.12.0** (`lib/protocol.ts`). What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
 
 ```
 WebMCP          W3C Web Machine Learning CG draft standard (document.modelContext)
@@ -149,7 +149,7 @@ sequenceDiagram
         Platform-->>Agent: { user: { id, displayName }, role, today: "2026-07-22", timezone: "UTC" }
     and
         Agent->>Platform: getCapabilities()
-        Platform-->>Agent: { protocolVersion: "2.11.0", capabilityHash: "3f2a1b4c", tools: [{ name, permission, requiresConfirmation, credits }] }
+        Platform-->>Agent: { protocolVersion: "2.12.0", capabilityHash: "3f2a1b4c", tools: [{ name, permission, requiresConfirmation, credits }] }
     end
 
     Note over Agent: Knows who the user is and what<br/>their role allows — before asking anything
@@ -521,6 +521,16 @@ The scope is signed into the token (a 7th field in its payload), so every instan
 
 Discovery shows only what the token can call: `tools/list`, `explore`, `search`, `describe_tool`, `load_tools` and `getCapabilities`, whose `capabilityHash` covers the scoped set and which returns the `scope` itself. The always-on tools are always callable. Events: `events/list` and `events/poll` offer an event type only when the token can use an operation in its modules, checked at subscribe time and on every poll. The OAuth `scopes` the MCP auth layer sees drop `booking:write` on a read-only token. Revoking the agent client rejects its token from the next call.
 
+### Connecting with OAuth (≥ 2.12.0)
+
+An MCP client no longer needs a pasted token. The app is its own OAuth 2.1 authorization server, as the MCP authorization spec (2026-07-28) describes:
+
+1. Without a token, `/api/mcp` answers 401 with `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource"`. That document (also at `/.well-known/oauth-protected-resource/api/mcp`) names the authorization server: this app (`/.well-known/oauth-authorization-server`).
+2. **Registration:** a Client ID Metadata Document (the `client_id` is an https URL serving `client_id`, `client_name`, `redirect_uris`; fetched without redirects, from public addresses only, cached), or Dynamic Client Registration (`POST /api/oauth/register`, deprecated in 2026-07-28 and kept for the clients that still use it). Redirect URIs are https, or http on localhost (any port).
+3. **Authorization:** `/oauth/authorize` with PKCE S256 (required), `state`, and `resource` (must be this server's `/api/mcp`). The person signs in if needed (password or SSO), sees the client's name, where it will return (with a warning when that is only this computer), and approves, optionally narrowing it like a restricted token: read only, some modules, calls per hour. A client asking only `booking:read` can't be widened. The redirect carries `code`, `state` and `iss` (RFC 9207).
+4. **Tokens:** `POST /api/oauth/token`. The code is used once, by its client, with its verifier and redirect URI. The access token is the usual agent token (audience-bound, scoped as approved), for an hour by default; it names a new agent client of kind `oauth`, listed and revocable on the Agent tab. A refresh token (optional, 30 days unused by default) rotates on every use; using one twice revokes the whole connection. Revoking the connection, or the session that approved it, ends refresh too; an SSO user is re-resolved on every refresh.
+5. **Revocation:** `POST /api/oauth/revoke` (RFC 7009) ends the connection behind either token.
+
 ### Organisation sign-in: the IdP decides (≥ 2.11.0)
 
 The protocol is identity-agnostic: nothing an agent sends or receives changes with how its user signed in. With `AUTH_MODE=idp` people sign in through the organisation's IdP (OIDC or SAML), and what they may do comes from their groups there:
@@ -638,6 +648,7 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 2.7.0 | Optional paging (`limit`, `cursor`, `nextCursor`) and field selection (`fields`) on the list operations |
 | 2.8.0 | Ranked `search({ query })`; `describe_tool` side effects, preconditions, next steps, undo operation and opt-in examples |
 | 2.9.0 | MCP Events (poll), the agent skill over MCP, opt-in `{ untrusted }` wrapping of people's free text, `load_tools` / `unload_tools` return the promoted set |
+| 2.12.0 | OAuth 2.1 authorization server for MCP clients: CIMD and DCR, consent with narrowing, PKCE, one-use codes, rotating refresh tokens, revocation |
 | 2.11.0 | Organisation sign-in: OIDC and SAML, roles and per-operation grants from IdP groups or a permissions platform, re-resolved per request |
 | 2.10.0 | Scoped agent tokens (permissions, modules, operations, `maxRefundAmount`, `maxCallsPerHour`, shorter expiry), discovery and events filtered by the scope, `RATE_LIMITED`, the per-write audit `reason` |
 

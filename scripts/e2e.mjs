@@ -302,6 +302,95 @@ console.log("confirmation previews, tokens and dry-run (2.6.0)");
   await Promise.all([a.close(), b.close(), cc.close()]);
 }
 
+console.log("2.12.0: OAuth authorization server (the SDK client's own OAuth flow)");
+{
+  const { UnauthorizedError } = await import(pathToFileURL(req.resolve("@modelcontextprotocol/client")));
+  const challenge = await fetch(`${BASE}/api/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  check("401 without a token names the resource metadata", challenge.status === 401 && /resource_metadata="[^"]+oauth-protected-resource/.test(challenge.headers.get("www-authenticate") ?? ""), challenge.headers.get("www-authenticate"));
+  const prm = await (await fetch(`${BASE}/.well-known/oauth-protected-resource/api/mcp`)).json();
+  const asm = await (await fetch(`${BASE}/.well-known/oauth-authorization-server`)).json();
+  check("resource metadata points at this app's authorization server", prm.authorization_servers?.[0] === asm.issuer, prm);
+  check("authorization server metadata: S256, CIMD, iss, refresh", asm.code_challenge_methods_supported?.join() === "S256" && asm.client_id_metadata_document_supported === true
+    && asm.authorization_response_iss_parameter_supported === true && asm.grant_types_supported?.includes("refresh_token"), asm);
+
+  /** An OAuthClientProvider as an MCP host would keep one (in memory here). */
+  function provider() {
+    const store = {};
+    return {
+      store,
+      get redirectUrl() { return "http://127.0.0.1:8976/callback"; },
+      get clientMetadata() { return { client_name: "e2e OAuth client", redirect_uris: ["http://127.0.0.1:8976/callback"], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" }; },
+      clientInformation: () => store.info,
+      saveClientInformation: (i) => { store.info = i; },
+      tokens: () => store.tokens,
+      saveTokens: (t) => { store.tokens = t; },
+      redirectToAuthorization: (u) => { store.authUrl = new URL(u); },
+      saveCodeVerifier: (v) => { store.verifier = v; },
+      codeVerifier: () => store.verifier,
+      saveDiscoveryState: (d) => { store.discovery = d; },
+      discoveryState: () => store.discovery,
+    };
+  }
+  /** The person's part: open the authorization URL signed in, decide on the consent screen. */
+  async function consent(authUrl, cookie, decision) {
+    const r = await fetch(authUrl, { headers: { Cookie: cookie }, redirect: "manual" });
+    const sealed = new URL(r.headers.get("location") ?? "", BASE).searchParams.get("req");
+    const d = await fetch(`${BASE}/api/oauth/authorize`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie, Origin: BASE }, body: JSON.stringify({ req: sealed, ...decision }) });
+    return new URL((await d.json()).redirect);
+  }
+  const transportFor = (prov) => new StreamableHTTPClientTransport(new URL(`${BASE}/api/mcp`), { authProvider: prov });
+  const newClient = () => new Client({ name: "e2e-oauth", version: "1.0.0" }, ERA === "modern" ? { versionNegotiation: { mode: { pin: MODERN } } } : {});
+
+  const prov = provider();
+  let t = transportFor(prov);
+  let threw;
+  try { await newClient().connect(t); } catch (e) { threw = e; }
+  check("the SDK client registers (DCR) and is sent to /oauth/authorize with PKCE S256", threw instanceof UnauthorizedError && prov.store.info?.client_id?.startsWith("dcr_")
+    && prov.store.authUrl?.pathname === "/oauth/authorize" && prov.store.authUrl.searchParams.get("code_challenge_method") === "S256" && Boolean(prov.store.authUrl.searchParams.get("resource")), { threw: String(threw), url: prov.store.authUrl?.href });
+  const unsigned = await fetch(prov.store.authUrl, { redirect: "manual" });
+  check("a person who isn't signed in is sent to /login and back", unsigned.status === 302 && /\/login\?returnTo=%2Foauth%2Fauthorize/.test(unsigned.headers.get("location") ?? ""), unsigned.headers.get("location"));
+  const back = await consent(prov.store.authUrl, alice.cookie, { approve: true, scope: { permissions: ["read"] } });
+  check("approving returns a code, the state and iss to the client's redirect URI", back.origin === "http://127.0.0.1:8976" && Boolean(back.searchParams.get("code")) && back.searchParams.get("iss") === asm.issuer, back.href);
+  await t.finishAuth(back.searchParams);
+  check("finishAuth gets an access token (1 h) and a refresh token", prov.store.tokens?.access_token?.startsWith("ab1.") && prov.store.tokens.expires_in === 3600 && prov.store.tokens.refresh_token?.startsWith("rt1."), prov.store.tokens && { ...prov.store.tokens, access_token: "…", refresh_token: "…" });
+  const oc = newClient();
+  await oc.connect(transportFor(prov));
+  const ocCaps = (await oc.callTool({ name: "getCapabilities", arguments: {} })).structuredContent;
+  check("the OAuth-connected agent works, with the scope approved on the consent screen", ocCaps.scope?.permissions?.join() === "read" && ocCaps.tools.every((x) => x.permission === "read" || ["ui_set_state", "ui_action"].includes(x.name)), ocCaps.scope);
+  const w = text(await oc.callTool({ name: "invoke", arguments: { name: "createReservation", args: { slotId: "s", name: "X", partySize: 2 } } }));
+  check("a write is refused for that read-only connection", w.code === "FORBIDDEN" && w.details?.[0]?.path === "scope.permissions", w);
+
+  const replay = await fetch(`${BASE}/api/oauth/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "authorization_code", code: back.searchParams.get("code"), redirect_uri: "http://127.0.0.1:8976/callback", code_verifier: prov.store.verifier, client_id: prov.store.info.client_id }) });
+  check("the same code a second time → invalid_grant", replay.status === 400 && (await replay.json()).error === "invalid_grant");
+
+  const tokenAt = (body) => fetch(`${BASE}/api/oauth/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: prov.store.info.client_id, ...body }) });
+  const r1 = prov.store.tokens.refresh_token;
+  const ref = await (await tokenAt({ grant_type: "refresh_token", refresh_token: r1 })).json();
+  check("refresh rotates: a new access token and a new refresh token", ref.access_token?.startsWith("ab1.") && ref.refresh_token?.startsWith("rt1.") && ref.refresh_token !== r1, Object.keys(ref));
+  const reuse = await (await tokenAt({ grant_type: "refresh_token", refresh_token: r1 })).json();
+  check("reusing the old refresh token → invalid_grant", reuse.error === "invalid_grant", reuse);
+  const after = await (await tokenAt({ grant_type: "refresh_token", refresh_token: ref.refresh_token })).json();
+  const dead = await fetch(`${BASE}/api/mcp`, { method: "POST", headers: { Authorization: `Bearer ${ref.access_token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  check("…and revokes the whole connection: the newest tokens stop working too", after.error === "invalid_grant" && dead.status === 401, { after, status: dead.status });
+
+  const prov2 = provider();
+  try { await newClient().connect(transportFor(prov2)); } catch { /* expected: needs authorization */ }
+  const denied = await consent(prov2.store.authUrl, alice.cookie, { approve: false });
+  check("denying returns access_denied to the client", denied.searchParams.get("error") === "access_denied" && denied.searchParams.get("iss") === asm.issuer, denied.href);
+  const prov3 = provider();
+  const t3 = transportFor(prov3);
+  try { await newClient().connect(t3); } catch { /* expected */ }
+  const back3 = await consent(prov3.store.authUrl, alice.cookie, { approve: true });
+  const wrong = await fetch(`${BASE}/api/oauth/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "authorization_code", code: back3.searchParams.get("code"), redirect_uri: "http://127.0.0.1:8976/callback", code_verifier: "x".repeat(43), client_id: prov3.store.info.client_id }) });
+  check("a wrong PKCE verifier → invalid_grant", wrong.status === 400 && (await wrong.json()).error === "invalid_grant");
+  const evil = new URL(prov3.store.authUrl);
+  evil.searchParams.set("redirect_uri", "https://evil.example/cb");
+  const evilRes = await fetch(evil, { headers: { Cookie: alice.cookie }, redirect: "manual" });
+  check("an unregistered redirect_uri is refused on our own page, never redirected to", evilRes.status === 400 && !evilRes.headers.get("location"), evilRes.status);
+}
+
 console.log("2.10.0: scoped agent tokens, RATE_LIMITED, reason");
 {
   const Any = { "~standard": { version: 1, vendor: "e2e", validate: (value) => ({ value }) } };

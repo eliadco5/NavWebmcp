@@ -4,6 +4,7 @@ import { LoginForm } from "@/components/LoginForm";
 import { SESSION_COOKIE } from "@/lib/auth";
 import { userForSession } from "@/lib/auth-tokens";
 import { authMode, oidcSettings, samlSettings } from "@/lib/access/config";
+import { safeReturnTo } from "@/lib/access/signin";
 
 const SSO_ERRORS: Record<string, string> = {
   no_access: "Your organisation hasn't given you access to this app.",
@@ -14,10 +15,13 @@ const SSO_ERRORS: Record<string, string> = {
   sso_not_configured: "Single sign-on isn't set up on this server.",
 };
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; returnTo?: string }> }) {
+  const params = await searchParams;
+  // Back to where sign-in was asked for (an OAuth consent, 2.12.0); same-app paths only.
+  const returnTo = safeReturnTo(params.returnTo);
   // Already signed in: skip the form.
   const raw = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (raw && userForSession(raw)) redirect("/");
+  if (raw && userForSession(raw)) redirect(returnTo);
 
   return (
     <div style={{
@@ -27,7 +31,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <LoginForm
         mode={authMode()}
         sso={{ oidc: Boolean(oidcSettings()), saml: Boolean(samlSettings()) }}
-        error={SSO_ERRORS[(await searchParams).error ?? ""]}
+        error={SSO_ERRORS[params.error ?? ""]}
+        returnTo={returnTo}
       />
     </div>
   );

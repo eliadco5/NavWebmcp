@@ -9,9 +9,12 @@ interface LoginFormProps {
   sso?: { oidc: boolean; saml: boolean };
   /** A sign-in error to show, from an SSO round trip. */
   error?: string;
+  /** Where to go once signed in (2.12.0: back to an OAuth consent). */
+  returnTo?: string;
 }
 
-export function LoginForm({ mode = "local", sso = { oidc: false, saml: false }, error: initialError }: LoginFormProps) {
+export function LoginForm({ mode = "local", sso = { oidc: false, saml: false }, error: initialError, returnTo = "/" }: LoginFormProps) {
+  const back = returnTo === "/" ? "" : `?returnTo=${encodeURIComponent(returnTo)}`;
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -30,7 +33,9 @@ export function LoginForm({ mode = "local", sso = { oidc: false, saml: false }, 
       });
       const data = await res.json();
       if (data.success) {
-        router.replace("/");
+        // A route handler (OAuth) needs a full navigation, not a client-side one.
+        if (returnTo === "/") router.replace("/");
+        else window.location.assign(returnTo);
       } else {
         setError(data.error?.message ?? "Login failed.");
       }
@@ -51,13 +56,13 @@ export function LoginForm({ mode = "local", sso = { oidc: false, saml: false }, 
       {mode === "idp" ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {sso.oidc && (
-            <a href="/api/auth/oidc/start" className="sso-button" data-sso="oidc"
+            <a href={`/api/auth/oidc/start${back}`} className="sso-button" data-sso="oidc"
               style={{ display: "block", textAlign: "center", padding: "10px 16px", borderRadius: 6, background: "#4f46e5", color: "#fff", textDecoration: "none", fontSize: 14 }}>
               Sign in with your organisation
             </a>
           )}
           {sso.saml && (
-            <a href="/api/auth/saml/start" className="sso-button" data-sso="saml"
+            <a href={`/api/auth/saml/start${back}`} className="sso-button" data-sso="saml"
               style={{ display: "block", textAlign: "center", padding: "10px 16px", borderRadius: 6, background: sso.oidc ? "#f3f4f6" : "#4f46e5", color: sso.oidc ? "#374151" : "#fff", textDecoration: "none", fontSize: 14 }}>
               {sso.oidc ? "Sign in with SAML" : "Sign in with your organisation"}
             </a>
