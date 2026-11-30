@@ -72,7 +72,7 @@ export const ElementInfoSchema = z.object({
   text: Text(2_000),
   outerHTML: Text(4_000),
   rect: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }),
-  styles: z.record(Text(500)),
+  styles: z.record(z.string(), Text(500)),
   a11y: z.object({
     role: Text(100).optional(),
     ariaLabel: Text(500).optional(),
@@ -194,7 +194,7 @@ export const ReplayCallSchema = z.object({
 export const ReproSchema = z.object({
   /** Ordered business calls in invoke()'s batch shape — pass as invoke({ calls })
    *  to reproduce the data end state. */
-  invoke: z.array(z.object({ name: z.string(), args: z.record(z.unknown()) })),
+  invoke: z.array(z.object({ name: z.string(), args: z.record(z.string(), z.unknown()) })),
   /** Draft Playwright test that repeats the user's UI steps. */
   playwright: z.string(),
 });

@@ -13,6 +13,7 @@ import { roleSatisfies, type Role } from "@/lib/auth";
 import { confirmationPort } from "@/lib/confirmation/port";
 import { canonicalArgs, sha256Hex } from "@/lib/idempotency/port";
 import { inputObject, toJsonSchema } from "@/lib/schema";
+import { issueDetails } from "@/lib/result";
 import { wrappedSchema, wrapUntrusted } from "@/lib/untrusted";
 import { comparePos, eventLog, eventsRetentionMs, posMs, type LogPosition } from "./port";
 import { EVENT_TYPES, EVENT_TYPE_BY_NAME, type EventType } from "./types";
@@ -160,7 +161,7 @@ async function openCursor(cursor: string, bind: Omit<CursorBody, "p" | "t">): Pr
 
 const PollParams = z.object({
   name: z.string().min(1).max(128),
-  arguments: z.record(z.unknown()).optional(),
+  arguments: z.record(z.string(), z.unknown()).optional(),
   cursor: z.string().max(2048).nullable().optional(),
   maxAgeMs: z.number().int().min(0).optional(),
   maxEvents: z.number().int().min(1).optional(),
@@ -178,7 +179,7 @@ export interface PollResult {
 }
 
 function issues(error: z.ZodError, prefix: string) {
-  return error.issues.map((i) => ({ path: [prefix, ...i.path].filter((p) => p !== "").join("."), message: i.message }));
+  return issueDetails(error.issues, prefix ? [prefix] : []);
 }
 
 /** The event type `name`, if this caller may subscribe to it with `args`. */

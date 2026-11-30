@@ -109,7 +109,7 @@ export const uiGetState = defineOperation({
   outputSchema: {
     componentId: z.string(),
     kind: z.enum(UI_KINDS),
-    state: z.record(z.unknown()),
+    state: z.record(z.string(), z.unknown()),
     version: z.number().int().describe("Pass as expectedVersion to ui_set_state to avoid overwriting a change the user just made"),
     view: UiViewSchema.optional(),
   },
@@ -143,7 +143,7 @@ export const uiSetState = defineOperation({
   tags: ["ui"],
   inputSchema: {
     componentId: ComponentId().describe("From ui_list, e.g. tasks.table or app.nav"),
-    patch: z.record(z.unknown()).describe('e.g. { "filters": { "status": "open" } }'),
+    patch: z.record(z.string(), z.unknown()).describe('e.g. { "filters": { "status": "open" } }'),
     expectedVersion: z.number().int().min(0).optional().describe("Fail with UI_STALE_STATE if it changed since this version"),
     tabId: tabIdField(),
   },
@@ -171,7 +171,7 @@ export const uiAction = defineOperation({
   inputSchema: {
     componentId: ComponentId().describe("From ui_list"),
     action: z.string().min(1).max(64).describe("An action name from ui_list"),
-    args: z.record(z.unknown()).optional().describe("Its arguments, if any"),
+    args: z.record(z.string(), z.unknown()).optional().describe("Its arguments, if any"),
     tabId: tabIdField(),
   },
   outputSchema: UiActionResultSchema,

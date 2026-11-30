@@ -41,8 +41,8 @@ export const UiComponentContractSchema = z.object({
   kind: z.enum(UI_KINDS),
   title: z.string(),
   description: z.string().optional(),
-  stateSchema: z.record(z.unknown()).describe("JSON Schema of the full component state; a ui_set_state patch must merge into a value that matches it"),
-  state: z.record(z.unknown()).describe("Current state, exactly what the user sees"),
+  stateSchema: z.record(z.string(), z.unknown()).describe("JSON Schema of the full component state; a ui_set_state patch must merge into a value that matches it"),
+  state: z.record(z.string(), z.unknown()).describe("Current state, exactly what the user sees"),
   version: z.number().int().describe("Bumped on every state change, by the user or an agent"),
   actions: z.array(UiActionInfoSchema),
   view: UiViewSchema.optional(),
@@ -51,7 +51,7 @@ export type UiComponentContract = z.infer<typeof UiComponentContractSchema>;
 
 export const UiSetStateResultSchema = {
   componentId: z.string(),
-  state: z.record(z.unknown()),
+  state: z.record(z.string(), z.unknown()),
   version: z.number().int(),
 };
 export type UiSetStateResult = { componentId: string; state: Record<string, unknown>; version: number };
@@ -59,7 +59,7 @@ export type UiSetStateResult = { componentId: string; state: Record<string, unkn
 export const UiActionResultSchema = {
   componentId: z.string(),
   action: z.string(),
-  state: z.record(z.unknown()).describe("Component state after the action"),
+  state: z.record(z.string(), z.unknown()).describe("Component state after the action"),
   version: z.number().int(),
 };
 export type UiActionResult = { componentId: string; action: string; state: Record<string, unknown>; version: number };
@@ -79,7 +79,7 @@ export const UiCommandSchema = z.discriminatedUnion("type", [
     cmdId: z.string().max(64),
     type: z.literal("set_state"),
     componentId: z.string().max(100),
-    patch: z.record(z.unknown()),
+    patch: z.record(z.string(), z.unknown()),
     expectedVersion: z.number().int().optional(),
   }),
   z.object({
@@ -87,7 +87,7 @@ export const UiCommandSchema = z.discriminatedUnion("type", [
     type: z.literal("action"),
     componentId: z.string().max(100),
     action: z.string().max(64),
-    args: z.record(z.unknown()).optional(),
+    args: z.record(z.string(), z.unknown()).optional(),
   }),
 ]);
 export type UiCommand = z.infer<typeof UiCommandSchema>;

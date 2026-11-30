@@ -209,7 +209,7 @@ describe("support.bugs ops", () => {
     await import("@/lib/operations/index");
     const { registry } = await import("@/lib/operations/registry");
     const { roleSatisfies } = await import("@/lib/auth");
-    const get = (n: string) => registry.find((o) => o.name === n)!;
+    const get = (n: string) => registry.find((o) => o.name === n)! as any; // eslint-disable-line @typescript-eslint/no-explicit-any
     return { get, roleSatisfies };
   }
 

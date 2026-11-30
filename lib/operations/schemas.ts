@@ -275,13 +275,13 @@ export const DescribedToolSchema = z.object({
   parallelSafe: z.boolean().optional(),
   idempotent: z.literal(true).optional().describe("Present on writes that accept idempotencyKey: retrying with the same key never writes twice"),
   credits: z.number().optional().describe(CREDIT_COST_DESCRIPTION),
-  inputSchema: z.record(z.unknown()).optional().describe("JSON Schema of the function's input"),
-  outputSchema: z.record(z.unknown()).optional().describe("JSON Schema of the function's success data"),
+  inputSchema: z.record(z.string(), z.unknown()).optional().describe("JSON Schema of the function's input"),
+  outputSchema: z.record(z.string(), z.unknown()).optional().describe("JSON Schema of the function's success data"),
   sideEffects: z.string().optional().describe("What it changes"),
   preconditions: z.string().optional().describe("Needed first"),
   nextSteps: z.array(z.string()).optional().describe("'operation: what to pass'"),
   compensatedBy: z.string().optional().describe("Undo operation"),
-  examples: z.array(z.object({ input: z.record(z.unknown()), output: z.unknown() })).optional()
+  examples: z.array(z.object({ input: z.record(z.string(), z.unknown()), output: z.unknown() })).optional()
     .describe("With examples: true"),
   error: z.enum(["UNKNOWN_TOOL", "FORBIDDEN"]).optional(),
   message: z.string().optional(),

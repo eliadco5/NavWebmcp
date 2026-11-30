@@ -96,7 +96,7 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 9–10d, 9–10e | — | Dropped (2026-11-30) | Feature intros, UI components, `@navwebmcp/server`, audit, credits, telemetry as packages | — (they stay app code) |
 | 3.0.0 | 3.0.0 | Shipped (PR #47) | The breaking defaults parked in 2.x: free text wrapped as `{ untrusted }`, confirmation tokens required | Safe by default, without opting in |
 | 3.x A | 3.1.0 | Shipped (PR #48) | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
-| 3.x A2-1 | — (no protocol change) | | Zod 4 everywhere | One Zod in the app and the SDKs; unblocks the Apps SDK |
+| 3.x A2-1 | 3.1.1 | This PR | Zod 4 everywhere | One Zod in the app and the SDKs; unblocks the Apps SDK |
 | 3.x A2-2 | 3.2.0 | | The full MCP Apps SDK, views built from the site's components | Views look like the site, and get fullscreen, links, follow-up messages and streaming input |
 | 3.x B | 3.x | | Events: push and webhook delivery | Hosts that don't poll (ChatGPT, OpenCode) receive our events |
 | 3.x C | 3.x | | OAuth Client Credentials | Background services connect without a person signing in |
@@ -323,7 +323,7 @@ NavWebMcp's `INVALID_INPUT` instead of the SDK's text line, which is observable.
 Two findings for later days:
 - The SDK v2 only converts **Zod 4** schemas itself. We stay on Zod 3 and hand it our own
   JSON Schemas through `fromJsonSchema`, so `tools/list` now publishes exactly what
-  `describe_tool` does. A Zod 4 migration is optional, not needed.
+  `describe_tool` does. A Zod 4 migration is optional, not needed. *(It shipped anyway, in 3.1.1: 3.x A2-1.)*
 - `fromJsonSchema` compiles a validator immediately, and a server is built per request.
   Each operation's SDK schemas are therefore built once per process; doing it per
   request cut throughput about ninefold in the S13 soak.
@@ -745,7 +745,7 @@ none of the site's components. They render inline only.
 and in the views. Two PRs, in this order: the migration changes no behaviour, so it's
 reviewed on its own.
 
-#### A2-1: Zod 4 (no protocol change)
+#### A2-1: Zod 4 (3.1.1, PATCH)
 
 - **Dependency:** `zod` ^4 (matching the SDKs' range, so npm dedupes to one copy); drop
   `zod-to-json-schema`.
@@ -773,6 +773,28 @@ reviewed on its own.
 
 **Tests:** the full suite, the schema snapshots, `npm run conformance`, e2e over both MCP
 eras, `bench.mjs` (schema conversion runs on every `tools/list`).
+
+**As built in 3.1.1 (this PR):**
+- One Zod (4.6) in the tree; `zod-to-json-schema` is gone. The bug-reporter packages accept
+  Zod 3 or 4 (peer `^3.23.0 || ^4.0.0`).
+- `toJsonSchema` (`lib/schema.ts`) keeps the Zod 3 form with a small `override`: closed
+  objects (`additionalProperties: false`), loose ones `true`, no safe-integer bounds on
+  `.int()`, `format` without its regex, records without `propertyNames`, keys of
+  `z.unknown()` not required, discriminated unions as `anyOf`, nullables with checks as
+  `anyOf`, and `default` / `description` last.
+- The untrusted marker stays on the def (`_zod.def`), which Zod 4's checks and
+  `.describe()` copy; `wrappedSchema` rebuilds with `z.core.clone(…, { parent: true })`, so
+  descriptions survive.
+- `issueDetails` (`lib/result.ts`) keeps "Required" for a missing field, and a union's real
+  reason instead of Zod 4's bare "Invalid input". Other messages use Zod 4's wording, so the
+  protocol is a PATCH (3.1.1), not "no change".
+- Measured: every published schema identical (a field-by-field diff of `tools/list` for each
+  role, both untrusted modes, Apps hosts and others; `describe_tool`; `getCapabilities`;
+  `events/list`; the WebMCP tools and UI `stateSchema`s); `capabilityHash` unchanged for every
+  role. Converting every operation's schemas takes ~19 ms (was ~5 ms), once per process
+  since the results are cached; input validation is about twice as fast. The home page's
+  first-load JS is 242 kB (was 231 kB): Zod 4's classic API is larger in the browser.
+  `zod/mini` on the browser side could win that back; not done here.
 
 #### A2-2: The full MCP Apps SDK (3.2.0)
 

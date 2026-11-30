@@ -1,19 +1,19 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:3.1.0:operations/search.input",
+  "$id": "urn:navwebmcp:spec:3.1.1:operations/search.input",
   "title": "search input",
   "type": "object",
   "properties": {
     "query": {
       "type": "string",
-      "maxLength": 200,
       "minLength": 1,
+      "maxLength": 200,
       "description": "Words describing the task"
     },
     "pattern": {
       "type": "string",
-      "maxLength": 200,
       "minLength": 1,
+      "maxLength": 200,
       "description": "e.g. \"*refund*\", \"finance/**\""
     },
     "limit": {

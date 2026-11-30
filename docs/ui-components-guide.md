@@ -250,8 +250,7 @@ This one class is the **single choke point**: both paths apply changes through
 
 ```ts
 // ui-registry.ts
-import type { ZodType } from "zod";
-import { zodToJsonSchema } from "zod-to-json-schema";
+import { z, type ZodType } from "zod"; // Zod 4
 
 type State = Record<string, unknown>;
 type Result<T> = { success: true; data: T } | { success: false; error: { code: string; message: string } };
@@ -300,7 +299,7 @@ export class UiRegistry {
   list() {
     return [...this.entries.values()].map(({ reg, version }) => ({
       id: reg.id, kind: reg.kind, title: reg.title, description: reg.description,
-      stateSchema: zodToJsonSchema(reg.schema, { $refStrategy: "none" }),
+      stateSchema: z.toJSONSchema(reg.schema, { target: "draft-07" }),
       state: reg.getState(), version,
       actions: Object.entries(reg.actions ?? {}).map(([name, a]) => ({ name, description: a.description })),
       view: reg.getView?.(),

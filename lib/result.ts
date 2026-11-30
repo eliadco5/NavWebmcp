@@ -135,10 +135,35 @@ export function fail(
 
 /** INVALID_INPUT from Zod issues: one `details` entry per issue, and a message that
  *  names the fields (so agents reading only `message` still see where it failed). */
-export function invalidInput(
-  issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>
-): Failure {
-  const details = issues.map((i) => ({ path: i.path.map(String).join("."), message: i.message }));
+/** A Zod issue, read loosely (no Zod import: this file is client-safe and tiny). */
+export interface ZodIssueLike {
+  path: ReadonlyArray<PropertyKey>;
+  message: string;
+  code?: string;
+  errors?: ReadonlyArray<ReadonlyArray<ZodIssueLike>>;
+}
+
+/** Zod issues as INVALID_INPUT details: `{ path: "a.b", message }`.
+ *  - A missing field says "Required" (Zod 4 says "Invalid input: expected
+ *    string, received undefined").
+ *  - A union where exactly one option matched the value's type reports that
+ *    option's own issue (describe_tool's `name` given 60 names: "Too big: …"),
+ *    as Zod 3 did, rather than Zod 4's bare "Invalid input". */
+export function issueDetails(issues: ReadonlyArray<ZodIssueLike>, prefix: ReadonlyArray<PropertyKey> = []): { path: string; message: string }[] {
+  return issues.flatMap((i) => {
+    const path = [...prefix, ...i.path];
+    if (i.code === "invalid_union" && i.errors) {
+      const typeMismatch = (b: ReadonlyArray<ZodIssueLike>) => b.every((x) => x.code === "invalid_type" && x.path.length === 0);
+      const matched = i.errors.filter((b) => b.length > 0 && !typeMismatch(b));
+      if (matched.length === 1) return issueDetails(matched[0], path);
+    }
+    const message = i.code === "invalid_type" && /received undefined$/.test(i.message) ? "Required" : i.message;
+    return [{ path: path.map(String).join("."), message }];
+  });
+}
+
+export function invalidInput(issues: ReadonlyArray<ZodIssueLike>): Failure {
+  const details = issueDetails(issues);
   const message = details.map((d) => (d.path ? `${d.path}: ${d.message}` : d.message)).join("; ");
   return fail("INVALID_INPUT", message || "Invalid input.", { details });
 }

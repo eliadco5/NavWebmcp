@@ -23,6 +23,21 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.1.1
+
+Zod 4 inside (3.x A2-1). PATCH: no schema, operation or error code changed.
+
+- **Every published schema is unchanged.** `tools/list` (each role, both untrusted modes,
+  Apps hosts and others), `describe_tool`, `getCapabilities`, `events/list`, the WebMCP tools
+  and the UI components' `stateSchema` were compared field by field before and after: no
+  difference, and every role's `capabilityHash` is the same. Only key order moved, in a
+  few `spec/schemas` files (`minItems` and `maxLength` next to `type`).
+- **`INVALID_INPUT` messages use Zod 4's wording:** for example "Too small: expected number
+  to be >=1" (was "Number must be greater than or equal to 1") and `Unrecognized key: "x"`.
+  `code` and `details[].path` are unchanged. A missing field still says "Required", and a
+  union still reports the reason of the option that matched (`describe_tool` given 60
+  names: "Too big: expected array to have <=50 items"), not Zod 4's bare "Invalid input".
+
 ## 3.1.0
 
 MCP Apps (`io.modelcontextprotocol/ui`, spec 2026-01-26), part A of the 3.x line.

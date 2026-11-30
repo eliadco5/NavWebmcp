@@ -265,12 +265,12 @@ docs/                      ← the guides linked from the README; plans/ holds t
 
 - **Next.js 15** (App Router, React 19)
 - **TypeScript 5**
-- **Zod** — runtime input validation, JSON Schema generation
+- **Zod** 4 — runtime input validation, and JSON Schema generation (`z.toJSONSchema`, through
+  `lib/schema.ts` `toJsonSchema`, which keeps the published form stable)
 - **`@modelcontextprotocol/server`** (MCP SDK v2) — MCP server; speaks the 2026-07-28
   revision and, through its stateless fallback, 2025-era clients
 - **`mcp-handler`** 2.x — the Next.js route handler around it
 - **`@modelcontextprotocol/client`** (dev) — the client in `scripts/` (e2e, bench)
-- **`zod-to-json-schema`** — Zod → JSON Schema for WebMCP tool registration
 - **Playwright**, **Vitest** — benchmark and test harnesses
 
 ## Testing against a real Redis locally
