@@ -49,7 +49,7 @@ export function installList(
   if (!(arr instanceof z.ZodArray) || !(arr.element instanceof z.ZodObject)) {
     throw new Error(`[paging] '${name}': outputSchema.${spec.key} must be an array of objects`);
   }
-  const item = arr.element as z.AnyZodObject;
+  const item = arr.element as z.ZodObject;
   const itemKeys = Object.keys(item.shape);
   if (!itemKeys.includes(spec.id)) throw new Error(`[paging] '${name}': items have no '${spec.id}'`);
   const strictOutput = { ...outputSchema };

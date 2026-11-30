@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 3.1.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.1.1.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 

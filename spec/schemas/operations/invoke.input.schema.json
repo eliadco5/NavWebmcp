@@ -1,13 +1,13 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:3.1.0:operations/invoke.input",
+  "$id": "urn:navwebmcp:spec:3.1.1:operations/invoke.input",
   "title": "invoke input",
   "type": "object",
   "properties": {
     "name": {
       "type": "string",
-      "maxLength": 128,
       "minLength": 1,
+      "maxLength": 128,
       "description": "Function name (single call)"
     },
     "args": {
@@ -16,14 +16,15 @@
       "description": "Its arguments (single call)"
     },
     "calls": {
+      "maxItems": 50,
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
           "name": {
             "type": "string",
-            "maxLength": 128,
             "minLength": 1,
+            "maxLength": 128,
             "description": "Function name"
           },
           "args": {
@@ -42,7 +43,6 @@
         ],
         "additionalProperties": false
       },
-      "maxItems": 50,
       "description": "A batch, instead of name/args"
     }
   },

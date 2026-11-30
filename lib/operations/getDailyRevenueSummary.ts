@@ -25,8 +25,8 @@ export const getDailyRevenueSummary = defineOperation({
     transactionCount: z.number().int(),
     adjustmentTotal: z.number().describe("Sum of refunds (negative), fees and manual adjustments"),
     netRevenue: z.number(),
-    byCategory: z.record(z.number()).describe("Revenue keyed by category"),
-    byMethod: z.record(z.number()).describe("Revenue keyed by payment method"),
+    byCategory: z.record(z.string(), z.number()).describe("Revenue keyed by category"),
+    byMethod: z.record(z.string(), z.number()).describe("Revenue keyed by payment method"),
   },
   async handler({ date }, _ctx) {
     const dayPayments = [...payments.values()].filter((p) => p.date === date);

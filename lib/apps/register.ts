@@ -13,7 +13,7 @@ import { fromJsonSchema, type JsonSchemaValidator, type jsonSchemaValidator } fr
 import { getOpByName } from "@/lib/operations/execute";
 import { canAccess, type Access } from "@/lib/scope";
 import { toJsonSchema } from "@/lib/schema";
-import { fail, type ProtocolError } from "@/lib/result";
+import { fail, issueDetails, type ProtocolError } from "@/lib/result";
 import { APP_MIME_TYPE, LEGACY_RESOURCE_URI_META_KEY } from "./constants";
 import { VIEW_HTML } from "./views.generated";
 
@@ -83,7 +83,7 @@ const DashboardInput = z.object({
   title: z.string().min(1).max(80).optional().describe("A heading for the dashboard"),
   panels: z.array(z.object({
     name: z.string().min(1).max(128).describe("A read operation, as for invoke"),
-    args: z.record(z.unknown()).optional().describe("Its arguments"),
+    args: z.record(z.string(), z.unknown()).optional().describe("Its arguments"),
     title: z.string().min(1).max(80).optional().describe("The panel's heading (default: the operation's title)"),
   }).strict()).min(1).max(MAX_PANELS),
 }).strict();
@@ -109,7 +109,7 @@ function refusal(error: ProtocolError): ToolResult {
 export function checkDashboard(input: unknown, access: Access): { ok: true; value: DashboardInput } | { ok: false; error: ProtocolError } {
   const parsed = DashboardInput.safeParse(input);
   if (!parsed.success) {
-    const details = parsed.error.issues.map((i) => ({ path: i.path.join("."), message: i.message }));
+    const details = issueDetails(parsed.error.issues);
     return { ok: false, error: fail("INVALID_INPUT", "show_dashboard needs 1–6 panels, each { name, args?, title? }.", { details }).error };
   }
   const ops = getOpByName();

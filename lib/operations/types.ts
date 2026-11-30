@@ -189,19 +189,19 @@ export function defineOperation<
   // is (MCP, describe_tool, getCapabilities' hash, WebMCP) and the strict-input
   // check accepts it. execute() strips it before the handler runs.
   if (isIdempotentOp(op) && !(IDEMPOTENCY_KEY_FIELD in op.inputSchema)) {
-    (op.inputSchema as z.ZodRawShape)[IDEMPOTENCY_KEY_FIELD] = IdempotencyKeySchema().optional();
+    (op.inputSchema as unknown as Record<string, z.ZodType>)[IDEMPOTENCY_KEY_FIELD] = IdempotencyKeySchema().optional();
   }
   // Previews and confirmation tokens (2.6.0), injected the same way.
   if (acceptsDryRun(op) && !(DRY_RUN_FIELD in op.inputSchema)) {
-    (op.inputSchema as z.ZodRawShape)[DRY_RUN_FIELD] = DryRunSchema().optional();
+    (op.inputSchema as unknown as Record<string, z.ZodType>)[DRY_RUN_FIELD] = DryRunSchema().optional();
   }
   // The audit reason (2.10.0), unless the op already takes its own.
   if (acceptsDryRun(op) && !(REASON_FIELD in op.inputSchema)) {
-    (op.inputSchema as z.ZodRawShape)[REASON_FIELD] = ReasonSchema().optional();
+    (op.inputSchema as unknown as Record<string, z.ZodType>)[REASON_FIELD] = ReasonSchema().optional();
     markReasonInjected(op);
   }
   if (op.requiresConfirmation && !(CONFIRMATION_TOKEN_FIELD in op.inputSchema)) {
-    (op.inputSchema as z.ZodRawShape)[CONFIRMATION_TOKEN_FIELD] = ConfirmationTokenSchema().optional();
+    (op.inputSchema as unknown as Record<string, z.ZodType>)[CONFIRMATION_TOKEN_FIELD] = ConfirmationTokenSchema().optional();
   }
   // Optional pagination and field selection (2.7.0).
   if (op.list && !op.listInfo) {

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:3.1.0:operations/getCapabilities.output",
+  "$id": "urn:navwebmcp:spec:3.1.1:operations/getCapabilities.output",
   "title": "getCapabilities output (the success data)",
   "type": "object",
   "properties": {
@@ -72,6 +72,8 @@
       "type": "object",
       "properties": {
         "permissions": {
+          "minItems": 1,
+          "maxItems": 2,
           "type": "array",
           "items": {
             "type": "string",
@@ -79,29 +81,27 @@
               "read",
               "write"
             ]
-          },
-          "minItems": 1,
-          "maxItems": 2
+          }
         },
         "modules": {
+          "minItems": 1,
+          "maxItems": 30,
           "type": "array",
           "items": {
             "type": "string",
             "maxLength": 64,
             "pattern": "^[a-z]+(\\.[a-z]+)*(\\.\\*)?$"
-          },
-          "minItems": 1,
-          "maxItems": 30
+          }
         },
         "operations": {
+          "minItems": 1,
+          "maxItems": 100,
           "type": "array",
           "items": {
             "type": "string",
             "maxLength": 64,
             "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-          },
-          "minItems": 1,
-          "maxItems": 100
+          }
         },
         "limits": {
           "type": "object",

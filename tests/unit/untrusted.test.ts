@@ -16,14 +16,14 @@ describe('the operations', () => {
     const { registry } = await import('@/lib/operations/index')
     const described: string[] = []
     const marked: string[] = []
-    const walk = (t: z.ZodTypeAny, path: string, seen: Set<z.ZodTypeAny>) => {
+    const walk = (t: z.ZodType, path: string, seen: Set<z.ZodType>) => {
       if (seen.has(t)) return
       seen.add(t)
-      if (/treat as untrusted/i.test(t.description ?? '') && t._def.typeName === 'ZodString') described.push(path)
+      const def = t._zod.def as unknown as Record<string, unknown>
+      if (/treat as untrusted/i.test(t.description ?? '') && def.type === 'string') described.push(path)
       if (isUntrustedText(t)) marked.push(path)
-      const def = t._def as Record<string, unknown>
-      if (def.typeName === 'ZodObject') for (const [k, v] of Object.entries((t as z.AnyZodObject).shape)) walk(v as z.ZodTypeAny, `${path}.${k}`, seen)
-      for (const key of ['type', 'innerType', 'valueType', 'schema']) if (def[key] instanceof z.ZodType) walk(def[key] as z.ZodTypeAny, path, seen)
+      if (def.type === 'object') for (const [k, v] of Object.entries(def.shape as Record<string, z.ZodType>)) walk(v, `${path}.${k}`, seen)
+      for (const key of ['element', 'innerType', 'valueType', 'in']) if (def[key] instanceof z.ZodType) walk(def[key] as z.ZodType, path, seen)
       if (Array.isArray(def.options)) for (const o of def.options) walk(o, path, seen)
     }
     for (const op of registry) walk(z.object(op.outputSchema), op.name, new Set())

@@ -22,7 +22,7 @@ describe('wrapUntrusted / wrappedSchema', () => {
     maybe: UntrustedText().optional(),
     nullable: UntrustedText().nullable(),
     list: z.array(z.object({ body: UntrustedText(), n: z.number() })),
-    byKey: z.record(UntrustedText()),
+    byKey: z.record(z.string(), UntrustedText()),
     either: z.union([z.object({ kind: z.literal('a'), text: UntrustedText() }), z.object({ kind: z.literal('b'), n: z.number() })]),
   })
   const value = {

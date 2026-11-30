@@ -9,7 +9,7 @@ import type { OperationContext } from "./types";
 
 const CallSchema = z.object({
   name: ShortText(128).min(1).describe("Function name"),
-  args: z.record(z.unknown()).default({}).describe(
+  args: z.record(z.string(), z.unknown()).default({}).describe(
     "Its arguments; a value may be { \"$ref\": \"<i>.data.<path>\" }, e.g. \"0.data.slots[0].id\""
   ),
   parallelSafe: z.boolean().optional().describe("Override parallel-safety"),
@@ -31,7 +31,7 @@ export const invoke = defineOperation({
   alwaysOn: true,
   inputSchema: {
     name: ShortText(128).min(1).optional().describe("Function name (single call)"),
-    args: z.record(z.unknown()).optional().describe("Its arguments (single call)"),
+    args: z.record(z.string(), z.unknown()).optional().describe("Its arguments (single call)"),
     calls: z.array(CallSchema).max(50).optional().describe("A batch, instead of name/args"),
   },
   // Single call: the called function's own success data (see its outputSchema via
@@ -41,7 +41,7 @@ export const invoke = defineOperation({
   // data has a `results` key (load_tools, explore with an array) relays that key
   // verbatim, and the MCP SDK validates every structuredContent against this schema.
   outputSchema: {
-    results: z.array(z.record(z.unknown())).optional().describe(
+    results: z.array(z.record(z.string(), z.unknown())).optional().describe(
       "Batch form: one { success, data | error } per call, in request order. " +
       "(A single call relays the called op's own data, which may have its own `results`.)"
     ),

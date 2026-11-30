@@ -1,6 +1,7 @@
 // Input schemas shared by the /api/admin/* routes and the admin.* operations,
 // so a filter means the same thing on both surfaces. Client-safe (zod only).
 import { z } from "zod";
+import { issueDetails } from "@/lib/result";
 
 const Str = (max = 100) => z.string().min(1).max(max);
 const Iso = () => z.string().max(40).refine((s) => !Number.isNaN(Date.parse(s)), "Must be an ISO date/time");
@@ -42,5 +43,5 @@ export function paramsToObject(params: URLSearchParams, numeric: string[] = []):
 }
 
 export function issues(err: z.ZodError): string {
-  return err.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; ");
+  return issueDetails(err.issues).map((d) => (d.path ? `${d.path}: ${d.message}` : d.message)).join("; ");
 }

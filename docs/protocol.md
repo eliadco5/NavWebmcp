@@ -712,6 +712,7 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 2.14.0 | The normative spec (`spec/SPEC.md`, JSON Schemas, served at `/spec/`), `getCapabilities.spec`, and the `navwebmcp-conformance` kit |
 | 3.0.0 | Safe by default (breaking): people's free text wrapped as `{ untrusted }` on MCP (`?untrusted=plain` opts out), and an agent's bare `confirm: true` refused (`REQUIRE_CONFIRMATION_TOKEN=false` opts out) |
 | 3.1.0 | MCP Apps: views for availability and booking, reservations and reports, and `show_dashboard`, on hosts that declare `io.modelcontextprotocol/ui` |
+| 3.1.1 | Zod 4 inside (no schema change); `INVALID_INPUT` messages use Zod 4's wording, "Required" for a missing field |
 
 ## 10. WebMCP standard and polyfill
 
