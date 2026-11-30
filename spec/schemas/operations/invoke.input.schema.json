@@ -1,0 +1,50 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:navwebmcp:spec:2.14.0:operations/invoke.input",
+  "title": "invoke input",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "maxLength": 128,
+      "minLength": 1,
+      "description": "Function name (single call)"
+    },
+    "args": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "Its arguments (single call)"
+    },
+    "calls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "description": "Function name"
+          },
+          "args": {
+            "type": "object",
+            "additionalProperties": {},
+            "default": {},
+            "description": "Its arguments; a value may be { \"$ref\": \"<i>.data.<path>\" }, e.g. \"0.data.slots[0].id\""
+          },
+          "parallelSafe": {
+            "type": "boolean",
+            "description": "Override parallel-safety"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 50,
+      "description": "A batch, instead of name/args"
+    }
+  },
+  "additionalProperties": false
+}

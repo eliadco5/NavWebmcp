@@ -38,6 +38,32 @@ export const ErrorSchema = z.object({
   }).optional().describe("CONFIRMATION_REQUIRED / CONFIRMATION_STALE: what it would do, and the token that approves it"),
 });
 
+/** Credit state piggybacked on a top-level Result (lib/result.ts CreditInfo). */
+export const CreditInfoSchema = z.object({
+  balance: z.number(),
+  window: z.number(),
+  charged: z.number(),
+  granted: z.number(),
+  retryAfterMs: z.number().optional(),
+  heldMs: z.number().optional(),
+  hint: z.string().optional(),
+});
+
+/** Any operation's Result (NavWebMcp ≥ 2.0.0), the data left open: what the spec
+ *  (spec/schemas/result.schema.json) and the conformance kit check. */
+export const ResultSchema = z.union([
+  z.object({
+    success: z.literal(true),
+    data: z.unknown(),
+    credits: CreditInfoSchema.optional(),
+    idempotency: z.object({ key: z.string(), replayed: z.literal(true) }).optional(),
+  }).strict(),
+  z.object({ success: z.literal(false), error: ErrorSchema.strict(), credits: CreditInfoSchema.optional() }).strict(),
+]);
+
+/** invoke({ calls }): one Result per call, in request order. */
+export const BatchResultSchema = z.object({ results: z.array(ResultSchema) }).strict();
+
 /** The Result envelope the in-page surface (WebMCP execute) actually returns. */
 export function envelopeSchema(dataShape: z.ZodRawShape, open = false) {
   return z.discriminatedUnion("success", [

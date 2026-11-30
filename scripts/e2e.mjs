@@ -696,5 +696,23 @@ const audit = await (await fetch(`${BASE}/api/audit`, { headers: { Cookie: bob.c
 const entries = Array.isArray(audit) ? audit : audit.entries ?? audit.data ?? [];
 check("audit log received the calls", Array.isArray(entries) && entries.length > 0, Object.keys(audit));
 
+console.log("2.14.0: the conformance kit against this server (spec/SPEC.md)");
+{
+  const { spawnSync } = await import("node:child_process");
+  const kc = await mcp(bob.token);
+  const far = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
+  const slot = (await kc.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: far, partySize: 2 } } })).structuredContent?.slots?.[0];
+  const kit = spawnSync(process.execPath, ["packages/conformance/bin/navwebmcp-conformance.mjs", BASE, "--json", "--era", ERA,
+    "--write-op", "createReservation", "--write-args", JSON.stringify({ slotId: slot?.id, name: "Conformance", partySize: 2 }), "--allow-write",
+    "--list-op", "listAllReservations", "--list-args", "{}"], { env: { ...process.env, NAVWEBMCP_TOKEN: bob.token }, encoding: "utf8" });
+  let report = null;
+  try { report = JSON.parse(kit.stdout); } catch { /* reported below */ }
+  check("the kit ran and exited 0", kit.status === 0 && report !== null, { status: kit.status, stderr: kit.stderr?.slice(0, 300) });
+  const notPass = (report?.results ?? []).filter((r) => r.status !== "pass");
+  check(`every one of the ${report?.results?.length ?? "?"} checks passes, the opt-in write and paging checks included`, report?.summary?.pass === report?.results?.length, notPass);
+  const spec = await fetch(`${BASE}/spec/SPEC.md`);
+  check("the server serves its spec at the path getCapabilities names", spec.status === 200 && (await spec.text()).includes(`**Version ${VERSION}.**`), spec.status);
+}
+
 console.log(`\n${pass} passed, ${failCount} failed`);
 process.exit(failCount ? 1 : 0);

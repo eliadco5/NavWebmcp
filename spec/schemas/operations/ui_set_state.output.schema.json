@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:navwebmcp:spec:2.14.0:operations/ui_set_state.output",
+  "title": "ui_set_state output (the success data)",
+  "type": "object",
+  "properties": {
+    "componentId": {
+      "type": "string"
+    },
+    "state": {
+      "type": "object",
+      "additionalProperties": {}
+    },
+    "version": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "componentId",
+    "state",
+    "version"
+  ],
+  "additionalProperties": false
+}

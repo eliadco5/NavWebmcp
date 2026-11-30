@@ -23,6 +23,30 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 2.14.0
+
+The specification, part 1 of Days 9–10. Additive: one new optional output field.
+
+- **`spec/SPEC.md`**, the normative definition of the protocol: numbered MUST / SHOULD
+  rules (versioning, transport and auth, the twelve always-on operations, discovery,
+  invocation and `$ref`, the Result envelope and its MCP mapping, errors, writes, lists,
+  access, credits, extensions), each one the kit checks naming its check. Where it and a
+  guide disagree, the spec wins.
+- **JSON Schemas** in `spec/schemas/`: input and output of each always-on operation, the
+  Result, the batch Result, the error object, and the error-code catalogue with each
+  code's `retryable`. Generated from the implementation (`npm run gen:spec`); a test fails
+  when they drift. Served with the spec at `/spec/` (compiled into the bundle).
+- **`getCapabilities` returns `spec: { version, path }`**: the spec version the server
+  conforms to, and where it serves it. `capabilityHash` changes once, since
+  `getCapabilities`'s own output schema grew.
+- **`navwebmcp-conformance`** (`packages/conformance`, the repo's first npm workspace):
+  `npx navwebmcp-conformance <url> --token …` runs 34 checks against any server, over
+  either MCP era: auth, connect, always-on tools, every always-on schema, the hash,
+  the clock, discovery, `invoke` single and batch, `$ref` (resolved, missing, forward),
+  errors (shape, `retryable` per the catalogue, did-you-mean), load and unload, and opt-in
+  `dryRun`, idempotent replay (`--write-op`, `--allow-write`) and paging (`--list-op`).
+  Exit code 1 on a broken MUST; a broken SHOULD only warns. e2e runs it against this server.
+
 ## 2.13.0
 
 Enterprise-managed authorization, part 3 of Day 8b. Additive: on only when an IdP is

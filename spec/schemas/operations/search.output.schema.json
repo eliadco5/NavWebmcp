@@ -1,0 +1,108 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:navwebmcp:spec:2.14.0:operations/search.output",
+  "title": "search output (the success data)",
+  "type": "object",
+  "properties": {
+    "functions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "permission": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write"
+            ]
+          },
+          "parallelSafe": {
+            "type": "boolean"
+          },
+          "requiresConfirmation": {
+            "type": "boolean"
+          },
+          "credits": {
+            "type": "number",
+            "description": "Credits one call costs on its own (1 per request + the operation's weight). Large arguments or results and each full second of run time add more. Inside one invoke batch, the per-request 1 is paid once for the whole batch. For invoke itself: 1 plus the costs of the operations it runs, without their per-request 1."
+          },
+          "module": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "Synthesized module/path/functionName"
+          },
+          "score": {
+            "type": "number",
+            "description": "With query: relevance, higher is better"
+          },
+          "matchedOn": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "name",
+                "title",
+                "tags",
+                "description",
+                "module"
+              ]
+            },
+            "description": "With query: the fields the words matched"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "description",
+          "permission",
+          "parallelSafe",
+          "credits",
+          "module",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "description": "With query: best match first"
+    },
+    "modules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Dot-path of the module, e.g. reservation.booking"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "title",
+          "description"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "functions",
+    "modules"
+  ],
+  "additionalProperties": false
+}

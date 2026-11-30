@@ -1,0 +1,26 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:navwebmcp:spec:2.14.0:operations/explore.input",
+  "title": "explore input",
+  "type": "object",
+  "properties": {
+    "path": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 128
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "maxItems": 50
+        }
+      ],
+      "description": "Dot-path, 'x.*', '*', or an array; omit for the overview"
+    }
+  },
+  "additionalProperties": false
+}

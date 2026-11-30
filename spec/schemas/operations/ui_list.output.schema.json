@@ -1,0 +1,112 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:navwebmcp:spec:2.14.0:operations/ui_list.output",
+  "title": "ui_list output (the success data)",
+  "type": "object",
+  "properties": {
+    "tabId": {
+      "type": "string",
+      "description": "The browser tab these components live in"
+    },
+    "activeTab": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The app tab (page) the user is on"
+    },
+    "openTabs": {
+      "type": "integer",
+      "description": "How many of the user's browser tabs are open"
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable component id, e.g. tasks.table"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "table",
+              "tabs"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "stateSchema": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "JSON Schema of the full component state; a ui_set_state patch must merge into a value that matches it"
+          },
+          "state": {
+            "type": "object",
+            "additionalProperties": {},
+            "description": "Current state, exactly what the user sees"
+          },
+          "version": {
+            "type": "integer",
+            "description": "Bumped on every state change, by the user or an agent"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "description"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "view": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "description": "Rows matching the current state"
+              },
+              "shown": {
+                "type": "integer",
+                "description": "Rows currently rendered"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "stateSchema",
+          "state",
+          "version",
+          "actions"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "tabId",
+    "activeTab",
+    "openTabs",
+    "components"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:navwebmcp:spec:2.14.0:operations/ui_get_state.input",
+  "title": "ui_get_state input",
+  "type": "object",
+  "properties": {
+    "componentId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[a-z][a-z0-9_.-]*$",
+      "description": "From ui_list, e.g. tasks.table"
+    },
+    "tabId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "A browser tab from ui_list; omit for the one in view"
+    }
+  },
+  "required": [
+    "componentId"
+  ],
+  "additionalProperties": false
+}

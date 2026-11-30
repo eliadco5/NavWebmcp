@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:navwebmcp:spec:2.14.0:operations/ui_set_state.input",
+  "title": "ui_set_state input",
+  "type": "object",
+  "properties": {
+    "componentId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^[a-z][a-z0-9_.-]*$",
+      "description": "From ui_list, e.g. tasks.table or app.nav"
+    },
+    "patch": {
+      "type": "object",
+      "additionalProperties": {},
+      "description": "e.g. { \"filters\": { \"status\": \"open\" } }"
+    },
+    "expectedVersion": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Fail with UI_STALE_STATE if it changed since this version"
+    },
+    "tabId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "A browser tab from ui_list; omit for the one in view"
+    }
+  },
+  "required": [
+    "componentId",
+    "patch"
+  ],
+  "additionalProperties": false
+}

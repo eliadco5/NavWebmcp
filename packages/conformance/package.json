@@ -1,0 +1,29 @@
+{
+  "name": "navwebmcp-conformance",
+  "version": "2.14.0",
+  "description": "Check a running NavWebMcp server against the NavWebMcp specification",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "navwebmcp-conformance": "bin/navwebmcp-conformance.mjs"
+  },
+  "exports": {
+    ".": "./src/checks.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "schemas",
+    "README.md"
+  ],
+  "scripts": {
+    "prepack": "node -e \"require('fs').cpSync('../../spec/schemas','schemas',{recursive:true})\""
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "ajv": "^8.17.1"
+  }
+}

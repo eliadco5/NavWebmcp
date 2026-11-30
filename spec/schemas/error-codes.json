@@ -1,0 +1,78 @@
+{
+  "$id": "urn:navwebmcp:spec:2.14.0:error-codes",
+  "version": "2.14.0",
+  "codes": {
+    "UNAUTHENTICATED": {
+      "retryable": false,
+      "hint": "Credentials are missing or expired. Re-authenticate, then retry."
+    },
+    "FORBIDDEN": {
+      "retryable": false,
+      "hint": "The caller's role cannot do this. Do not retry."
+    },
+    "INVALID_INPUT": {
+      "retryable": false,
+      "hint": "Fix the fields listed in details (describe_tool shows the exact schema), then retry once."
+    },
+    "UNKNOWN_TOOL": {
+      "retryable": false,
+      "hint": "No operation has this name. Try suggestions, else use search(); don't guess."
+    },
+    "NOT_FOUND": {
+      "retryable": false,
+      "hint": "The referenced entity does not exist. Use a list or search operation to find a valid id."
+    },
+    "CONFIRMATION_REQUIRED": {
+      "retryable": false,
+      "hint": "Show the user confirmation.preview.summary. If they approve, re-call with the same arguments plus confirmationToken: confirmation.token."
+    },
+    "CONFIRMATION_STALE": {
+      "retryable": false,
+      "hint": "The token doesn't match this call: the arguments changed, or it expired or was used. Show the user the new confirmation.preview, then use the new token."
+    },
+    "CONFIRMATION_DENIED": {
+      "retryable": false,
+      "hint": "The user refused. Stop; do not retry."
+    },
+    "CANCELLED": {
+      "retryable": false,
+      "hint": "You cancelled the call; nothing was done."
+    },
+    "VALIDATION_FAILED": {
+      "retryable": false,
+      "hint": "The write could not be confirmed afterwards. Read the current state before retrying, so you don't repeat a write that did land."
+    },
+    "INSUFFICIENT_CREDITS": {
+      "retryable": true,
+      "hint": "Out of credits. Wait credits.retryAfterMs, then retry; batch calls with invoke({ calls }) to spend less."
+    },
+    "FANOUT_LIMIT": {
+      "retryable": false,
+      "hint": "The request nests or fans out too far. Flatten it into one invoke batch, or split it into several requests."
+    },
+    "HANDLER_TIMEOUT": {
+      "retryable": false,
+      "hint": "The call ran out of time and may still have taken effect. Check the state before retrying; pass idempotencyKey on writes so a retry is safe."
+    },
+    "HANDLER_ERROR": {
+      "retryable": true,
+      "hint": "Unexpected server failure. Retry at most once; on a write, pass idempotencyKey so the retry can't write twice."
+    },
+    "IDEMPOTENCY_CONFLICT": {
+      "retryable": false,
+      "hint": "This idempotencyKey was already used with different arguments. Resend the original arguments, or use a new key for a new action."
+    },
+    "IDEMPOTENCY_IN_PROGRESS": {
+      "retryable": true,
+      "hint": "A call with this idempotencyKey is still running. Wait a second, then resend the same call to get its result."
+    },
+    "RATE_LIMITED": {
+      "retryable": true,
+      "hint": "This agent token's hourly call limit is reached. Wait the time in the message, then retry; batch with invoke({ calls }) to make fewer calls."
+    },
+    "DEPENDENCY_FAILED": {
+      "retryable": false,
+      "hint": "This call used a $ref to an earlier call that failed or lacks that path; it was not run. Fix the earlier call or the path in details, then resend the batch."
+    }
+  }
+}

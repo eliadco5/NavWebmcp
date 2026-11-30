@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:navwebmcp:spec:2.14.0:operations/unload_tools.output",
+  "title": "unload_tools output (the success data)",
+  "type": "object",
+  "properties": {
+    "removed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "loaded": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Every function still in tools/list through load_tools"
+    },
+    "message": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "removed",
+    "loaded",
+    "message"
+  ],
+  "additionalProperties": false
+}

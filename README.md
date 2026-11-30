@@ -8,7 +8,7 @@
 
 It comes with a demo hospitality app (reservations, front desk, CRM, tasks, housekeeping, finance), a management layer that tells people's actions from agents', and an [agent skill](skills/navwebmcp-agent/SKILL.md) for any agent talking to any NavWebMcp server.
 
-Protocol **2.13.0** · [Changelog](CHANGELOG.md) · [Roadmap](docs/plans/agent-protocol-roadmap.md) · Built on [Next.js](https://nextjs.org) and the [Model Context Protocol](https://modelcontextprotocol.io).
+Protocol **2.14.0** · [Spec](spec/SPEC.md) · [Changelog](CHANGELOG.md) · [Roadmap](docs/plans/agent-protocol-roadmap.md) · Built on [Next.js](https://nextjs.org) and the [Model Context Protocol](https://modelcontextprotocol.io).
 
 > This repo is also the implementation proof of the **AOD/ADD** methodology (AI-Oriented
 > Development / AI-Driven Development): its code and docs were produced by framing intent
@@ -39,6 +39,7 @@ Measured on the booking flow over real MCP HTTP, the composite uses **67 % fewer
 
 | Feature | What it gives you | Guide |
 |---|---|---|
+| The specification and a conformance kit (≥ 2.14.0) | [`spec/SPEC.md`](spec/SPEC.md): numbered MUST/SHOULD rules, JSON Schemas for the always-on operations, the `Result` envelope and the errors. `npx navwebmcp-conformance <url> --token …` checks any server against it | [Spec](spec/SPEC.md), [kit](packages/conformance/README.md) |
 | Progressive tool disclosure | 12 small always-on tools at connect (about 2,000 tokens); the other 61 operations are found with `explore` / `search` and called with `invoke`, or loaded as native tools | [Protocol § 4](docs/protocol.md#4-discover) |
 | Composite operations | `book`, `seatGuest`, `hostVipGuest`: multi-step flows with validation, in one call | [Protocol § 1](docs/protocol.md#1-the-core-idea) |
 | One registry, two surfaces | Every operation on MCP and in-page WebMCP, with the same RBAC, validation and audit | [Protocol § 2](docs/protocol.md#2-one-registry-two-surfaces) |
