@@ -1,6 +1,6 @@
 "use client";
 
-import { bugSource, bugComponent } from "@/lib/bugreport/annotate";
+import { bugSource, bugComponent } from "@navwebmcp/bug-reporter/schema";
 import { useState, useCallback, useEffect } from "react";
 import { useBridge } from "@/app/providers";
 import { DEMO_GUEST_IDS } from "@/lib/seed/crm";

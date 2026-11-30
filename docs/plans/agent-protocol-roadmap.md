@@ -91,8 +91,8 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 8b-2 | 2.12.0 | Shipped (PR #38) | Our OAuth authorization server, refresh tokens | MCP clients connect with standard OAuth instead of a pasted token |
 | 8b-3 | 2.13.0 | Shipped (PR #39) | Enterprise-Managed Authorization (ID-JAG) | IT decides in the IdP which agents may connect; no per-user consent |
 | 9–10a | 2.14.0 | Shipped (PR #40) | `SPEC.md`, JSON Schemas, the conformance kit | The protocol is written down and any server can be checked against it |
-| 9–10b | — | This PR | npm workspace pipeline and the three uncoupled packages | Polyfill, untrusted text and search usable in any app |
-| 9–10c | — | | `@navwebmcp/bug-reporter` (browser and server parts) | The bug reporter in any web app |
+| 9–10b | — | Shipped (PR #41) | npm workspace pipeline and the three uncoupled packages | Polyfill, untrusted text and search usable in any app |
+| 9–10c | — | This PR | `@navwebmcp/bug-reporter` (browser and server parts) | The bug reporter in any web app |
 | 9–10d | — | | Feature intros and agent-operable UI components | Tours and agent-operable UI in any app |
 | 9–10e | — | | `@navwebmcp/server`, then audit, credits, telemetry | NavWebMcp itself usable outside this repo |
 | 3.x A | 3.x | | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
@@ -616,7 +616,7 @@ without code changes.
 - Not yet: checks for confirmation, scoped tokens, OAuth, events and skills; they need
   either a second token or app knowledge. The e2e scripts still cover them here.
 
-**As built in 9–10b (this PR):**
+**As built in 9–10b (shipped, PR #41):**
 - `packages/webmcp-polyfill`, `packages/untrusted`, `packages/search` as `@navwebmcp/*` 0.1.0:
   TypeScript compiled by `tsc` to ESM with types (`dist/`, source maps, `src/` shipped for
   them), a README, `examples/run.mjs`, their own tests and vitest config, MIT. `zod` is a
@@ -634,6 +634,33 @@ without code changes.
   workflow.
 - Checked: the three packed tarballs installed into an empty Next.js 15 app, server
   rendering (search, untrusted) and a client component (the polyfill) in a real browser.
+
+**As built in 9–10c (this PR):**
+- `@navwebmcp/bug-reporter` (browser): the capture, inspector, scenario recorder, rrweb
+  replay, video, screenshot and the React UI. Entry points: `.` (capture and helpers),
+  `./react` (`<BugReporter>` and the dialog), `./player` (the replay player, which imports
+  rrweb-player's CSS) and `./schema` (the report format, the repro builder and provenance
+  helpers, safe on the server). `react` and `zod` are peer dependencies; rrweb,
+  rrweb-player and html-to-image are dependencies. Its code is 26.7 kB gzipped (budget 30);
+  rrweb and the player load only when used.
+- `@navwebmcp/bug-reporter-server`: `createBugReportHandler({ authorize, store, attachments,
+  sinks, uploadTokens | secret })`, Web-standard `Request → Response` handlers, plus a
+  `handle()` catch-all. `ReportStore` and `AttachmentStore` interfaces with in-memory
+  defaults and `redisAttachmentStore({ client })`; `hmacUploadTokens`; `jiraSink(config?)`.
+  The transport-free `submitBugReport` / `addAttachment` / `finalizeBugReport` take the
+  same deps.
+- What used to couple to the app is now passed in: `useBridge` became `<BugReporter
+  enabled getContext>`; the session check, `lib/auth-tokens` and Redis became `authorize`,
+  `uploadTokens` and the stores; the `/api/call` and `/api/audit` URLs became
+  `installCapture({ operationUrl, ignoreUrls })`, with NavWebMcp's `/api/call` the default.
+  The UI carries its own inline styles instead of the app's `.card` and `.badge` classes.
+- The app's adapter is `lib/bugreport/server.ts` (shared-state report store, Redis keys,
+  the app's token signing, sinks store, Jira, chat stub) and `lib/bugreport/handler.ts` (the
+  session auth); the three routes call the handler. The capture and scenario tests moved
+  into the browser package; the submit, Jira and ops tests stay in the app.
+- Checked: both packed tarballs installed into an empty Next.js 15 app, with the server
+  half mounted from its README; in a real browser, an element report and a recorded
+  scenario reached the in-memory store with provenance, logs, screenshots and the replay.
 
 - **`SPEC.md`:** numbered MUST/SHOULD rules extracted from the PRD, README, changelog and
   skill, plus JSON Schemas for the 12 always-on operations, the `Result` envelope, the
@@ -662,7 +689,7 @@ without code changes.
   | `@navwebmcp/webmcp-polyfill` | `lib/webmcp-polyfill.ts` (now `packages/webmcp-polyfill`) | `document.modelContext` for browsers without native WebMCP | Nothing |
   | `@navwebmcp/untrusted` | `lib/untrusted.ts` (now `packages/untrusted`) | `UntrustedText()` for Zod: mark people's free text, wrap it as `{ untrusted }` for agents | Nothing (Zod) |
   | `@navwebmcp/search` | `lib/search/rank.ts` (now `packages/search`) | Small BM25 ranker over named fields, with "matched on" per hit | Nothing |
-  | **`@navwebmcp/bug-reporter`** | `lib/bugreport/`, `components/bugreport/`, `app/api/bug-report` | The in-app "Report a bug": console and network ring buffers from page load, element inspector, screenshot and annotation, video, session replay, recorded steps to reproduce, and sinks (store, Jira, chat) | The app context (`useBridge`), the upload token (`lib/auth-tokens`), shared state and Redis |
+  | **`@navwebmcp/bug-reporter`** | `lib/bugreport/`, `components/bugreport/`, `app/api/bug-report` (now `packages/bug-reporter`, `packages/bug-reporter-server`) | The in-app "Report a bug": console and network ring buffers from page load, element inspector, screenshot and annotation, video, session replay, recorded steps to reproduce, and sinks (store, Jira, chat) | The app context (`useBridge`), the upload token (`lib/auth-tokens`), shared state and Redis |
   | `@navwebmcp/feature-intros` | `lib/feature-intros/`, `components/FeatureIntro/` | Spotlight tours per tab, versioned so a changed feature is shown again, and a "What's new" list | Roles (`lib/auth`), Redis for "seen" |
   | `@navwebmcp/ui-components` | `lib/ui-components/`, `lib/ui-relay/` | Agent-operable UI components: state, a `stateSchema` and actions per component, and the relay that lets a remote agent operate the user's open tab | `lib/result`, `lib/schema`, Redis |
   | `@navwebmcp/audit` | `lib/audit/` | Tamper-evident, hash-chained audit trail with redaction, retention and sinks | `Actor` and `CallMeta` (`lib/operations/types`), Redis |

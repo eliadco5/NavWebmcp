@@ -2,7 +2,7 @@ import { z } from "zod";
 import { defineOperation } from "./types";
 import { ok, fail } from "@/lib/result";
 import { findBugReport } from "@/lib/bugreports";
-import { BugReportSchema } from "@/lib/bugreport/types";
+import { BugReportSchema } from "@navwebmcp/bug-reporter/schema";
 import { Id } from "./schemas";
 
 const ReportOut = BugReportSchema.omit({ screenshot: true }).extend({

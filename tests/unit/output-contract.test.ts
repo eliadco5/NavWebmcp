@@ -28,7 +28,7 @@ beforeEach(async () => {
   tomorrow = d.toISOString().slice(0, 10)
   // Bug reports only enter the store through POST /api/bug-report, not an op —
   // seed one through the same submit path so the support.bugs ops have data.
-  const { submitBugReport } = await import('@/lib/bugreport/submit')
+  const { submitBugReport } = await import('@/lib/bugreport/server')
   const { BUG_REPORT_FIXTURE } = await import('@/tests/fixtures/bugReport')
   const r = await submitBugReport({ id: 'u_alice', role: 'customer', displayName: 'Alice' }, JSON.stringify(BUG_REPORT_FIXTURE))
   if (!r.ok) throw new Error(r.message)

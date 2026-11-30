@@ -1,0 +1,76 @@
+{
+  "name": "@navwebmcp/bug-reporter",
+  "version": "0.1.0",
+  "description": "An in-app \"Report a bug\" for any web app: console and network logs from page load, an element inspector with data provenance, screenshots, recorded steps with a DOM replay and video, and a Playwright repro draft",
+  "keywords": [
+    "bug-report",
+    "feedback",
+    "rrweb",
+    "session-replay",
+    "react",
+    "playwright"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": [
+    "**/*.css",
+    "./dist/react/ReplayPlayer.js",
+    "./dist/react/player.js"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./schema": {
+      "types": "./dist/schema.d.ts",
+      "import": "./dist/schema.js"
+    },
+    "./react": {
+      "types": "./dist/react/index.d.ts",
+      "import": "./dist/react/index.js"
+    },
+    "./player": {
+      "types": "./dist/react/player.d.ts",
+      "import": "./dist/react/player.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run test",
+    "example": "node examples/run.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "navwebmcp": {
+    "gzipBudgetBytes": 30000,
+    "runsInBrowser": true
+  },
+  "dependencies": {
+    "html-to-image": "^1.11.13",
+    "rrweb": "^2.2.2",
+    "rrweb-player": "^2.2.2"
+  },
+  "peerDependencies": {
+    "react": "^18.2.0 || ^19.0.0",
+    "zod": "^3.23.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  }
+}

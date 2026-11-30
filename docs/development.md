@@ -239,11 +239,11 @@ lib/
   provenance.ts            ← createdBy / lastModifiedBy stamps
   auth.ts, auth-tokens.ts  ← RBAC roles; signed session cookies and agent tokens
   http-limits.ts, login-throttle.ts ← JSON body caps; failed sign-in throttle
-  bugreport/               ← bug-report capture, replay and sinks (Jira)
+  bugreport/               ← this app's adapter for the bug-reporter packages (stores, tokens, chat stub)
   feature-intros/          ← first-visit guides per tab
 
 components/                ← the UI: AppShell (tabs), one *Panel per tab (Reservations, Front Desk, CRM,
-                              Tasks, Housekeeping, Finance, Agent, Users, Bug reports), cards, management/, bugreport/
+                              Tasks, Housekeeping, Finance, Agent, Users, Bug reports), cards, management/
 
 scripts/
   e2e.mjs                  ← end-to-end checks over real MCP HTTP and /api/call
