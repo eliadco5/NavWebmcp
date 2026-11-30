@@ -109,7 +109,10 @@ export function RestrictedTokenCard() {
     ? `claude mcp add --transport http booking-restricted ${origin}/api/mcp --header "Authorization: Bearer ${minted.agentToken}"`
     : "";
   const now = Date.now();
-  const active = clients.filter((c) => c.kind === "connected" && !c.endedAt && c.expiresAt && Date.parse(c.expiresAt) > now);
+  // Restricted tokens until they expire, and agents connected by OAuth (2.12.0),
+  // which refresh their own tokens, until revoked.
+  const active = clients.filter((c) => !c.endedAt
+    && ((c.kind === "connected" && c.expiresAt && Date.parse(c.expiresAt) > now) || c.kind === "oauth"));
   const canCreate = !busy && label.trim().length > 0 && (allModules || picked.length > 0);
 
   return (
@@ -183,13 +186,13 @@ export function RestrictedTokenCard() {
       )}
       {active.length > 0 && (
         <div style={{ marginTop: 14 }}>
-          <p style={{ fontSize: 12, fontWeight: 600, color: "#374151", marginBottom: 4 }}>Your restricted tokens</p>
+          <p style={{ fontSize: 12, fontWeight: 600, color: "#374151", marginBottom: 4 }}>Your restricted tokens and connected agents</p>
           <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 4 }}>
             {active.map((c) => (
               <li key={c.clientId} style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
                 <span style={{ flex: 1 }}>
                   <strong>{c.label ?? c.clientId}</strong>{" "}
-                  <span style={{ color: "#6b7280" }}>{scopeSummary(c)} · until {new Date(c.expiresAt!).toLocaleTimeString()}</span>
+                  <span style={{ color: "#6b7280" }}>{scopeSummary(c)} · {c.kind === "oauth" ? "connected by OAuth" : `until ${new Date(c.expiresAt!).toLocaleTimeString()}`}</span>
                 </span>
                 <button type="button" style={{ fontSize: 11, padding: "2px 8px" }} onClick={() => revoke(c.clientId)}>Revoke</button>
               </li>

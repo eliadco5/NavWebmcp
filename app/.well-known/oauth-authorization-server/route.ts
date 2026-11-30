@@ -1,0 +1,35 @@
+// RFC 8414 Authorization Server Metadata (NavWebMcp 2.12.0): how an MCP client
+// talks to this app's own authorization server.
+import { ENDPOINTS, issuer, oauthEnabled, refreshTokensEnabled } from "@/lib/oauth/config";
+import { SUPPORTED_SCOPES } from "@/lib/oauth/grants";
+
+export const dynamic = "force-dynamic";
+
+export function GET() {
+  if (!oauthEnabled()) return Response.json({ error: "not_found" }, { status: 404 });
+  const iss = issuer();
+  const metadata = {
+    issuer: iss,
+    authorization_endpoint: `${iss}${ENDPOINTS.authorize}`,
+    token_endpoint: `${iss}${ENDPOINTS.token}`,
+    registration_endpoint: `${iss}${ENDPOINTS.register}`,
+    revocation_endpoint: `${iss}${ENDPOINTS.revoke}`,
+    response_types_supported: ["code"],
+    response_modes_supported: ["query"],
+    grant_types_supported: ["authorization_code", ...(refreshTokensEnabled() ? ["refresh_token"] : [])],
+    code_challenge_methods_supported: ["S256"],
+    token_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
+    revocation_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
+    scopes_supported: [...SUPPORTED_SCOPES],
+    client_id_metadata_document_supported: true,
+    authorization_response_iss_parameter_supported: true,
+    service_documentation: `${iss}/docs/protocol.md`,
+  };
+  return new Response(JSON.stringify(metadata), {
+    headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=300" },
+  });
+}
+
+export function OPTIONS() {
+  return new Response(null, { headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, OPTIONS" } });
+}

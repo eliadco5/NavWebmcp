@@ -35,6 +35,17 @@ Every environment variable the app reads. All are optional: with none set, the a
 | `MCP_RESOURCE_URL` | `https://$VERCEL_PROJECT_PRODUCTION_URL/api/mcp`, else `http://localhost:3000/api/mcp` | The audience agent tokens are bound to (RFC 8707). Must match the URL agents connect to |
 | `DEMO_MODE` | unset | See [Demo mode](#demo-mode) |
 
+**OAuth for MCP clients** (2.12.0). The app is its own OAuth 2.1 authorization server: an MCP client that connects without a token discovers it, registers, signs the person in in a browser and gets its tokens. Pasted tokens from the Agent tab keep working.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `OAUTH_ENABLED` | on | `false`: no authorization server (the protected resource metadata lists none), pasted tokens only |
+| `OAUTH_ISSUER` | the origin of `MCP_RESOURCE_URL` | The issuer identifier. Keep it stable: clients bind their registration to it |
+| `OAUTH_ACCESS_TOKEN_TTL_SECONDS` | `3600` | Access token lifetime, 900 to 28800 |
+| `OAUTH_REFRESH_TOKENS` | on | `false`: no refresh tokens; clients sign the person in again when the access token expires |
+| `OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `2592000` (30 days) | How long a refresh token lives unused, 1 hour to 90 days. Each use issues a new one; reusing an old one revokes the connection |
+| `OAUTH_TRUSTED_CLIENT_HOSTS` | unset (any public https host) | Comma-separated hosts allowed as Client ID Metadata Document client_ids |
+
 **Organisation sign-in** (2.11.0). With `AUTH_MODE=idp`, people sign in with the organisation's IdP and there are no app passwords or role switcher. Configure OIDC, SAML or both; the login page offers whichever is set.
 
 | Variable | Default | What it does |

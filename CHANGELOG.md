@@ -23,6 +23,40 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 2.12.0
+
+OAuth for MCP clients, part 2 of Day 8b. Additive: pasted tokens work as before, and
+`OAUTH_ENABLED=false` turns the authorization server off.
+
+- **The app is its own OAuth 2.1 authorization server**, per the MCP authorization spec
+  (2026-07-28). The protected resource metadata (also at its path-suffixed URL) now names
+  it; `/.well-known/oauth-authorization-server` describes it: PKCE S256 only, Client ID
+  Metadata Documents, RFC 9207 `iss`, `authorization_code` and `refresh_token`.
+- **Client registration:** Client ID Metadata Documents (an https `client_id` URL, fetched
+  from public addresses only, without redirects, size- and time-limited, cached;
+  `OAUTH_TRUSTED_CLIENT_HOSTS` can restrict it) and Dynamic Client Registration
+  (`/api/oauth/register`, deprecated in 2026-07-28, throttled per IP). Redirect URIs:
+  https, or http on localhost with any port.
+- **Authorization and consent:** `/oauth/authorize` checks the client, the exact redirect
+  URI, PKCE and `resource` (errors that can't safely go back to the client stay on our
+  page), sends a person who isn't signed in to sign in (password or SSO) and back, then
+  shows a consent screen: the client's name and return host, a warning for a
+  localhost-only client, and optional narrowing (read only, modules, calls per hour) into
+  the token's scope. The approval POST is same-origin only.
+- **Tokens:** a signed code, 60 s, one use on any instance, bound to the client, redirect
+  URI, PKCE challenge and resource. It creates an agent client of kind `oauth` (listed
+  and revocable on the Agent tab) and an access token, the usual audience-bound agent
+  token, for `OAUTH_ACCESS_TOKEN_TTL_SECONDS` (1 h). Refresh tokens
+  (`OAUTH_REFRESH_TOKENS`, `OAUTH_REFRESH_TOKEN_TTL_SECONDS`, 30 days unused) are stored
+  hashed and rotate on every use; a reused one revokes the connection. A revoked
+  connection or session ends refresh; an SSO user is re-resolved on every refresh.
+- **Revocation** (RFC 7009) at `/api/oauth/revoke`.
+- The login page returns to where sign-in was asked for (`returnTo`, same-app paths only).
+- e2e drives the MCP SDK client's own OAuth flow (`OAuthClientProvider`, `finishAuth`)
+  against the server: registration, consent, PKCE, refresh rotation and reuse, denial.
+
+Next in Day 8b: Enterprise-Managed Authorization (2.13.0).
+
 ## 2.11.0
 
 Organisation sign-in, part 1 of Day 8b. Additive: `AUTH_MODE=local` (the default)

@@ -12,7 +12,7 @@
 //   cover what it would.
 import { SAML, ValidateInResponseTo, type Profile } from "@node-saml/node-saml";
 import { DOMParser } from "@xmldom/xmldom";
-import { getRedis } from "@/lib/shared-state/redis";
+import { markOnce } from "@/lib/one-use";
 import { samlSettings, type SamlSettings } from "./config";
 import { normaliseGroups } from "./policy";
 import type { SignedInIdentity } from "./signin";
@@ -45,26 +45,9 @@ export function samlClient(origin: string): SAML {
   });
 }
 
-declare global {
-  // eslint-disable-next-line no-var
-  var __samlSeen: Map<string, number> | undefined;
-}
-
 /** True the first time an assertion id is seen (for 10 minutes), on any instance. */
-export async function firstUse(id: string, ttlMs = 10 * 60 * 1000, now = Date.now()): Promise<boolean> {
-  const mem = (globalThis.__samlSeen ??= new Map());
-  for (const [k, exp] of mem) if (exp <= now) mem.delete(k);
-  if (mem.has(id)) return false;
-  mem.set(id, now + ttlMs);
-  const r = await getRedis().catch(() => null);
-  if (!r) return true;
-  try {
-    const ok = await r.set(`webmcp:saml:${process.env.VERCEL_ENV ?? "dev"}:${id}`, "1", { NX: true, PX: ttlMs });
-    return ok === "OK";
-  } catch (err) {
-    console.warn("[saml] replay check fell back to this instance:", (err as Error)?.message ?? err);
-    return true;
-  }
+export function firstUse(id: string, ttlMs = 10 * 60 * 1000, now = Date.now()): Promise<boolean> {
+  return markOnce("saml", id, ttlMs, now);
 }
 
 function attr(profile: Profile, name: string): unknown {

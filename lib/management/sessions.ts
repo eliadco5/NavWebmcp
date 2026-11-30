@@ -32,7 +32,7 @@ export interface AgentClient {
   role: Role;
   /** "default": the per-session token shown in the Agent panel.
    *  "connected": minted explicitly with a label via /api/agent-clients. */
-  kind: "default" | "connected" | "legacy";
+  kind: "default" | "connected" | "legacy" | "oauth";
   label?: string;
   /** Human session that authorised it. */
   sid?: string;
@@ -41,6 +41,9 @@ export interface AgentClient {
   scope?: TokenScope;
   /** When its token expires (2.10.0; connected clients only). */
   expiresAt?: string;
+  /** "oauth" clients (2.12.0): the OAuth client_id that connected it (a CIMD
+   *  URL or a registered id), and that client's name as it gave it. */
+  oauthClientId?: string;
 }
 
 export interface EndRecord {

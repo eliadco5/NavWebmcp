@@ -20,7 +20,11 @@ const TTL_SECONDS = 90 * 24 * 60 * 60;
  * instance can't overwrite the revocation with a stale copy.
  * Session ids start "s_" and client ids "c_", so they share those hashes.
  */
-export type RecordKind = "sessions" | "clients" | "ended" | "seen" | "software" | "idpUsers";
+export type RecordKind =
+  | "sessions" | "clients" | "ended" | "seen" | "software" | "idpUsers"
+  // 2.12.0, the OAuth authorization server: dynamically registered clients,
+  // refresh tokens (stored hashed), and the one-use marks of used refresh tokens.
+  | "oauthClients" | "refreshTokens" | "refreshUsed";
 
 function keyFor(kind: RecordKind): string {
   return `webmcp:mgmt:${NAMESPACE}:${kind}`;

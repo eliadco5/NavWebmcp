@@ -47,7 +47,9 @@ const SINGLETON_KEYS = [
   "__oidcFetch",
   "__oidcConfig",
   "__idpPlatformCache",
-  "__samlSeen",
+  "__oneUse",
+  "__cimdFetch",
+  "__cimdCache",
 ] as const;
 
 beforeEach(() => {
