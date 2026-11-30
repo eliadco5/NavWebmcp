@@ -15,10 +15,10 @@ agent runs into today. Each one is measured the same way PR #21 was.
 | Agent sessions and revocation | Management layer: per-agent identity, liveness, revocation |
 | One execution path | `execute()` (`lib/operations/execute.ts`) |
 
-Still missing from those areas: a per-write `reason`, and tokens scoped below the role
-(both on Day 8).
+The per-write `reason` and tokens scoped below the role, the last gaps in those areas,
+shipped on Day 8 (2.10.0).
 
-## Upstream MCP (checked 2026-11-26)
+## Upstream MCP (checked 2026-11-30)
 
 The roadmap now follows where MCP itself is going, so we build on its extensions
 instead of inventing our own versions of them.
@@ -26,18 +26,29 @@ instead of inventing our own versions of them.
 | Upstream | Status | Where it lands here |
 |---|---|---|
 | Spec **2026-07-28** (stateless; `server/discover`; protocol version in each request's `_meta`) | Current revision | Day 6, shipped in 2.4.0 (`mcp-handler` 2.4, `@modelcontextprotocol/server` 2.4) |
-| [Events](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`, SEP-3415) | Beta; not in the TypeScript SDK 2.4 (re-checked 2026-11-29) | Day 7, replaces our own push plan; built on the SDK's custom request handlers |
+| [Events](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`, SEP-3415) | SEP Final, extension Beta; not in the TypeScript SDK 2.4 | Day 7 shipped poll delivery (2.9.0); push and webhook delivery are 3.x B |
 | [Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview) (`io.modelcontextprotocol/skills`, SEP-2640) | Spec final; the TypeScript SDK 2.4 ships it (`@modelcontextprotocol/server/ext/skills`); host support still being built | Day 7, serves `skills/navwebmcp-agent` |
 | Token binding to the client ([#1932](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1932), now "DPoP Profile for MCP"), agent identity for cloud agents ([#1933](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1933), now "Workload Identity Federation") | Open SEPs, not merged (re-checked 2026-11-29) | Both are about OAuth access tokens; they land with Day 8b's authorization server. Day 8 binds each token to its agent client (`cid`) |
-| Enterprise-Managed Authorization | Stable | Day 8b, option C |
+| Enterprise-Managed Authorization (`io.modelcontextprotocol/enterprise-managed-authorization`) | Stable | Day 8b, option C |
+| [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) (`io.modelcontextprotocol/ui`) | Stable (spec 2026-01-26); hosts: Claude, Claude Desktop, VS Code GitHub Copilot, Microsoft 365 Copilot, Goose, Postman, MCPJam, Archestra.AI | 3.x A |
+| [OAuth Client Credentials](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials) (`io.modelcontextprotocol/oauth-client-credentials`) | Stable (spec 2026-07-28); the TypeScript SDK client ships `ClientCredentialsProvider` and `PrivateKeyJwtProvider` | 3.x C, on Day 8b's authorization server |
+| [Tasks](https://modelcontextprotocol.io/extensions/tasks/overview) (`io.modelcontextprotocol/tasks`) | Extension (`ext-tasks`); no host support listed yet | 3.x D |
 | File uploads | Prototype | Not relevant to this app |
 | Next spec release | March 2027 | Re-check this table then |
 
-**Client support is thin.** The [client matrix](https://modelcontextprotocol.io/extensions/client-matrix)
-shows no support for Events or Skills in Claude (web, Desktop or Code). ChatGPT has
-partial support: webhook-only Events, and importing skills. Day 7 therefore pays off
-mostly through other clients, the MCP Inspector and our own conformance kit, and its
-tests can't rely on a real host.
+**Client support** ([client matrix](https://modelcontextprotocol.io/extensions/client-matrix),
+re-checked 2026-11-30):
+- **Events:** no listed client polls. ChatGPT supports webhook delivery only and OpenCode
+  push only, so no listed host can use the poll-only delivery we ship today. That is the
+  main reason for 3.x B.
+- **Skills:** partial in ChatGPT (import), fast-agent and the MCP Inspector (which can
+  verify a served skill). None in Claude (web, Desktop or Code).
+- **MCP Apps:** the one extension Claude's hosts support (the Apps overview lists Claude,
+  Claude Desktop and several others; the matrix table itself is still blank for them).
+- **Tasks, OAuth Client Credentials, Enterprise-Managed Authorization:** no host listed.
+
+Day 7 therefore pays off mostly through other clients, the MCP Inspector and our own
+conformance kit, and its tests can't rely on a real host.
 
 ## How every day runs
 
@@ -74,9 +85,13 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 4 | 2.7.0 | Shipped (PR #31) | Optional pagination, filters, field selection | Lists stop eating the context window |
 | 5 | 2.8.0 | Shipped (PR #33) | Discovery quality | Find the right operation, and call it right, first time |
 | 7 | 2.9.0 | Shipped (PR #34) | Events, skills over MCP, output safety | No polling; the skill comes from the server; prompt-injection-aware output |
-| 8 | 2.10.0 | This PR | Least-privilege agent tokens | Safe to hand an agent a token |
+| 8 | 2.10.0 | Shipped (PR #35) | Least-privilege agent tokens | Safe to hand an agent a token |
 | 8b | 2.11.0 | Next | Organisation sign-in (SSO / IdP) | Companies with an IdP connect agents under their own identity and permissions |
-| 9–10 | — | | Spec, conformance kit, package | NavWebMcp usable outside this repo |
+| 9–10 | — | | Spec, conformance kit, packages (the server and feature libraries such as the bug reporter) | NavWebMcp and its features usable outside this repo |
+| 3.x A | 3.x | | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
+| 3.x B | 3.x | | Events: push and webhook delivery | Hosts that don't poll (ChatGPT, OpenCode) receive our events |
+| 3.x C | 3.x | | OAuth Client Credentials | Background services connect without a person signing in |
+| 3.x D | 3.x | | Tasks: long-running calls | Work longer than the 15-second deadline, and approvals that wait |
 | Later | — | | Code mode, second implementation, real-LLM benchmark | Proof the protocol carries the claim |
 
 ---
@@ -524,8 +539,146 @@ a removed permission takes to stop an agent, against the cache setting.
   links to it.
 - **Conformance kit:** `npx navwebmcp-conformance <url> --token …` runs the spec's checks
   against any server. The e2e scripts from each day become its first checks.
-- **Package:** extract the registry, `execute()`, the adapters, the polyfill and the
-  result/error types as `@navwebmcp/server`. This repo becomes its first consumer.
+- **Package:** extract the registry, `execute()`, the adapters and the result/error
+  types as `@navwebmcp/server`. This repo becomes its first consumer.
+- **Feature libraries as their own npm packages.** Several features in this repo are
+  useful to any web app, with or without NavWebMcp. Each becomes a package under
+  `packages/` (npm workspaces, versioned with Changesets, ESM with types), and this app
+  consumes it like any other user would.
+
+  **Rule for a package:** it runs without this app's code. Whatever it needs from the host
+  (the signed-in user, a store, Redis, the operation registry) comes through a small
+  interface it declares, and this repo provides the adapter. Each package ships a README,
+  a runnable example, its own tests (moved from `tests/unit`), and a bundle-size budget for
+  anything that runs in the browser. `react`, `zod` and `redis` are peer dependencies.
+
+  **Candidates**, from least to most work. "Couples to" is what the code imports from the
+  rest of the app today, which has to become an interface first.
+
+  | Package | From | What it does | Couples to |
+  |---|---|---|---|
+  | `@navwebmcp/webmcp-polyfill` | `lib/webmcp-polyfill.ts` | `document.modelContext` for browsers without native WebMCP | Nothing |
+  | `@navwebmcp/untrusted` | `lib/untrusted.ts` | `UntrustedText()` for Zod: mark people's free text, wrap it as `{ untrusted }` for agents | Nothing (Zod) |
+  | `@navwebmcp/search` | `lib/search/rank.ts` | Small BM25 ranker over named fields, with "matched on" per hit | Nothing |
+  | **`@navwebmcp/bug-reporter`** | `lib/bugreport/`, `components/bugreport/`, `app/api/bug-report` | The in-app "Report a bug": console and network ring buffers from page load, element inspector, screenshot and annotation, video, session replay, recorded steps to reproduce, and sinks (store, Jira, chat) | The app context (`useBridge`), the upload token (`lib/auth-tokens`), shared state and Redis |
+  | `@navwebmcp/feature-intros` | `lib/feature-intros/`, `components/FeatureIntro/` | Spotlight tours per tab, versioned so a changed feature is shown again, and a "What's new" list | Roles (`lib/auth`), Redis for "seen" |
+  | `@navwebmcp/ui-components` | `lib/ui-components/`, `lib/ui-relay/` | Agent-operable UI components: state, a `stateSchema` and actions per component, and the relay that lets a remote agent operate the user's open tab | `lib/result`, `lib/schema`, Redis |
+  | `@navwebmcp/audit` | `lib/audit/` | Tamper-evident, hash-chained audit trail with redaction, retention and sinks | `Actor` and `CallMeta` (`lib/operations/types`), Redis |
+  | `@navwebmcp/credits` | `lib/credits/` | Credit-based flow control: admission, ledgers, backpressure, hints, the request gate | `execute()` and operation types, the shared-state mutex, Redis |
+  | `@navwebmcp/telemetry` | `lib/telemetry/` | Usage metrics (human vs agent, latency, error rates) and OTLP export | Management sessions, operation types, Redis |
+
+  Not candidates: `lib/shared-state/` (it knows this app's stores) and the domain modules
+  (reservations, CRM, front office, finance). The Redis client with its timeouts and
+  cooldown (`lib/shared-state/redis.ts`), which most packages use, is passed in rather than
+  packaged.
+
+  **Order:** the three with no coupling first, to set up the workspace, build and publish
+  pipeline. Then the bug reporter, split in two: a browser part (capture and the React UI)
+  and a server part (the route handler and sinks). Then intros and UI components. Audit,
+  credits and telemetry come last, once `@navwebmcp/server` defines the operation and actor
+  types they depend on.
+
+  **Done when:** each package installs into an empty Next.js app and works from its
+  README; this repo's tests, e2e and bench pass unchanged on the packaged code; and
+  `npm pack --dry-run` shows only the intended files.
+
+## 3.x: MCP extensions we don't support yet
+
+Four official extensions from the [client matrix](https://modelcontextprotocol.io/extensions/client-matrix)
+that 2.x doesn't cover. Planned for the 3.x line, after Days 9–10, so they're built on the
+spec and the package. Each is additive and opt-in (the client declares the extension in
+its per-request capabilities), so after 3.0.0 each can ship as a 3.x MINOR. The 3.0.0
+release itself also carries the breaking defaults parked in 2.x: wrapping people's free
+text as `{ untrusted }` by default, and requiring confirmation tokens by default.
+
+Re-read each extension's spec at the start of its day: they change faster than the core.
+
+### 3.x A: MCP Apps (`io.modelcontextprotocol/ui`)
+
+**Today:** our `ui_*` operations drive the app's own page in the user's browser tab.
+Nothing renders inside the conversation; the agent describes results in text.
+
+**Design**
+- A few operations get a view: their tool description carries `_meta.ui.resourceUri`,
+  pointing to a `ui://` resource, an HTML page served through `resources/read`.
+  Candidates: availability (pick a slot), a booking confirmation card, a reservation list,
+  and the confirmation preview of a destructive call (the user approves in the view).
+- The view runs in the host's sandboxed iframe and talks to it over the Apps postMessage
+  JSON-RPC dialect (`ui/initialize`, `tools/call`, …). Every tool call it makes goes
+  through the host and then `execute()`, so RBAC, token scopes, credits, confirmation and
+  audit apply as for any other call. The view gets no session cookie and no token.
+- `_meta.ui.csp` lists no external origins: views are self-contained bundles.
+- Hosts without Apps support get the same text and `structuredContent` as today.
+
+**Tests:** each view's resource is served and matches its tool; a call from a view is
+audited like any other; a scoped token's view can't reach past the scope. Manual check in
+Claude Desktop.
+
+### 3.x B: Events push and webhook delivery
+
+**Today:** poll only (`events/poll`, 2.9.0); `events/stream` and `events/subscribe`
+answer `-32601`, and no listed host polls.
+
+**Design**
+- **Webhook (`events/subscribe`):** the client registers an `https` callback URL under a
+  renewable TTL. The server verifies the endpoint before delivering, validates
+  destination IPs (no private ranges, against SSRF), and signs every delivery with
+  Standard Webhooks HMAC signatures. Delivery runs from a queue with retries and backoff,
+  not inside the request that wrote (serverless). Ordering is best-effort; `timestamp`
+  orders. A subscription is re-authorised on every delivery and dropped when its token or
+  client is revoked, or its scope no longer allows the event type.
+- **Push (`events/stream`):** the client holds a request open and gets events as
+  notifications. On serverless a stream can't outlive the function (60 s), so the server
+  ends it before then with a cursor and the client resumes; on a long-running deployment
+  it can stay open. `maxSubscriptions` and the credit gate bound how many are held.
+- `events/list` lists all three modes per event type once they exist.
+
+**Tests:** webhook signature, endpoint verification, SSRF refusal, retries and TTL
+expiry; a revoked client's subscriptions stop; push resumes from its cursor after the
+server ends the stream; the existing poll tests unchanged.
+
+### 3.x C: OAuth Client Credentials (`io.modelcontextprotocol/oauth-client-credentials`)
+
+**Today:** every token belongs to a person who signed in. A background service (a
+scheduled job, a CI pipeline, another backend) has no way in without a person's token.
+
+**Design**
+- Builds on Day 8b's authorization server. An admin registers a service client with a
+  Day 8 scope, and its public key for JWT assertions or a generated secret. The client
+  calls `POST /token` with `grant_type=client_credentials` and `resource=<MCP URL>`, and
+  gets a short-lived access token for that scope. JWT bearer assertions (RFC 7523) are
+  the recommended method; a client secret is shown once and can be rotated.
+- The principal is the service client, not a user: the audit trail records it as such,
+  `getContext` says so, and operations that only make sense for a person (listing "my"
+  reservations, say) are refused.
+- Advertised in `server/discover`. Re-check SEP-1933 (workload identity federation),
+  which covers the same "no person present" case with platform-issued identities.
+
+**Tests:** both credential methods; a call outside the client's scope refused; a revoked
+service client refused on its next call; the audit trail records the service identity.
+
+### 3.x D: Tasks (`io.modelcontextprotocol/tasks`)
+
+**Today:** every call must finish within 15 seconds (`OP_DEADLINE_MS`); a slow one gets
+`HANDLER_TIMEOUT`. Confirmation waits for the user across two requests, through
+elicitation or a confirmation token.
+
+**Design**
+- For a client that declares the extension, a call the server expects to be long returns
+  a `CreateTaskResult` (`taskId`, status, `ttlMs`, `pollIntervalMs`) instead of blocking.
+  `tasks/get` returns the status and, at the end, the result or error; `tasks/cancel` is
+  cooperative. A client that didn't declare the extension gets today's behaviour.
+- The task is stored before the answer is sent (Redis when configured), and runs after the
+  response (`waitUntil`, or a queue on serverless), keyed like idempotency records so a
+  retry finds the same task.
+- Candidates: large `invoke` batches, `verifyAuditChain` over a long trail, exports, and
+  confirmation itself: a destructive call becomes a task in `input_required`, and the
+  user's answer arrives through `tasks/update`.
+- Credits are reserved when the task is created and settled when it ends.
+
+**Tests:** a long call returns a task and its result later; a client without the
+extension blocks as before; cancel, TTL expiry, and a restarted instance still serving
+`tasks/get`; confirmation through `input_required`.
 
 ## Later (not scheduled yet)
 
@@ -556,3 +709,9 @@ a removed permission takes to stop an agent, against the cache setting.
 9. **Where an IdP user's permissions come from:** answered. A server setting
    (`IDP_PERMISSIONS_SOURCE`); the default is claims in the IdP token. Platforms without
    an IdP keep the built-in users (`AUTH_MODE=local`, the default).
+10. **3.x order:** planned A (MCP Apps, the only one Claude's hosts support), then B
+    (events that ChatGPT and OpenCode can receive), then C, then D. Change it?
+11. **Webhook delivery queue (3.x B):** which queue on Vercel (Vercel Queues, a Redis list
+    drained by a cron, an external service)?
+12. **npm scope and registry:** publish as `@navwebmcp/*` on the public npm registry,
+    or keep the packages private (GitHub Packages) at first?
