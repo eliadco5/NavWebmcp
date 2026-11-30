@@ -1,0 +1,274 @@
+// The NavWebMcp conformance checks (spec/SPEC.md, Appendix B). Each check names
+// the rule it tests; runChecks() runs them in order against a live server and
+// returns one result per check: pass, fail (a MUST), warn (a SHOULD) or skip.
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { loadSchemas } from "./schemas.mjs";
+
+export const MODERN = "2026-07-28";
+
+/** Every check, with its rule and level. Order is run order. */
+export const CHECKS = [
+  ["auth.no-token", "3.2", "MUST"],
+  ["auth.bad-token", "3.3", "MUST"],
+  ["conn.connect", "3.1", "MUST"],
+  ["conn.server-version", "2.2", "MUST"],
+  ["list.always-on", "4.1", "MUST"],
+  ["list.no-business-ops", "4.2", "MUST"],
+  ["cap.schema", "4.3, 5.1.1", "MUST"],
+  ["cap.count", "5.1.1", "MUST"],
+  ["cap.protocol-version", "2.1", "MUST"],
+  ["cap.spec", "2.4", "SHOULD"],
+  ["cap.hash-format", "5.2.1", "MUST"],
+  ["cap.hash-stable", "5.2.2", "MUST"],
+  ["ctx.schema", "4.3, 5.3.1", "MUST"],
+  ["ctx.clock", "5.3.1", "MUST"],
+  ["explore.schema", "4.3, 5.4.1", "MUST"],
+  ["explore.module", "5.4.1", "MUST"],
+  ["search.schema", "4.3, 5.5.1", "MUST"],
+  ["search.exactly-one", "5.5.1", "MUST"],
+  ["describe.schema", "4.3, 5.6.1", "MUST"],
+  ["describe.unknown", "5.6.1", "MUST"],
+  ["invoke.single", "6.1, 7.1", "MUST"],
+  ["invoke.batch", "6.2, 7.1", "MUST"],
+  ["invoke.ref", "6.3", "MUST"],
+  ["invoke.ref-missing", "6.4", "MUST"],
+  ["invoke.ref-forward", "6.5", "MUST"],
+  ["invoke.unknown", "8.5", "SHOULD"],
+  ["invoke.invalid-input", "4.4, 8.4", "MUST"],
+  ["load.roundtrip", "6.6", "MUST"],
+  ["ui.list-schema", "4.3", "MUST"],
+  ["write.dry-run", "9.3.1", "MUST"],
+  ["write.idempotent", "9.1.2", "MUST"],
+  ["list.paging", "10.1.2", "MUST"],
+  ["errors.shape", "8.1", "MUST"],
+  ["errors.retryable", "8.2", "MUST"],
+];
+export const CHECK_IDS = CHECKS.map(([id]) => id);
+
+const ALWAYS_ON = ["getContext", "getCapabilities", "explore", "search", "describe_tool", "invoke", "load_tools", "unload_tools",
+  "ui_list", "ui_get_state", "ui_set_state", "ui_action"];
+
+/**
+ * @param {object} o
+ * @param {string} o.url        the MCP endpoint, e.g. https://host/api/mcp
+ * @param {string} o.token      a bearer token
+ * @param {"modern"|"legacy"} [o.era]
+ * @param {string} [o.writeOp]  a write to use for dryRun and idempotency (never really run without dryRun, except a keyed replay pair)
+ * @param {object} [o.writeArgs]
+ * @param {boolean} [o.allowWrite]  let write.idempotent really run the write (twice, with one key)
+ * @param {string} [o.listOp]   a paged list operation
+ * @param {object} [o.listArgs]
+ * @param {(r: object) => void} [o.onResult]
+ */
+export async function runChecks(o) {
+  const schemas = await loadSchemas();
+  const results = new Map();
+  const level = Object.fromEntries(CHECKS.map(([id, rule, lvl]) => [id, { rule, lvl }]));
+  const record = (id, ok, detail, skip = false) => {
+    if (results.has(id) && results.get(id).status === "fail") return;
+    const { rule, lvl } = level[id];
+    const status = skip ? "skip" : ok ? "pass" : lvl === "SHOULD" ? "warn" : "fail";
+    const r = { id, rule, level: lvl, status, ...(detail !== undefined && { detail: typeof detail === "string" ? detail : JSON.stringify(detail).slice(0, 300) }) };
+    results.set(id, r);
+    o.onResult?.(r);
+  };
+  const errorsSeen = [];
+  const noteErrors = (result) => {
+    if (result && result.success === false && result.error) errorsSeen.push(result.error);
+    if (result && Array.isArray(result.results)) result.results.forEach(noteErrors);
+  };
+
+  // ── 3. Transport and authentication ─────────────────────────────────────
+  const rpc = { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} };
+  const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
+  try {
+    const r = await fetch(o.url, { method: "POST", headers, body: JSON.stringify(rpc) });
+    const www = r.headers.get("www-authenticate") ?? "";
+    record("auth.no-token", r.status === 401, r.status === 401 && !/resource_metadata=/.test(www) ? "401 without resource_metadata (a SHOULD)" : `${r.status} ${www}`);
+    const b = await fetch(o.url, { method: "POST", headers: { ...headers, Authorization: "Bearer not-a-valid-token" }, body: JSON.stringify(rpc) });
+    record("auth.bad-token", b.status === 401, b.status);
+  } catch (e) {
+    record("auth.no-token", false, String(e));
+    record("auth.bad-token", false, String(e));
+  }
+
+  let client;
+  try {
+    const t = new StreamableHTTPClientTransport(new URL(o.url), { requestInit: { headers: { Authorization: `Bearer ${o.token}` } } });
+    client = new Client({ name: "navwebmcp-conformance", version: "2.14.0" }, o.era === "legacy" ? {} : { versionNegotiation: { mode: { pin: MODERN } } });
+    await client.connect(t);
+    record("conn.connect", true, client.getNegotiatedProtocolVersion?.());
+  } catch (e) {
+    record("conn.connect", false, String(e));
+    for (const id of CHECK_IDS) if (!results.has(id)) record(id, false, "not run: could not connect", true);
+    return [...results.values()];
+  }
+
+  /** A native call's data (structuredContent, else the text block). */
+  const native = async (name, args = {}) => {
+    const r = await client.callTool({ name, arguments: args });
+    const parsed = r.structuredContent ?? (() => { try { return JSON.parse(r.content?.[0]?.text ?? "null"); } catch { return null; } })();
+    return { isError: Boolean(r.isError), data: parsed };
+  };
+  /** invoke(...)'s Result. On MCP (spec 7.3) a success is the data (structuredContent
+   *  and the text block), a failure is isError with the error object as text. */
+  const invoke = async (args) => {
+    const r = await client.callTool({ name: "invoke", arguments: args });
+    let body = null;
+    try { body = JSON.parse(r.content?.[0]?.text ?? "null"); } catch { /* not JSON */ }
+    const meta = r._meta ?? {};
+    const extra = { ...(meta["navwebmcp/credits"] && { credits: meta["navwebmcp/credits"] }) };
+    const result = r.isError
+      ? { success: false, error: body, ...extra }
+      : { success: true, data: r.structuredContent ?? body, ...extra, ...(meta["navwebmcp/idempotency"] && { idempotency: meta["navwebmcp/idempotency"] }) };
+    noteErrors(result);
+    if (result.success && Array.isArray(result.data?.results)) noteErrors(result.data);
+    return result;
+  };
+  const valid = (file, data) => {
+    const v = schemas.validator(file);
+    return v(data) ? null : v.errors.slice(0, 3).map((e) => `${e.instancePath || "/"} ${e.message}`).join("; ");
+  };
+
+  // ── 4. The always-on operations ─────────────────────────────────────────
+  const { tools } = await client.listTools();
+  const names = tools.map((t) => t.name);
+  const missing = ALWAYS_ON.filter((n) => !names.includes(n));
+  record("list.always-on", missing.length === 0, missing.length ? { missing } : `${names.length} tools`);
+
+  // ── 5. Preflight and discovery ──────────────────────────────────────────
+  const cap = await native("getCapabilities");
+  const capErr = cap.isError ? "isError" : valid("operations/getCapabilities.output.schema.json", cap.data);
+  record("cap.schema", !capErr, capErr ?? undefined);
+  const capTools = Array.isArray(cap.data?.tools) ? cap.data.tools : [];
+  record("cap.count", cap.data?.count === capTools.length, { count: cap.data?.count, tools: capTools.length });
+  const pv = String(cap.data?.protocolVersion ?? "");
+  record("cap.protocol-version", /^\d+\.\d+\.\d+$/.test(pv), pv);
+  record("conn.server-version", client.getServerVersion()?.version === pv, { serverInfo: client.getServerVersion()?.version, protocolVersion: pv });
+  record("cap.spec", typeof cap.data?.spec?.version === "string" && typeof cap.data?.spec?.path === "string", cap.data?.spec);
+  record("cap.hash-format", /^[0-9a-f]{8}$/.test(String(cap.data?.capabilityHash ?? "")), cap.data?.capabilityHash);
+  const cap2 = await native("getCapabilities");
+  record("cap.hash-stable", cap2.data?.capabilityHash === cap.data?.capabilityHash, [cap.data?.capabilityHash, cap2.data?.capabilityHash]);
+  const business = capTools.map((t) => t.name).filter((n) => !ALWAYS_ON.includes(n));
+  const firstOp = business[0];
+  // A reused token may have tools loaded from before (they persist per token): those may be listed.
+  const preloaded = (await native("unload_tools", { names: ["zz-navwebmcp-conformance-none"] })).data?.loaded ?? [];
+  const leaked = names.filter((n) => business.includes(n) && !preloaded.includes(n));
+  record("list.no-business-ops", leaked.length === 0, leaked.length ? { leaked } : undefined);
+
+  const ctx = await native("getContext");
+  const ctxErr = ctx.isError ? "isError" : valid("operations/getContext.output.schema.json", ctx.data);
+  record("ctx.schema", !ctxErr, ctxErr ?? undefined);
+  record("ctx.clock", /^\d{4}-\d{2}-\d{2}$/.test(ctx.data?.today ?? "") && !Number.isNaN(Date.parse(ctx.data?.now ?? "")) && typeof ctx.data?.timezone === "string",
+    { now: ctx.data?.now, today: ctx.data?.today, timezone: ctx.data?.timezone });
+
+  const ex = await native("explore");
+  const exErr = ex.isError ? "isError" : valid("operations/explore.output.schema.json", ex.data);
+  record("explore.schema", !exErr, exErr ?? undefined);
+  const firstModule = ex.data?.modules?.[0]?.path;
+  if (firstModule) {
+    const sub = await native("explore", { path: firstModule });
+    const subErr = sub.isError ? "isError" : valid("operations/explore.output.schema.json", sub.data);
+    record("explore.module", !subErr, subErr ?? firstModule);
+  } else record("explore.module", false, "explore() listed no modules", !capTools.length);
+
+  const word = firstOp ? firstOp.replace(/([a-z])([A-Z])/g, "$1 $2").split(/[\s_]/)[0] : "get";
+  const s = await native("search", { query: word });
+  const sErr = s.isError ? "isError" : valid("operations/search.output.schema.json", s.data);
+  record("search.schema", !sErr, sErr ?? undefined);
+  const both = await invoke({ name: "search", args: { query: word, pattern: "*" } });
+  record("search.exactly-one", both?.success === false && both.error?.code === "INVALID_INPUT", both?.error?.code);
+
+  const dname = firstOp ?? "getContext";
+  const d = await native("describe_tool", { name: [dname] });
+  const dErr = d.isError ? "isError" : valid("operations/describe_tool.output.schema.json", d.data);
+  const dTool = d.data?.tools?.[0];
+  record("describe.schema", !dErr && typeof dTool?.inputSchema === "object" && typeof dTool?.outputSchema === "object", dErr ?? dname);
+  const du = await native("describe_tool", { name: ["zzNoSuchOperation"] });
+  record("describe.unknown", du.data?.tools?.[0]?.error === "UNKNOWN_TOOL", du.data?.tools?.[0]);
+
+  // ── 6–8. Invocation, the Result envelope, errors ────────────────────────
+  const single = await invoke({ name: "getContext", args: {} });
+  const singleErr = valid("result.schema.json", single);
+  // Exactly the operation's own data: no second envelope inside it.
+  record("invoke.single", !singleErr && single?.success === true && single.data?.today !== undefined && !("success" in (single.data ?? {})), singleErr ?? single);
+  const batchRes = await invoke({ calls: [{ name: "getContext", args: {} }, { name: "getCapabilities", args: {} }] });
+  const batch = batchRes.data;
+  const batchErr = batchRes.success ? valid("batch-result.schema.json", batch) : "the batch failed";
+  record("invoke.batch", !batchErr && batch.results?.length === 2 && batch.results[0].data?.today !== undefined && batch.results[1].data?.capabilityHash !== undefined, batchErr ?? undefined);
+  const ref = (await invoke({ calls: [{ name: "getContext", args: {} }, { name: "describe_tool", args: { name: { $ref: "0.data.role" } } }] })).data;
+  // getContext's role is a string; describe_tool answers per name (an UNKNOWN_TOOL entry for a role name is fine): what matters is that the value arrived.
+  record("invoke.ref", ref?.results?.[1]?.success === true && ref.results[1].data?.name === ref.results[0].data?.role, ref?.results?.[1]);
+  const refMissing = (await invoke({ calls: [{ name: "getContext", args: {} }, { name: "describe_tool", args: { name: { $ref: "0.data.noSuchField.deeper" } } }] })).data;
+  record("invoke.ref-missing", refMissing?.results?.[1]?.success === false && refMissing.results[1].error?.code === "DEPENDENCY_FAILED", refMissing?.results?.[1]?.error?.code);
+  const refFwd = await invoke({ calls: [{ name: "describe_tool", args: { name: { $ref: "1.data.tools[0].name" } } }, { name: "getCapabilities", args: {} }] });
+  const fwdCode = refFwd?.success === false ? refFwd.error?.code : refFwd?.data?.results?.map((x) => x.error?.code);
+  record("invoke.ref-forward", refFwd?.success === false && refFwd.error?.code === "INVALID_INPUT", fwdCode);
+  const typo = firstOp ? firstOp.slice(0, -1) : "getContxt";
+  const unk = await invoke({ name: typo, args: {} });
+  record("invoke.unknown", unk?.success === false && unk.error?.code === "UNKNOWN_TOOL" && (!firstOp || unk.error.suggestions?.includes(firstOp)),
+    unk?.error && { code: unk.error.code, suggestions: unk.error.suggestions });
+  const bad = await invoke({ name: "getContext", args: { notAField: 1 } });
+  record("invoke.invalid-input", bad?.success === false && bad.error?.code === "INVALID_INPUT" && Array.isArray(bad.error.details) && bad.error.details.length > 0, bad?.error);
+
+  if (firstOp) {
+    const l = await native("load_tools", { names: [firstOp] });
+    const listed = (await client.listTools()).tools.map((t) => t.name);
+    const u = await native("unload_tools", { names: [firstOp] });
+    const after = (await client.listTools()).tools.map((t) => t.name);
+    record("load.roundtrip", l.data?.loaded?.includes(firstOp) && listed.includes(firstOp) && !u.data?.loaded?.includes(firstOp) && !after.includes(firstOp),
+      { loaded: l.data?.loaded, stillLoaded: u.data?.loaded });
+  } else record("load.roundtrip", true, "no business operation to load", true);
+
+  const ui = await native("ui_list");
+  if (ui.isError) {
+    // No browser tab attached: a structured error is the right answer.
+    const e = ui.data?.error ?? ui.data;
+    const eErr = valid("error.schema.json", e);
+    record("ui.list-schema", !eErr, eErr ?? `error ${e?.code} (no tab attached)`);
+    if (e && typeof e === "object") errorsSeen.push(e);
+  } else {
+    const uErr = valid("operations/ui_list.output.schema.json", ui.data);
+    record("ui.list-schema", !uErr, uErr ?? undefined);
+  }
+
+  // ── 9. Writes (opt-in) ──────────────────────────────────────────────────
+  if (o.writeOp) {
+    const dry = await invoke({ name: o.writeOp, args: { ...(o.writeArgs ?? {}), dryRun: true } });
+    record("write.dry-run", dry?.success === true && dry.data?.dryRun === true && typeof dry.data?.preview?.summary === "string", dry?.success ? dry.data : dry?.error);
+    const desc = (await native("describe_tool", { name: [o.writeOp] })).data?.tools?.[0];
+    if (desc?.idempotent && o.allowWrite) {
+      const key = `conformance-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const a = await invoke({ name: o.writeOp, args: { ...(o.writeArgs ?? {}), idempotencyKey: key } });
+      const b = await invoke({ name: o.writeOp, args: { ...(o.writeArgs ?? {}), idempotencyKey: key } });
+      record("write.idempotent", a?.success === true && b?.success === true && b.idempotency?.replayed === true && JSON.stringify(a.data) === JSON.stringify(b.data),
+        { first: a?.success ? "ok" : a?.error?.code, replay: b?.idempotency });
+    } else record("write.idempotent", true, desc?.idempotent ? "needs --allow-write (it really writes, once)" : `${o.writeOp} isn't marked idempotent`, true);
+  } else {
+    record("write.dry-run", true, "needs --write-op", true);
+    record("write.idempotent", true, "needs --write-op", true);
+  }
+
+  // ── 10. Paging (opt-in) ─────────────────────────────────────────────────
+  if (o.listOp) {
+    const p1 = await invoke({ name: o.listOp, args: { ...(o.listArgs ?? {}), limit: 1 } });
+    const items = (d) => Object.values(d ?? {}).find(Array.isArray) ?? [];
+    if (p1?.success && p1.data?.nextCursor) {
+      const p2 = await invoke({ name: o.listOp, args: { ...(o.listArgs ?? {}), cursor: p1.data.nextCursor } });
+      const tampered = await invoke({ name: o.listOp, args: { ...(o.listArgs ?? {}), cursor: p1.data.nextCursor.slice(0, -2) + "xx" } });
+      record("list.paging", items(p1.data).length === 1 && p2?.success === true && JSON.stringify(items(p2.data)[0]) !== JSON.stringify(items(p1.data)[0])
+        && tampered?.success === false && tampered.error?.code === "INVALID_INPUT" && tampered.error.details?.[0]?.path === "cursor",
+        { p2: p2?.success, tampered: tampered?.error?.code });
+    } else record("list.paging", p1?.success === true && items(p1.data).length <= 1, p1?.success ? "one page only: nothing to continue" : p1?.error);
+  } else record("list.paging", true, "needs --list-op", true);
+
+  // ── 8. Every error seen during the run ──────────────────────────────────
+  const shapeBad = errorsSeen.map((e) => [e?.code, valid("error.schema.json", e)]).filter(([, err]) => err);
+  record("errors.shape", shapeBad.length === 0, shapeBad.length ? shapeBad.slice(0, 3) : `${errorsSeen.length} errors checked`);
+  const codes = schemas.errorCodes;
+  const wrongRetry = errorsSeen.filter((e) => codes[e?.code] && e.code !== "HANDLER_TIMEOUT" && e.retryable !== codes[e.code].retryable).map((e) => e.code);
+  record("errors.retryable", wrongRetry.length === 0, wrongRetry.length ? { wrongRetry } : undefined);
+
+  await client.close?.().catch?.(() => {});
+  return CHECK_IDS.map((id) => results.get(id)).filter(Boolean);
+}

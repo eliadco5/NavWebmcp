@@ -1,0 +1,60 @@
+#!/usr/bin/env node
+// navwebmcp-conformance — check a running NavWebMcp server against the spec.
+//
+//   npx navwebmcp-conformance <url> --token <bearer> [options]
+//
+//   <url>                 the server's origin or its MCP endpoint (…/api/mcp is assumed for an origin)
+//   --token <t>           a bearer token (or NAVWEBMCP_TOKEN)
+//   --era modern|legacy   MCP generation to speak (default modern, 2026-07-28)
+//   --write-op <name>     a write for the dryRun check (never really written)
+//   --write-args <json>   its arguments
+//   --allow-write         also run the idempotency check, which really runs that write once
+//   --list-op <name>      a paged list operation for the paging check
+//   --list-args <json>    its arguments
+//   --json                print the results as JSON
+//
+// Exit code: 0 when every MUST passes (SHOULDs only warn), 1 otherwise, 2 on usage errors.
+import { CHECKS, runChecks } from "../src/checks.mjs";
+
+const args = process.argv.slice(2);
+const opt = (name) => {
+  const i = args.indexOf(`--${name}`);
+  if (i >= 0) return args[i + 1];
+  const eq = args.find((a) => a.startsWith(`--${name}=`));
+  return eq?.slice(name.length + 3);
+};
+const flag = (name) => args.includes(`--${name}`);
+const json = (name) => {
+  const v = opt(name);
+  if (!v) return undefined;
+  try { return JSON.parse(v); } catch { console.error(`--${name} is not JSON`); process.exit(2); }
+};
+
+const FLAGS = new Set(["--allow-write", "--json", "--help"]);
+const positional = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i].startsWith("--")) { if (!FLAGS.has(args[i]) && !args[i].includes("=")) i++; continue; }
+  positional.push(args[i]);
+}
+const target = positional[0];
+const token = opt("token") ?? process.env.NAVWEBMCP_TOKEN;
+if (!target || !token || flag("help")) {
+  console.error("usage: navwebmcp-conformance <url> --token <bearer> [--era modern|legacy] [--write-op name --write-args json [--allow-write]] [--list-op name --list-args json] [--json]");
+  process.exit(2);
+}
+const url = /\/mcp\/?$/.test(new URL(target).pathname) ? target : `${target.replace(/\/$/, "")}/api/mcp`;
+const asJson = flag("json");
+const mark = { pass: "ok  ", fail: "FAIL", warn: "warn", skip: "skip" };
+
+if (!asJson) console.log(`NavWebMcp conformance: ${url} (${opt("era") ?? "modern"} era, ${CHECKS.length} checks)`);
+const results = await runChecks({
+  url, token, era: opt("era") === "legacy" ? "legacy" : "modern",
+  writeOp: opt("write-op"), writeArgs: json("write-args"), allowWrite: flag("allow-write"),
+  listOp: opt("list-op"), listArgs: json("list-args"),
+  onResult: asJson ? undefined : (r) => console.log(`  ${mark[r.status]} ${r.id.padEnd(22)} §${r.rule.padEnd(11)}${r.detail && r.status !== "pass" ? ` ${r.detail}` : ""}`),
+});
+const count = (s) => results.filter((r) => r.status === s).length;
+const summary = { pass: count("pass"), fail: count("fail"), warn: count("warn"), skip: count("skip") };
+if (asJson) console.log(JSON.stringify({ url, summary, results }, null, 2));
+else console.log(`\n${summary.pass} passed, ${summary.fail} failed, ${summary.warn} warnings, ${summary.skip} skipped`);
+process.exit(summary.fail ? 1 : 0);

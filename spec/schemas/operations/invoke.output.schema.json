@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:navwebmcp:spec:2.14.0:operations/invoke.output",
+  "title": "invoke output (the success data)",
+  "type": "object",
+  "properties": {
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": {}
+      },
+      "description": "Batch form: one { success, data | error } per call, in request order. (A single call relays the called op's own data, which may have its own `results`.)"
+    }
+  },
+  "additionalProperties": true
+}

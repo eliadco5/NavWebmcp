@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:navwebmcp:spec:2.14.0:operations/ui_list.input",
+  "title": "ui_list input",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "table",
+        "tabs"
+      ],
+      "description": "Only this kind"
+    },
+    "tabId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "A browser tab from ui_list; omit for the one in view"
+    }
+  },
+  "additionalProperties": false
+}

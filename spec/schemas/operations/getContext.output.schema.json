@@ -1,0 +1,160 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:navwebmcp:spec:2.14.0:operations/getContext.output",
+  "title": "getContext output (the success data)",
+  "type": "object",
+  "properties": {
+    "page": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The UI page the user is on; null when the server cannot know it (MCP, API calls)"
+    },
+    "authenticated": {
+      "type": "boolean"
+    },
+    "locale": {
+      "type": "string",
+      "description": "BCP 47 locale for user-facing text"
+    },
+    "user": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "displayName": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "displayName"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "role": {
+      "type": "string",
+      "enum": [
+        "customer",
+        "support",
+        "admin"
+      ],
+      "description": "The caller's role; it decides which operations are visible"
+    },
+    "now": {
+      "type": "string",
+      "description": "Current platform time, ISO 8601 in UTC"
+    },
+    "today": {
+      "type": "string",
+      "description": "Current platform date, YYYY-MM-DD in `timezone`"
+    },
+    "timezone": {
+      "type": "string",
+      "description": "IANA timezone that every date and time on this platform is in"
+    },
+    "credits": {
+      "type": "object",
+      "properties": {
+        "balance": {
+          "type": "number",
+          "description": "Credits available now"
+        },
+        "window": {
+          "type": "number",
+          "description": "Most credits you may hold right now"
+        },
+        "maxWindow": {
+          "type": "number",
+          "description": "The window grows up to this while your calls stay quick and cheap"
+        },
+        "refillPerSec": {
+          "type": "number",
+          "description": "Credits that trickle back per second"
+        },
+        "frozen": {
+          "type": "boolean",
+          "description": "An administrator has paused this caller"
+        }
+      },
+      "required": [
+        "balance",
+        "window",
+        "maxWindow",
+        "refillPerSec",
+        "frozen"
+      ],
+      "additionalProperties": false,
+      "description": "Absent when calls aren't metered. If a result carries credits.hint, follow it."
+    },
+    "signIn": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "const": "idp"
+        },
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "oidc",
+            "saml",
+            "id-jag"
+          ]
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The organisation's groups in force for this call"
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Operations granted beyond the role"
+        },
+        "denies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Operations taken away from the role"
+        }
+      },
+      "required": [
+        "mode",
+        "protocol",
+        "issuer",
+        "groups"
+      ],
+      "additionalProperties": false,
+      "description": "Present when the user signed in through the organisation's IdP (2.11.0)"
+    }
+  },
+  "required": [
+    "page",
+    "authenticated",
+    "locale",
+    "user",
+    "role",
+    "now",
+    "today",
+    "timezone"
+  ],
+  "additionalProperties": false
+}

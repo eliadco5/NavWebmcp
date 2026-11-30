@@ -1,0 +1,194 @@
+# NavWebMcp specification
+
+**Version 2.14.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+
+Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
+
+[`navwebmcp-conformance`](../packages/conformance/README.md) checks a running server against this document: `npx navwebmcp-conformance <url> --token <bearer>`. Each rule below that it checks names the check, as **Check:** `id`.
+
+## 1. Conventions
+
+- **1.1** The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as in RFC 2119 and RFC 8174, when in capitals.
+- **1.2** A **server** exposes one registry of **operations**. An operation has a name, an input schema, an output schema, a `permission` (`read` or `write`) and the `roles` that may call it.
+- **1.3** The **always-on operations** are the twelve in § 4. Every other operation is a **business operation**.
+- **1.4** A **surface** is a way to reach the registry: MCP Streamable HTTP (§ 3), and optionally the in-page WebMCP `document.modelContext` (§ 13).
+- **1.5** **Conformance.** A server conforms to this version when it meets every MUST in §§ 2–10 for the features it implements. §§ 3–8 are required of every server; §§ 9–12 apply to the optional features each one names, and a server that implements one of them MUST implement it as written. The conformance kit fails a server on a broken MUST and warns on a broken SHOULD.
+
+## 2. Versioning
+
+- **2.1** A server MUST report `protocolVersion`, the semver of the NavWebMcp version it implements, in `getCapabilities` (§ 5.1). For this document it is `2.x`, x ≥ 14 to claim this version. **Check:** `cap.protocol-version`
+- **2.2** On MCP, `serverInfo.version` MUST equal `protocolVersion`. **Check:** `conn.server-version`
+- **2.3** A MINOR bump MUST only add: new optional fields, new operations, new optional features. Removing or changing the meaning of a field, an error code or an always-on operation's signature MUST be a MAJOR bump.
+- **2.4** `getCapabilities` SHOULD return `spec: { version, path }`, the version of this specification the server conforms to and where on its origin it serves it (≥ 2.14.0). **Check:** `cap.spec`
+- **2.5** `protocolVersion` is independent of the server's own build version and of `capabilityHash` (§ 5.2).
+
+## 3. Transport and authentication
+
+- **3.1** The MCP surface MUST be MCP Streamable HTTP. A server SHOULD speak the 2026-07-28 MCP revision (stateless, `server/discover`) and MAY also serve 2025-era clients that open with `initialize`. **Check:** `conn.connect`
+- **3.2** A request without credentials MUST be answered HTTP 401. It SHOULD carry `WWW-Authenticate: Bearer resource_metadata="<url>"` naming the RFC 9728 protected resource metadata. **Check:** `auth.no-token`
+- **3.3** A request with a token the server doesn't accept (malformed, expired, revoked, or for another audience) MUST be answered HTTP 401. **Check:** `auth.bad-token`
+- **3.4** Tokens SHOULD be audience-bound to the MCP endpoint (RFC 8707) and SHOULD expire.
+- **3.5** The server's agent instructions (MCP `instructions`) SHOULD tell the agent to call `getContext` and `getCapabilities` first, to gather every missing parameter before asking the user, and to ask once.
+
+## 4. The always-on operations
+
+- **4.1** These twelve operations MUST exist, MUST be callable by every authenticated caller, and MUST be listed in MCP `tools/list` on connect, before anything is loaded: **Check:** `list.always-on`
+
+  | Operation | Group | Input / output schema |
+  |---|---|---|
+  | `getContext` | Preflight | [`operations/getContext.*`](schemas/operations/) |
+  | `getCapabilities` | Preflight | [`operations/getCapabilities.*`](schemas/operations/) |
+  | `explore` | Discovery | [`operations/explore.*`](schemas/operations/) |
+  | `search` | Discovery | [`operations/search.*`](schemas/operations/) |
+  | `describe_tool` | Discovery | [`operations/describe_tool.*`](schemas/operations/) |
+  | `invoke` | Execution | [`operations/invoke.*`](schemas/operations/) |
+  | `load_tools` | Session | [`operations/load_tools.*`](schemas/operations/) |
+  | `unload_tools` | Session | [`operations/unload_tools.*`](schemas/operations/) |
+  | `ui_list` | UI | [`operations/ui_list.*`](schemas/operations/) |
+  | `ui_get_state` | UI | [`operations/ui_get_state.*`](schemas/operations/) |
+  | `ui_set_state` | UI | [`operations/ui_set_state.*`](schemas/operations/) |
+  | `ui_action` | UI | [`operations/ui_action.*`](schemas/operations/) |
+
+- **4.2** On connect, `tools/list` MUST NOT list business operations the caller hasn't loaded (§ 6.6). This is progressive disclosure: the connect cost stays fixed however large the registry is. **Check:** `list.no-business-ops`
+- **4.3** Each always-on operation's input MUST accept what its input schema in `schemas/operations/` accepts, and its output data MUST validate against its output schema. Servers MAY add optional output fields. **Check:** `cap.schema`, `ctx.schema`, `explore.schema`, `search.schema`, `describe.schema`, `ui.list-schema`
+- **4.4** Input objects MUST be strict: an unknown key is `INVALID_INPUT` (§ 8). **Check:** `invoke.invalid-input`
+
+## 5. Preflight and discovery
+
+### 5.1 `getCapabilities`
+- **5.1.1** It MUST return `protocolVersion`, `capabilityHash`, `count` and `tools`, one entry per operation the caller may call, each with `name`, `title`, `permission`, `roles`, `requiresConfirmation` and `credits`. `count` MUST equal the number of entries. **Check:** `cap.schema`, `cap.count`
+- **5.1.2** It MUST list only what the caller may call: by role, by per-operation grants and denies, and by the token's scope (§ 11), the always-on operations included.
+- **5.1.3** A write that accepts `idempotencyKey` (§ 9.1) MUST be marked `idempotent: true`.
+
+### 5.2 `capabilityHash`
+- **5.2.1** It MUST be 8 lowercase hex characters. **Check:** `cap.hash-format`
+- **5.2.2** It MUST be a content hash of the caller's visible operations (their names, input and output schemas, flags and credit cost), so it changes when and only when that set changes. Two calls with the same token and an unchanged registry MUST return the same hash. **Check:** `cap.hash-stable`
+
+### 5.3 `getContext`
+- **5.3.1** It MUST return `authenticated`, `role`, `user`, `locale`, `page`, and the platform clock: `now` (ISO 8601), `today` (`YYYY-MM-DD`) and `timezone` (IANA). Agents resolve relative dates against these, not their own clock. **Check:** `ctx.schema`, `ctx.clock`
+
+### 5.4 `explore`
+- **5.4.1** With no path it MUST return the platform overview: the modules the caller can see. With a module path it MUST return that module's sub-modules and the functions in it the caller may call. **Check:** `explore.schema`, `explore.module`
+- **5.4.2** It SHOULD accept wildcards (`x.*`, `*`) and an array of paths.
+
+### 5.5 `search`
+- **5.5.1** It MUST accept exactly one of `query` (free text, ranked best first) and `pattern` (a glob over `module/path/functionName`; a bare word means `**/*word*`). Both or neither MUST be `INVALID_INPUT`. **Check:** `search.schema`, `search.exactly-one`
+- **5.5.2** Results MUST be scoped like `getCapabilities` (5.1.2).
+
+### 5.6 `describe_tool`
+- **5.6.1** It MUST accept one name or an array of names (the array form answers `{ tools }`). For each name it MUST return the operation's `inputSchema` and `outputSchema` as JSON Schema, its `permission`, `requiresConfirmation` and `credits`, or, per name, an `error` (`UNKNOWN_TOOL` with `suggestions`, or `FORBIDDEN`). **Check:** `describe.schema`, `describe.unknown`
+- **5.6.2** It SHOULD return `sideEffects` for every write, and MAY return `preconditions`, `nextSteps`, `compensatedBy` and, on request, `examples`.
+
+## 6. Invocation
+
+- **6.1** `invoke({ name, args })` MUST return exactly the called operation's Result (§ 7), with no second envelope. **Check:** `invoke.single`
+- **6.2** `invoke({ calls: [...] })` MUST return `{ results }`, one Result per call, in request order. Calls whose operations are parallel-safe MAY run concurrently; the others MUST run in order. **Check:** `invoke.batch`
+- **6.3** **Dependent calls** (≥ 2.2.0). Any argument value MAY be `{ "$ref": "<i>.data.<path>" }`, where `i` is an earlier call's index and `<path>` uses keys and `[n]` indexes only. The call MUST wait for call `i` and receive the referenced value. **Check:** `invoke.ref`
+- **6.4** If call `i` failed or the path doesn't resolve, the dependent call MUST NOT run and MUST fail with `DEPENDENCY_FAILED`. **Check:** `invoke.ref-missing`
+- **6.5** A `$ref` that doesn't parse, or points at the same or a later call, MUST fail the whole batch with `INVALID_INPUT` before anything runs. **Check:** `invoke.ref-forward`
+- **6.6** `load_tools([names])` MUST make those operations native MCP tools for this caller and return the loaded set as `loaded`; `unload_tools([names])` MUST remove them and return what is still loaded. **Check:** `load.roundtrip`
+- **6.7** Invoking an operation by any route (`invoke`, a loaded native tool, a composite) MUST apply the same checks: role, scope, input validation, confirmation, credits.
+- **6.8** A request MUST NOT nest more than 3 levels or run more than 200 operations; past either it MUST fail with `FANOUT_LIMIT`.
+
+## 7. The Result envelope
+
+- **7.1** Every operation MUST return a Result: `{ success: true, data }` or `{ success: false, error }`. Schema: [`result.schema.json`](schemas/result.schema.json); a batch: [`batch-result.schema.json`](schemas/batch-result.schema.json). **Check:** `invoke.single`, `invoke.batch`
+- **7.2** A Result MAY carry `credits` (§ 12) and, on a replayed write, `idempotency: { key, replayed: true }` (§ 9.1).
+- **7.3** On MCP, a Result maps onto the tool result. A success carries `data` as the text block (JSON) and as `structuredContent`; a failure sets `isError: true` and carries the error object as the text block. `credits` and `idempotency` travel in `_meta["navwebmcp/credits"]` and `_meta["navwebmcp/idempotency"]`; a credit hint or a replay MAY also add a short text block after the first. `invoke` follows the same mapping, so a single `invoke` is indistinguishable from calling the operation natively, and a batch's data is `{ results }` with full Results inside. **Check:** `invoke.single`
+
+## 8. Errors
+
+- **8.1** Every error MUST have `code`, `message` and `retryable`, on every surface. It MAY have `details` (`[{ path, message }]`), `hint`, `suggestions`, `requestId`, `callId` and `confirmation`. Schema: [`error.schema.json`](schemas/error.schema.json). **Check:** `errors.shape`
+- **8.2** The protocol codes and their `retryable` value are in [`error-codes.json`](schemas/error-codes.json). A server MUST use those codes for those meanings and MUST set `retryable` as listed, with one exception: `HANDLER_TIMEOUT` is retryable when the call carried an `idempotencyKey`. **Check:** `errors.retryable`
+- **8.3** Operations MAY add domain codes (`NO_AVAILABILITY`, …). A domain code MUST NOT reuse a protocol code's name and SHOULD default to `retryable: false`.
+- **8.4** `INVALID_INPUT` MUST list each bad field in `details`, `path` dot-joined (`""` for the root). **Check:** `invoke.invalid-input`
+- **8.5** `UNKNOWN_TOOL` SHOULD carry did-you-mean `suggestions`, drawn only from operations the caller may call. **Check:** `invoke.unknown`
+- **8.6** A refusal by role or by token scope MUST be `FORBIDDEN`; by scope, `details[0].path` MUST start with `scope`.
+
+## 9. Writes
+
+### 9.1 Idempotency keys (optional feature, ≥ 2.1.0)
+- **9.1.1** A server that implements it MUST accept an optional `idempotencyKey` (1–128 characters) on every write it marks `idempotent: true`.
+- **9.1.2** The same key with the same arguments within the retention period (24 hours by default) MUST return the first Result with `idempotency: { key, replayed: true }` and MUST NOT write again. **Check:** `write.idempotent` (needs `--write-op`)
+- **9.1.3** The same key with other arguments MUST be `IDEMPOTENCY_CONFLICT`; a call still running under it MUST be `IDEMPOTENCY_IN_PROGRESS`. A failed call MUST free its key.
+- **9.1.4** On a multi-instance deployment two instances MUST NOT both run the same key.
+
+### 9.2 Confirmation (≥ 2.6.0)
+- **9.2.1** An operation with `requiresConfirmation: true` MUST NOT run without approval. Without it, the call MUST fail with `CONFIRMATION_REQUIRED` carrying `confirmation: { preview: { summary, data? }, token, expiresAt }`.
+- **9.2.2** The token MUST approve exactly one call: this caller, this operation, these arguments, once, before `expiresAt`. A token that doesn't match MUST be `CONFIRMATION_STALE`, with a new preview and token.
+- **9.2.3** The preview MUST be computed without writing. If the action is impossible, that failure MUST be the answer instead of a confirmation.
+- **9.2.4** Where the MCP client declares `elicitation`, the server MAY ask the user itself; a refusal MUST be `CONFIRMATION_DENIED`.
+
+### 9.3 `dryRun` (≥ 2.6.0)
+- **9.3.1** Every server-side write MUST accept `dryRun: true`: the same checks as a real call, then only the preview, returning `{ dryRun: true, preview, confirmation? }`. Nothing is written and no idempotency key is claimed. **Check:** `write.dry-run` (needs `--write-op`)
+
+## 10. Lists and output options
+
+### 10.1 Paging and field selection (optional feature, ≥ 2.7.0)
+- **10.1.1** A paged list operation MUST return the full list when called without `limit`, `cursor` and `fields`.
+- **10.1.2** With `limit` (1–200) it MUST return at most that many items and, when there are more, `nextCursor`. A `cursor` MUST continue right after the last item returned, and MUST be refused with `INVALID_INPUT` (`details[0].path: "cursor"`) when tampered with or sent with other filters. **Check:** `list.paging` (needs `--list-op`)
+- **10.1.3** `fields` MUST keep only those item properties plus the id; an unknown name MUST be `INVALID_INPUT`.
+
+### 10.2 Compact text (optional feature, ≥ 2.3.0)
+- **10.2.1** `?format=compact`, the `X-NavWebMcp-Format: compact` header (which wins), or `_meta["navwebmcp/format"]` MUST change only the text block's whitespace.
+
+### 10.3 People's free text (optional feature, ≥ 2.9.0)
+- **10.3.1** Output fields holding free text a person wrote SHOULD be marked untrusted in their schema. With `?untrusted=wrap` or `X-NavWebMcp-Untrusted: wrap`, each such field MUST arrive as `{ untrusted: string }`, in `structuredContent`, the text block, and the published schemas.
+
+## 11. Access
+
+- **11.1** Every operation call MUST be checked against the caller's role and, where present, per-operation grants and denies; a deny wins. The always-on operations can't be denied.
+- **11.2** **Scoped agent tokens** (optional feature, ≥ 2.10.0): a token MAY carry a scope (`permissions`, `modules`, `operations`, `limits`) that only narrows. It MUST be enforced on every call, nested ones included, and discovery (§ 5) MUST show only what it allows. `limits.maxCallsPerHour`, once reached, MUST be `RATE_LIMITED`.
+- **11.3** **OAuth** (optional feature, ≥ 2.12.0): a server that acts as its own authorization server MUST follow the MCP authorization specification (2026-07-28): RFC 8414 and RFC 9728 metadata, PKCE S256, RFC 8707 `resource`, RFC 9207 `iss`.
+- **11.4** **Enterprise-managed authorization** (optional feature, ≥ 2.13.0): a server that implements `io.modelcontextprotocol/enterprise-managed-authorization` MUST validate ID-JAGs as draft-ietf-oauth-identity-assertion-authz-grant § 4.4.1 requires and MUST advertise `urn:ietf:params:oauth:grant-profile:id-jag` in `authorization_grant_profiles_supported`.
+
+## 12. Credits (optional feature, ≥ 1.4.0)
+
+- **12.1** A server that meters calls MUST refuse an over-budget call before running it, with `INSUFFICIENT_CREDITS` (retryable) and `credits.retryAfterMs`.
+- **12.2** It SHOULD attach `credits` to a Result only when the caller should change what it's doing, so a steady-state call costs no tokens.
+- **12.3** `getCapabilities` and `describe_tool` MUST report each operation's base cost as `credits`.
+
+## 13. Extensions and the in-page surface
+
+- **13.1** A server MAY offer the MCP Events extension (`io.modelcontextprotocol/events`), Skills over MCP (`io.modelcontextprotocol/skills`) and enterprise-managed authorization; it MUST advertise each one it offers in `server/discover` capabilities.
+- **13.2** A server MAY expose the registry in the page through WebMCP `document.modelContext`. If it does, the same operations, schemas, checks and Results (§§ 4–9) MUST apply there.
+
+## Appendix A. Schemas
+
+| File | What it describes |
+|---|---|
+| [`result.schema.json`](schemas/result.schema.json) | Any operation's Result, the data left open |
+| [`batch-result.schema.json`](schemas/batch-result.schema.json) | `invoke({ calls })`'s `{ results }` |
+| [`error.schema.json`](schemas/error.schema.json) | The error object |
+| [`error-codes.json`](schemas/error-codes.json) | Protocol error codes: `retryable` and the default hint |
+| `operations/<name>.input.schema.json`, `operations/<name>.output.schema.json` | Each always-on operation's input, and its success `data` |
+
+## Appendix B. Conformance checks
+
+| Check | Rule | Needs |
+|---|---|---|
+| `auth.no-token` | 3.2 | |
+| `auth.bad-token` | 3.3 | |
+| `conn.connect` | 3.1 | |
+| `conn.server-version` | 2.2 | |
+| `list.always-on` | 4.1 | |
+| `list.no-business-ops` | 4.2 | |
+| `cap.schema`, `cap.count` | 4.3, 5.1.1 | |
+| `cap.protocol-version` | 2.1 | |
+| `cap.spec` | 2.4 (SHOULD) | |
+| `cap.hash-format`, `cap.hash-stable` | 5.2 | |
+| `ctx.schema`, `ctx.clock` | 5.3.1 | |
+| `explore.schema`, `explore.module` | 5.4.1 | |
+| `search.schema`, `search.exactly-one` | 5.5.1 | |
+| `describe.schema`, `describe.unknown` | 5.6.1 | |
+| `invoke.single` | 6.1, 7.1 | |
+| `invoke.batch` | 6.2, 7.1 | |
+| `invoke.ref`, `invoke.ref-missing`, `invoke.ref-forward` | 6.3–6.5 | |
+| `invoke.unknown` | 8.5 (SHOULD) | |
+| `invoke.invalid-input` | 4.4, 8.4 | |
+| `load.roundtrip` | 6.6 | |
+| `ui.list-schema` | 4.3 | |
+| `errors.shape`, `errors.retryable` | 8.1, 8.2 (every error seen during the run) | |
+| `write.dry-run` | 9.3.1 | `--write-op` |
+| `write.idempotent` | 9.1.2 | `--write-op`, an operation marked `idempotent` |
+| `list.paging` | 10.1.2 | `--list-op` |

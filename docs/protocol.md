@@ -1,6 +1,6 @@
 # NavWebMcp protocol guide
 
-How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.13.0** (`lib/protocol.ts`). What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
+How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.14.0** (`lib/protocol.ts`). The normative rules are in [`spec/SPEC.md`](../spec/SPEC.md); this guide explains them. What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
 
 ```
 WebMCP          W3C Web Machine Learning CG draft standard (document.modelContext)
@@ -117,7 +117,7 @@ When an agent connects to the MCP HTTP endpoint, `tools/list` returns **only the
 | Tool | Role | What it returns |
 |---|---|---|
 | `getContext` | **Preflight** | Who the user is and what day it is: `{ user: { id, displayName }, role, now, today, timezone, locale, authenticated, page, credits? }` |
-| `getCapabilities` | **Preflight** | What their role allows: `{ protocolVersion, capabilityHash, count, tools: [{ name, title, permission, roles, requiresConfirmation, idempotent?, credits }] }` |
+| `getCapabilities` | **Preflight** | What their role allows: `{ protocolVersion, capabilityHash, count, tools: [{ name, title, permission, roles, requiresConfirmation, idempotent?, credits }], spec }` (`spec: { version, path }`, the spec it conforms to, ≥ 2.14.0) |
 | `explore` | Discovery | Module tree navigation by dot-path |
 | `search` | Discovery | Find operations by Linux-style glob |
 | `describe_tool` | Discovery | Full input and output JSON Schema for named operation(s) |
@@ -149,7 +149,7 @@ sequenceDiagram
         Platform-->>Agent: { user: { id, displayName }, role, today: "2026-07-22", timezone: "UTC" }
     and
         Agent->>Platform: getCapabilities()
-        Platform-->>Agent: { protocolVersion: "2.13.0", capabilityHash: "3f2a1b4c", tools: [{ name, permission, requiresConfirmation, credits }] }
+        Platform-->>Agent: { protocolVersion: "2.14.0", capabilityHash: "3f2a1b4c", tools: [{ name, permission, requiresConfirmation, credits }] }
     end
 
     Note over Agent: Knows who the user is and what<br/>their role allows — before asking anything
@@ -630,6 +630,8 @@ The `ui_*` operations have their own codes; see the [UI components guide](ui-com
 
 ## 9. Versioning
 
+The rules are [SPEC § 2](../spec/SPEC.md#2-versioning). `getCapabilities` also returns `spec: { version, path }` (≥ 2.14.0): the spec version the server conforms to, and where it serves it (`/spec/SPEC.md`, with the JSON Schemas under `/spec/schemas/`). Check a server against it with `npx navwebmcp-conformance <url> --token …` ([kit](../packages/conformance/README.md)).
+
 `getCapabilities()` returns two distinct fields, deliberately not one:
 
 | Field | Scope | Changes when | Maintained by |
@@ -660,10 +662,11 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 2.7.0 | Optional paging (`limit`, `cursor`, `nextCursor`) and field selection (`fields`) on the list operations |
 | 2.8.0 | Ranked `search({ query })`; `describe_tool` side effects, preconditions, next steps, undo operation and opt-in examples |
 | 2.9.0 | MCP Events (poll), the agent skill over MCP, opt-in `{ untrusted }` wrapping of people's free text, `load_tools` / `unload_tools` return the promoted set |
-| 2.13.0 | Enterprise-managed authorization: the JWT bearer grant with the organisation's ID-JAG, trusted issuers, account linking by subject then email, no refresh token |
-| 2.12.0 | OAuth 2.1 authorization server for MCP clients: CIMD and DCR, consent with narrowing, PKCE, one-use codes, rotating refresh tokens, revocation |
-| 2.11.0 | Organisation sign-in: OIDC and SAML, roles and per-operation grants from IdP groups or a permissions platform, re-resolved per request |
 | 2.10.0 | Scoped agent tokens (permissions, modules, operations, `maxRefundAmount`, `maxCallsPerHour`, shorter expiry), discovery and events filtered by the scope, `RATE_LIMITED`, the per-write audit `reason` |
+| 2.11.0 | Organisation sign-in: OIDC and SAML, roles and per-operation grants from IdP groups or a permissions platform, re-resolved per request |
+| 2.12.0 | OAuth 2.1 authorization server for MCP clients: CIMD and DCR, consent with narrowing, PKCE, one-use codes, rotating refresh tokens, revocation |
+| 2.13.0 | Enterprise-managed authorization: the JWT bearer grant with the organisation's ID-JAG, trusted issuers, account linking by subject then email, no refresh token |
+| 2.14.0 | The normative spec (`spec/SPEC.md`, JSON Schemas, served at `/spec/`), `getCapabilities.spec`, and the `navwebmcp-conformance` kit |
 
 ## 10. WebMCP standard and polyfill
 

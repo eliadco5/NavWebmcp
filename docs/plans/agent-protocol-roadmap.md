@@ -89,8 +89,12 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 8 | 2.10.0 | Shipped (PR #35) | Least-privilege agent tokens | Safe to hand an agent a token |
 | 8b-1 | 2.11.0 | Shipped (PR #37) | Organisation sign-in: OIDC and SAML, groups → roles and per-operation grants | Companies with an IdP sign in, and their agents act under the organisation's permissions |
 | 8b-2 | 2.12.0 | Shipped (PR #38) | Our OAuth authorization server, refresh tokens | MCP clients connect with standard OAuth instead of a pasted token |
-| 8b-3 | 2.13.0 | This PR | Enterprise-Managed Authorization (ID-JAG) | IT decides in the IdP which agents may connect; no per-user consent |
-| 9–10 | — | | Spec, conformance kit, packages (the server and feature libraries such as the bug reporter) | NavWebMcp and its features usable outside this repo |
+| 8b-3 | 2.13.0 | Shipped (PR #39) | Enterprise-Managed Authorization (ID-JAG) | IT decides in the IdP which agents may connect; no per-user consent |
+| 9–10a | 2.14.0 | This PR | `SPEC.md`, JSON Schemas, the conformance kit | The protocol is written down and any server can be checked against it |
+| 9–10b | — | | npm workspace pipeline and the three uncoupled packages | Polyfill, untrusted text and search usable in any app |
+| 9–10c | — | | `@navwebmcp/bug-reporter` (browser and server parts) | The bug reporter in any web app |
+| 9–10d | — | | Feature intros and agent-operable UI components | Tours and agent-operable UI in any app |
+| 9–10e | — | | `@navwebmcp/server`, then audit, credits, telemetry | NavWebMcp itself usable outside this repo |
 | 3.x A | 3.x | | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
 | 3.x B | 3.x | | Events: push and webhook delivery | Hosts that don't poll (ChatGPT, OpenCode) receive our events |
 | 3.x C | 3.x | | OAuth Client Credentials | Background services connect without a person signing in |
@@ -484,7 +488,7 @@ Connect cost unchanged (2,096 tokens); `AGENT_INSTRUCTIONS` +57 tokens.
     the MCP SDK client already has a `dpop()` hook), pinning the CIMD fetch to the
     resolved address (a DNS-rebinding gap between the check and the fetch).
   - Tested with the MCP SDK client's own OAuth flow in e2e.
-- **8b-3, 2.13.0 (this PR):** option C, Enterprise-Managed Authorization, as built:
+- **8b-3, 2.13.0 (shipped, PR #39):** option C, Enterprise-Managed Authorization, as built:
   - The JWT bearer grant (RFC 7523) with an ID-JAG (draft-ietf-oauth-identity-assertion-authz-grant,
     revision 06 of 2026-10-31) at our token endpoint; advertised in AS metadata
     (`authorization_grant_profiles_supported`) and `server/discover`.
@@ -593,6 +597,23 @@ client is revoked fails; audit carries the IdP identity.
 a removed permission takes to stop an agent, against the cache setting.
 
 ## Days 9–10: Make it a protocol, not just this app
+
+**Split into five PRs** (agreed 2026-11-30): spec first, then packages. (a) 2.14.0: `SPEC.md`,
+the JSON Schemas and the conformance kit. (b) The workspace pipeline and the three uncoupled
+packages. (c) The bug reporter. (d) Intros and UI components. (e) `@navwebmcp/server`, then
+audit, credits and telemetry. Packages don't bump the protocol. Where they are published
+(npmjs.com, GitHub Packages, or workspace only) is decided before (b).
+
+**As built in 2.14.0 (this PR):**
+- `spec/SPEC.md` with numbered rules; `spec/schemas/` generated from the Zod schemas
+  (`npm run gen:spec`, a test fails on drift) and served at `/spec/`; `getCapabilities.spec`.
+- `packages/conformance` (`navwebmcp-conformance`, unscoped so `npx navwebmcp-conformance`
+  works), 34 checks mapped to rules in the spec's Appendix B, Ajv for the schemas. The root
+  `package.json` gained `workspaces: ["packages/*"]`.
+- The kit is app-agnostic: write, idempotency and paging checks need the operation named
+  (`--write-op`, `--list-op`), since a generic kit can't know which writes are safe.
+- Not yet: checks for confirmation, scoped tokens, OAuth, events and skills; they need
+  either a second token or app knowledge. The e2e scripts still cover them here.
 
 - **`SPEC.md`:** numbered MUST/SHOULD rules extracted from the PRD, README, changelog and
   skill, plus JSON Schemas for the 12 always-on operations, the `Result` envelope, the

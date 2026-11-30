@@ -1,0 +1,152 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:navwebmcp:spec:2.14.0:operations/getCapabilities.output",
+  "title": "getCapabilities output (the success data)",
+  "type": "object",
+  "properties": {
+    "protocolVersion": {
+      "type": "string",
+      "description": "Semver of the NavWebMcp protocol contract"
+    },
+    "capabilityHash": {
+      "type": "string",
+      "description": "8-hex content hash of this role's tool set"
+    },
+    "count": {
+      "type": "integer"
+    },
+    "tools": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "permission": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write"
+            ]
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "customer",
+                "support",
+                "admin"
+              ]
+            }
+          },
+          "requiresConfirmation": {
+            "type": "boolean"
+          },
+          "idempotent": {
+            "type": "boolean",
+            "const": true,
+            "description": "Present on writes that accept idempotencyKey: retrying with the same key never writes twice"
+          },
+          "credits": {
+            "type": "number",
+            "description": "Credits one call costs on its own (1 per request + the operation's weight). Large arguments or results and each full second of run time add more. Inside one invoke batch, the per-request 1 is paid once for the whole batch. For invoke itself: 1 plus the costs of the operations it runs, without their per-request 1."
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "permission",
+          "roles",
+          "requiresConfirmation",
+          "credits"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "scope": {
+      "type": "object",
+      "properties": {
+        "permissions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 2
+        },
+        "modules": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z]+(\\.[a-z]+)*(\\.\\*)?$"
+          },
+          "minItems": 1,
+          "maxItems": 30
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "minItems": 1,
+          "maxItems": 100
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "maxRefundAmount": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000
+            },
+            "maxCallsPerHour": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "This agent token's scope and limits, when it has one (2.10.0)"
+    },
+    "spec": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "path"
+      ],
+      "additionalProperties": false,
+      "description": "The NavWebMcp spec this server conforms to, served at path on this origin (2.14.0)"
+    }
+  },
+  "required": [
+    "protocolVersion",
+    "capabilityHash",
+    "count",
+    "tools",
+    "spec"
+  ],
+  "additionalProperties": false
+}
