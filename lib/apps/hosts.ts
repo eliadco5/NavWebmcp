@@ -7,7 +7,8 @@
 //   - 2025 clients: once, in `initialize`. The server is stateless (a new one per
 //     request), so that answer is remembered per bearer token, in shared state,
 //     for the tools/list that follows on a later request.
-import { APPS_EXTENSION_ID, APP_MIME_TYPE } from "./constants";
+import { getUiCapability } from "@modelcontextprotocol/ext-apps/server";
+import { APP_MIME_TYPE } from "./constants";
 
 /** One JSON-RPC message, as far as detection reads it. */
 export interface RpcLike {
@@ -18,8 +19,7 @@ export interface RpcLike {
 const CLIENT_CAPABILITIES_META_KEY = "io.modelcontextprotocol/clientCapabilities";
 
 function declaresApps(capabilities: unknown): boolean {
-  const ext = (capabilities as { extensions?: Record<string, unknown> } | undefined)?.extensions?.[APPS_EXTENSION_ID];
-  const mimeTypes = (ext as { mimeTypes?: unknown } | undefined)?.mimeTypes;
+  const mimeTypes = (getUiCapability(capabilities as Parameters<typeof getUiCapability>[0]) as { mimeTypes?: unknown } | undefined)?.mimeTypes;
   return Array.isArray(mimeTypes) && mimeTypes.includes(APP_MIME_TYPE);
 }
 

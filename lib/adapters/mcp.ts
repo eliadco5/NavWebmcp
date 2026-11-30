@@ -15,6 +15,7 @@ import { accessOf, canAccess, type Access, type TokenScope } from "@/lib/scope";
 import type { Principal } from "@/lib/access/types";
 import { getLoaded } from "@/lib/loadedTools";
 import { appsToolMeta, registerAppsTools } from "@/lib/apps/register";
+import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import { flushCurrentSharedState } from "@/lib/shared-state";
 import { inputObject, outputObject, toJsonSchema } from "@/lib/schema";
 // Installs the UI relay the ui_* ops reach through lib/ui-relay/port.ts.
@@ -149,6 +150,8 @@ interface McpContext {
   /** The client renders MCP Apps views (3.1.0; lib/apps/hosts.ts). Set by the
    *  route once it has read the request's messages (setAppsHost). */
   apps?: boolean;
+  /** The site's origin, for the views' "Open in NavWebMcp" link (3.2.0). */
+  siteOrigin?: string;
 }
 
 // Per-request ALS holding the caller's role and bearer token.
@@ -164,6 +167,12 @@ export function getMcpContext(): McpContext | undefined {
 export function setAppsHost(apps: boolean): void {
   const ctx = mcpContext.getStore();
   if (ctx) ctx.apps = apps;
+}
+
+/** The route sets the site's origin (lib/access/signin.ts appOrigin) for the views' links. */
+export function setSiteOrigin(origin: string): void {
+  const ctx = mcpContext.getStore();
+  if (ctx) ctx.siteOrigin = origin;
 }
 
 // Back-compat: callers that only need role
@@ -490,7 +499,12 @@ export function registerMcpTools(server: McpServer) {
     // when they have a view or a view calls them.
     if (!op.alwaysOn && !loaded.has(op.name) && !ui) continue;
 
-    server.registerTool(
+    // A tool with a view goes through the Apps SDK's registerAppTool, which also
+    // writes the legacy flat resource-URI key some hosts read.
+    const register = (ui as { ui?: { resourceUri?: string } } | undefined)?.ui?.resourceUri
+      ? (name: string, config: object, cb: unknown) => registerAppTool(server, name, config as never, cb as never)
+      : (name: string, config: object, cb: unknown) => server.registerTool(name, config as never, cb as never);
+    register(
       op.name,
       {
         title: op.title,

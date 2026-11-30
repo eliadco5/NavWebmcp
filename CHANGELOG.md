@@ -23,6 +23,30 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.2.0
+
+MCP Apps on the official SDK (`@modelcontextprotocol/ext-apps`), part A2-2 of the 3.x line.
+Additive: nothing changes for a client that doesn't declare `io.modelcontextprotocol/ui`.
+
+- **`review_action({ name, args? })`**, on Apps hosts only: shows the user what a write that
+  requires confirmation would do, in a new view (`ui://navwebmcp/confirm`), with Approve and
+  Keep it. It runs the write as a dry run (the checks and the preview, never the write) and
+  returns `{ name, title, args, preview, expiresAt, status }`. The `confirmationToken` is in
+  the result's `_meta["io.navwebmcp/confirmationToken"]`, for the view, not in what the
+  model reads; Approve runs the write through `invoke` with it. Any other operation is
+  `INVALID_INPUT`.
+- **The views are React** on the SDK, run on Preact compat, and reuse the site's components
+  (`AvailabilityList`, `ReservationList`) and its design tokens (`app/base.css`), so they
+  look like the site; they follow the host's theme variables, light or dark.
+- **New in every view:** Open in NavWebMcp (the host opens the site, whose address the
+  server writes into the view), Full screen where the host offers it, and a placeholder
+  while the model is still writing the call (the dashboard shows its title and panels as
+  they arrive). After a booking, Ask Claude about it posts a message into the chat.
+- **Registered with the SDK's helpers** (`registerAppTool`, `registerAppResource`), which
+  add the legacy flat `ui/resourceUri` key as before.
+- Each view is one self-contained document of about 260 kB (3.1.0's were about 30 kB),
+  within a 300 kB budget that a test enforces.
+
 ## 3.1.1
 
 Zod 4 inside (3.x A2-1). PATCH: no schema, operation or error code changed.

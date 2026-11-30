@@ -1,0 +1,104 @@
+/* The site's design tokens and base primitives, shared by the app (imported in
+   app/layout.tsx) and by the MCP Apps views (lib/apps/views/theme.css), so a
+   view in the chat looks like the site. Colours are custom properties: the
+   views map them onto the host's theme and give them dark values; the site
+   uses the light defaults below. */
+:root {
+  --nav-font: system-ui, -apple-system, sans-serif;
+  --nav-bg: #f4f6f8;
+  --nav-text: #1a1a2e;
+  --nav-surface: #fff;
+  --nav-surface-2: #f9fafb;
+  --nav-border: #e5e7eb;
+  --nav-input-border: #cdd1d9;
+  --nav-muted: #6b7280;
+  --nav-faint: #9ca3af;
+  --nav-accent: #4f46e5;
+  --nav-on-accent: #fff;
+  --nav-danger-bg: #fee2e2;
+  --nav-danger-text: #991b1b;
+  --nav-ok-bg: #dcfce7;
+  --nav-ok-text: #166534;
+  --nav-warn-bg: #fef3c7;
+  --nav-warn-text: #92400e;
+  --nav-info-bg: #e0f2fe;
+  --nav-info-text: #0369a1;
+  --nav-ui-bg: #ede9fe;
+  --nav-ui-text: #5b21b6;
+  --nav-agent-bg: #f0fdf4;
+  --nav-card-shadow: 0 1px 4px rgba(0,0,0,.08);
+  --nav-radius-sm: 6px;
+  --nav-radius-md: 8px;
+  --nav-radius-lg: 12px;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: var(--nav-font);
+  background: var(--nav-bg);
+  color: var(--nav-text);
+  min-height: 100vh;
+}
+
+a { color: inherit; text-decoration: none; }
+
+button {
+  cursor: pointer;
+  font: inherit;
+  border: none;
+  border-radius: var(--nav-radius-sm);
+  padding: 8px 16px;
+  transition: opacity .15s;
+}
+button:hover { opacity: .85; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+
+input, select {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--nav-input-border);
+  border-radius: var(--nav-radius-sm);
+  padding: 8px 12px;
+  width: 100%;
+  background: var(--nav-surface);
+}
+input:focus, select:focus { outline: 2px solid var(--nav-accent); outline-offset: 1px; }
+
+.card {
+  background: var(--nav-surface);
+  border-radius: var(--nav-radius-lg);
+  box-shadow: var(--nav-card-shadow);
+  padding: 20px;
+}
+
+.badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 99px;
+  text-transform: uppercase;
+  letter-spacing: .5px;
+}
+.badge-read  { background: var(--nav-info-bg); color: var(--nav-info-text); }
+.badge-write { background: var(--nav-warn-bg); color: var(--nav-warn-text); }
+.badge-ok    { background: var(--nav-ok-bg); color: var(--nav-ok-text); }
+.badge-err   { background: var(--nav-danger-bg); color: var(--nav-danger-text); }
+.badge-ui    { background: var(--nav-ui-bg); color: var(--nav-ui-text); }
+.badge-agent { background: var(--nav-agent-bg); color: var(--nav-ok-text); }
+
+/* Buttons by role, for the list rows and the views. */
+.btn-primary { background: var(--nav-accent); color: var(--nav-on-accent); }
+.btn-danger  { background: var(--nav-danger-bg); color: var(--nav-danger-text); }
+.btn-quiet   { background: var(--nav-surface-2); color: var(--nav-text); border: 1px solid var(--nav-border); }
+
+/* The canonical list row, extracted out of the half-dozen places that used to
+   inline this exact style object. */
+.row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  flex-wrap: wrap; background: var(--nav-surface-2); border: 1px solid var(--nav-border);
+  border-radius: var(--nav-radius-md); padding: 10px 14px;
+}
+.muted { color: var(--nav-muted); }
+.faint { color: var(--nav-faint); }

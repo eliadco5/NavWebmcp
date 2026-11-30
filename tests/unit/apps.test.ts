@@ -77,6 +77,7 @@ describe('tools/list', () => {
     const list = await tools()
     expect(list.map((t) => t.name)).not.toContain('searchAvailability')
     expect(list.map((t) => t.name)).not.toContain('show_dashboard')
+    expect(list.map((t) => t.name)).not.toContain('review_action')
     expect(list.every((t) => ui(t) === undefined)).toBe(true)
   })
 
@@ -91,6 +92,8 @@ describe('tools/list', () => {
     expect(ui(byName.get('book'))?.visibility).toEqual(['app'])
     expect(ui(byName.get('cancelReservation'))?.visibility).toEqual(['app'])
     expect(ui(byName.get('show_dashboard'))?.resourceUri).toBe('ui://navwebmcp/report')
+    expect(ui(byName.get('review_action'))?.resourceUri).toBe('ui://navwebmcp/confirm')
+    expect(byName.get('review_action')?._meta?.['ui/resourceUri']).toBe('ui://navwebmcp/confirm')
     // The role still decides: revenue reports are admin-only.
     expect(byName.has('getDailyRevenueSummary')).toBe(false)
   })
@@ -112,7 +115,7 @@ describe('the views', () => {
     await connect('customer', 'u_alice')
     const { resources } = await client.listResources()
     const uris = resources.filter((r) => r.uri.startsWith('ui://')).map((r) => r.uri).sort()
-    expect(uris).toEqual(['ui://navwebmcp/availability', 'ui://navwebmcp/report', 'ui://navwebmcp/reservations'])
+    expect(uris).toEqual(['ui://navwebmcp/availability', 'ui://navwebmcp/confirm', 'ui://navwebmcp/report', 'ui://navwebmcp/reservations'])
     for (const uri of uris) {
       const { contents } = await client.readResource({ uri })
       const c = contents[0] as { uri: string; mimeType: string; text: string; _meta?: { ui?: { csp?: unknown } } }
@@ -120,11 +123,30 @@ describe('the views', () => {
       expect(c.mimeType).toBe(MIME)
       expect(c.text.startsWith('<!DOCTYPE html>')).toBe(true)
       expect(c.text).toContain('ui/initialize')
-      // Nothing from outside the sandbox: no external scripts, styles or images.
-      expect(c.text).not.toMatch(/(src|href)\s*=\s*["']?(https?:)?\/\//i)
-      expect(c.text).not.toMatch(/@import|fetch\(|XMLHttpRequest|WebSocket/)
+      // Nothing from outside the sandbox: no external scripts, styles or images,
+      // and no `csp` domains, so the host's sandbox allows no requests at all.
+      expect(c.text).not.toMatch(/<(script|link|img|iframe)[^>]+(src|href)\s*=/i)
       expect(c._meta?.ui?.csp).toBeUndefined()
     }
+  })
+
+  it("the views' own code makes no requests and sets no HTML (React escapes all text)", async () => {
+    const { readdirSync, readFileSync } = await import('node:fs')
+    const files = ['lib/apps/views', 'components'].flatMap((d) => readdirSync(d).filter((f) => /\.tsx?$/.test(f)).map((f) => `${d}/${f}`))
+    const used = JSON.parse(readFileSync('lib/apps/views.manifest.json', 'utf8')).files as string[]
+    for (const f of files.filter((x) => used.includes(x))) {
+      const src = readFileSync(f, 'utf8')
+      expect(src, f).not.toMatch(/dangerouslySetInnerHTML|\.innerHTML\s*=|fetch\(|XMLHttpRequest|WebSocket|eval\(/)
+    }
+  })
+
+  it("carry the site's origin for their link, and stay within the size budget", async () => {
+    const { viewHtml } = await import('@/lib/apps/register')
+    expect(viewHtml('availability', 'https://app.example')).toContain('<meta name="navwebmcp-origin" content="https://app.example">')
+    expect(viewHtml('availability', 'javascript:alert(1)')).not.toContain('<meta name="navwebmcp-origin"')
+    const { readFileSync } = await import('node:fs')
+    const m = JSON.parse(readFileSync('lib/apps/views.manifest.json', 'utf8')) as { budgetBytes: number; views: Record<string, number> }
+    for (const [name, bytes] of Object.entries(m.views)) expect(bytes, name).toBeLessThanOrEqual(m.budgetBytes)
   })
 
   it('are up to date with lib/apps/views/ (run `npm run gen:apps` after editing a view)', () => {
@@ -189,3 +211,37 @@ describe('show_dashboard', () => {
   })
 })
 
+
+describe('review_action', () => {
+  const TOKEN_KEY = 'io.navwebmcp/confirmationToken'
+  type Res = { isError?: boolean; structuredContent?: any; content: { text: string }[]; _meta?: Record<string, unknown> }
+
+  it('previews a write that needs approval, runs nothing, and gives the token to the view only', async () => {
+    await connect('customer', 'u_alice', { apps: true })
+    const avail = await call('searchAvailability', { date: '2026-08-16', partySize: 2 })
+    const slot = avail.structuredContent.slots.find((s: { available: boolean }) => s.available)
+    const id = (await call('book', { date: slot.date, time: slot.time, partySize: 2, name: 'Review me' })).structuredContent.reservation.id
+    const r = await call('review_action', { name: 'cancelReservation', args: { reservationId: id } }) as Res
+    expect(r.isError, r.content[0].text).toBeFalsy()
+    expect(r.structuredContent).toMatchObject({ name: 'cancelReservation', args: { reservationId: id } })
+    expect(r.structuredContent.preview.summary).toMatch(/Cancel reservation/)
+    const token = r._meta?.[TOKEN_KEY] as string
+    expect(typeof token).toBe('string')
+    // Not in what the model reads.
+    expect(r.content[0].text).not.toContain(token)
+    expect(JSON.stringify(r.structuredContent)).not.toContain(token)
+    // Nothing ran yet.
+    const still = await call('getReservation', { reservationId: id })
+    expect(still.structuredContent.reservation.status).toBe('pending')
+    // The view's Approve: invoke with the token.
+    const done = await call('invoke', { name: 'cancelReservation', args: { reservationId: id, confirmationToken: token } })
+    expect(done.isError, done.content[0].text).toBeFalsy()
+    expect(audited.filter((a) => a.operation === 'cancelReservation' && a.success).at(-1)).toMatchObject({ meta: { approvedBy: 'confirmation-token' } })
+  })
+
+  it('refuses operations that need no approval, and bad input', async () => {
+    await connect('customer', 'u_alice', { apps: true })
+    expect(err(await call('review_action', { name: 'searchAvailability', args: {} }))).toMatchObject({ code: 'INVALID_INPUT', details: [{ path: 'name' }] })
+    expect(err(await call('review_action', {})).code).toBe('INVALID_INPUT')
+  })
+})

@@ -1,5 +1,6 @@
-// MCP Apps on the MCP surface (NavWebMcp 3.1.0): which tools carry a view, the
-// tools a view calls, the dashboard tool, and the ui:// resources.
+// MCP Apps on the MCP surface (NavWebMcp 3.1.0; on the official SDK's server
+// helpers since 3.2.0): which tools carry a view, the tools a view calls, the
+// dashboard and review tools, and the ui:// resources.
 //
 // A view is HTML the host renders in a sandboxed iframe next to the tool's
 // result. Everything it does goes back through the host as an ordinary
@@ -14,7 +15,8 @@ import { getOpByName } from "@/lib/operations/execute";
 import { canAccess, type Access } from "@/lib/scope";
 import { toJsonSchema } from "@/lib/schema";
 import { fail, issueDetails, type ProtocolError } from "@/lib/result";
-import { APP_MIME_TYPE, LEGACY_RESOURCE_URI_META_KEY } from "./constants";
+import { registerAppResource, registerAppTool } from "@modelcontextprotocol/ext-apps/server";
+import { APP_MIME_TYPE } from "./constants";
 import { VIEW_HTML } from "./views.generated";
 
 export type ViewName = keyof typeof VIEW_HTML;
@@ -45,6 +47,12 @@ export const VIEWS: Record<ViewName, AppView> = {
     title: "Report",
     description: "Any read result as figures, tables and a bar chart; a dashboard of several.",
   },
+  confirm: {
+    name: "confirm",
+    uri: "ui://navwebmcp/confirm",
+    title: "Approve",
+    description: "A write's preview from the server, approved or declined by the user in the chat.",
+  },
 };
 
 /** The operations whose result a view renders. */
@@ -62,15 +70,16 @@ export const VIEW_OF_OP: Readonly<Record<string, ViewName>> = {
 export const APP_ACTIONS: ReadonlySet<string> = new Set(["book", "cancelReservation"]);
 
 export const DASHBOARD_TOOL = "show_dashboard";
+export const REVIEW_TOOL = "review_action";
+/** Where review_action's result carries the confirmation token, for the view. */
+export const CONFIRMATION_TOKEN_META_KEY = "io.navwebmcp/confirmationToken";
 
 /** The `_meta` additions for one operation's tool on an Apps host, or undefined
  *  when it has nothing to do with a view. */
 export function appsToolMeta(opName: string, loadedForModel: boolean): Record<string, unknown> | undefined {
   const view = VIEW_OF_OP[opName];
-  if (view) {
-    const uri = VIEWS[view].uri;
-    return { ui: { resourceUri: uri }, [LEGACY_RESOURCE_URI_META_KEY]: uri };
-  }
+  // registerAppTool (lib/adapters/mcp.ts) adds the legacy flat key.
+  if (view) return { ui: { resourceUri: VIEWS[view].uri } };
   if (APP_ACTIONS.has(opName)) return loadedForModel ? {} : { ui: { visibility: ["app"] } };
   return undefined;
 }
@@ -126,26 +135,95 @@ export function checkDashboard(input: unknown, access: Access): { ok: true; valu
   return { ok: true, value: parsed.data };
 }
 
-// Validated in the callback (checkDashboard), so a bad call gets INVALID_INPUT
-// with details, like every other tool here (lib/adapters/mcp.ts, deferToExecute).
+// Validated in the callbacks (checkDashboard, checkReview), so a bad call gets
+// INVALID_INPUT with details, like every other tool here (lib/adapters/mcp.ts, deferToExecute).
 const deferToCallback: jsonSchemaValidator = {
   getValidator<T>(): JsonSchemaValidator<T> {
     return (input) => ({ valid: true, data: input as T, errorMessage: undefined });
   },
 };
 
-const dashboardInputSchema = (() => {
-  const { $schema: _d, ...json } = toJsonSchema(DashboardInput);
+function sdkInput(schema: z.ZodType) {
+  const { $schema: _d, ...json } = toJsonSchema(schema);
   return fromJsonSchema<Record<string, unknown>>(json as Parameters<typeof fromJsonSchema>[0], deferToCallback);
-})();
+}
+const dashboardInputSchema = sdkInput(DashboardInput);
 
-/** Register what only Apps hosts get: the dashboard tool. */
+// ── The review tool: a write that needs confirmation, approved in the chat ──
+
+const ReviewInput = z.object({
+  name: z.string().min(1).max(128).describe("The write to review, as for invoke (one that requires confirmation)"),
+  args: z.record(z.string(), z.unknown()).optional().describe("Its arguments, exactly as it will run"),
+}).strict();
+type ReviewInput = z.infer<typeof ReviewInput>;
+const reviewInputSchema = sdkInput(ReviewInput);
+
+/** Check a review request: an operation that requires confirmation. Whether the
+ *  caller may call it is invoke's to answer (FORBIDDEN, as for any call). */
+export function checkReview(input: unknown): { ok: true; value: ReviewInput } | { ok: false; error: ProtocolError } {
+  const parsed = ReviewInput.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: fail("INVALID_INPUT", "review_action needs { name, args? }.", { details: issueDetails(parsed.error.issues) }).error };
+  }
+  const op = getOpByName().get(parsed.data.name);
+  if (op && !op.requiresConfirmation) {
+    return { ok: false, error: fail("INVALID_INPUT", `${op.name} doesn't need the user's approval: call it with invoke.`, {
+      details: [{ path: "name", message: "must be an operation that requires confirmation" }],
+    }).error };
+  }
+  return { ok: true, value: parsed.data };
+}
+
+/** Register what only Apps hosts get: the dashboard and review tools. */
 export function registerAppsTools(server: McpServer, deps: AppsDeps): void {
   const invokeOp = getOpByName().get("invoke");
   if (!invokeOp || !canAccess(deps.access, invokeOp)) return;
   const runInvoke = deps.callTool(invokeOp);
-  const uri = VIEWS.report.uri;
-  server.registerTool(
+  registerAppTool(
+    server,
+    REVIEW_TOOL,
+    {
+      title: "Review an action with the user",
+      description:
+        "Show the user, in the chat, what a write that requires confirmation would do (the server's preview), " +
+        "and let them approve or decline it there; approving runs it. Nothing runs until they approve. " +
+        "Only for hosts that display MCP Apps views; use it instead of asking for approval in text.",
+      inputSchema: reviewInputSchema,
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      _meta: { ui: { resourceUri: VIEWS.confirm.uri } },
+    } as never,
+    (async (input: Record<string, unknown>, sdkCtx: unknown) => {
+      const checked = checkReview(input);
+      if (!checked.ok) return refusal(checked.error);
+      const { name } = checked.value;
+      const args: Record<string, unknown> = { ...(checked.value.args ?? {}) };
+      delete args.confirmationToken; delete args.confirm; delete args.dryRun;
+      // A dry run: the gates (role, scope, credits) and the preview, never the
+      // handler. It mints the token bound to exactly these arguments.
+      const ran = await runInvoke({ name, args: { ...args, dryRun: true } }, sdkCtx);
+      if (ran?.isError) return ran;
+      const data = ran?.structuredContent as { preview?: { summary: string; data?: Record<string, unknown> }; confirmation?: { token: string; expiresAt: string } } | undefined;
+      if (!data?.preview || !data.confirmation) return refusal(fail("INTERNAL_ERROR", `${name} returned no preview to approve.`).error);
+      const review = {
+        name,
+        title: getOpByName().get(name)?.title ?? name,
+        args,
+        preview: data.preview,
+        expiresAt: data.confirmation.expiresAt,
+        status: "awaiting the user's approval in the view; nothing has run yet",
+      };
+      // The token goes to the view, in the result's _meta, and not in the
+      // content or structuredContent the model reads: approving is the user's click.
+      return {
+        content: [{ type: "text" as const, text: JSON.stringify(review) }],
+        structuredContent: review,
+        _meta: { ...(ran._meta ?? {}), [CONFIRMATION_TOKEN_META_KEY]: data.confirmation.token },
+      };
+    }) as never,
+  );
+
+  registerAppTool(
+    server,
     DASHBOARD_TOOL,
     {
       title: "Show a dashboard",
@@ -155,9 +233,9 @@ export function registerAppsTools(server: McpServer, deps: AppsDeps): void {
         "Use it when the user asks to see figures, a report or an overview; you get the same data as text.",
       inputSchema: dashboardInputSchema,
       annotations: { readOnlyHint: true, openWorldHint: false },
-      _meta: { ui: { resourceUri: uri }, [LEGACY_RESOURCE_URI_META_KEY]: uri },
-    },
-    async (input: Record<string, unknown>, sdkCtx: unknown) => {
+      _meta: { ui: { resourceUri: VIEWS.report.uri } },
+    } as never,
+    (async (input: Record<string, unknown>, sdkCtx: unknown) => {
       const checked = checkDashboard(input, deps.access);
       if (!checked.ok) return refusal(checked.error);
       const { title, panels } = checked.value;
@@ -180,23 +258,33 @@ export function registerAppsTools(server: McpServer, deps: AppsDeps): void {
         structuredContent: dashboard,
         ...(ran._meta && { _meta: ran._meta }),
       };
-    }
+    }) as never,
   );
 }
 
 // ── The views ────────────────────────────────────────────────────────────────
 
+const attr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
+/** A view's document, with the site's address for its "Open in NavWebMcp" link. */
+export function viewHtml(name: ViewName, origin?: string): string {
+  const html: string = VIEW_HTML[name];
+  if (!origin || !/^https?:\/\/[^\s"<>]+$/.test(origin)) return html;
+  return html.replace("<head>", `<head>\n<meta name="navwebmcp-origin" content="${attr(origin)}">`);
+}
+
 /** Serve every view as a ui:// resource. Registered on every connection (a
  *  host may read a view on a request that doesn't repeat its capabilities);
- *  only Apps hosts are pointed at them. */
-export function registerAppsResources(server: McpServer): void {
+ *  only Apps hosts are pointed at them. `origin`: the site's, for links. */
+export function registerAppsResources(server: McpServer, opts: { origin?: string } = {}): void {
   for (const view of Object.values(VIEWS)) {
     const meta = { ui: { prefersBorder: true } };
-    server.registerResource(
+    registerAppResource(
+      server,
       `view-${view.name}`,
       view.uri,
       { title: view.title, description: view.description, mimeType: APP_MIME_TYPE, _meta: meta },
-      async () => ({ contents: [{ uri: view.uri, mimeType: APP_MIME_TYPE, text: VIEW_HTML[view.name], _meta: meta }] })
+      async () => ({ contents: [{ uri: view.uri, mimeType: APP_MIME_TYPE, text: viewHtml(view.name, opts.origin), _meta: meta }] }),
     );
   }
 }

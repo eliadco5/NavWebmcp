@@ -6,34 +6,33 @@ interface Props {
   slots: Slot[];
   onBook: (slot: Slot) => void;
   loading?: boolean;
+  /** The slot being booked, if any: its button says so and the others wait. */
+  booking?: string;
 }
 
-export function AvailabilityList({ slots, onBook, loading }: Props) {
-  if (loading) return <p style={{ color: "#888", padding: "12px 0" }}>Searching…</p>;
-  if (slots.length === 0) return <p style={{ color: "#888", padding: "12px 0" }}>No slots found for selected date and party size.</p>;
+// Shared with the MCP Apps availability view (lib/apps/views/availability.tsx):
+// colours come from app/base.css's tokens, so it follows the chat's theme there.
+export function AvailabilityList({ slots, onBook, loading, booking }: Props) {
+  if (loading) return <p className="muted" style={{ padding: "12px 0" }}>Searching…</p>;
+  if (slots.length === 0) return <p className="muted" style={{ padding: "12px 0" }}>No slots found for selected date and party size.</p>;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       {slots.map((slot) => (
-        <div
-          key={slot.id}
-          style={{
-            display: "flex", alignItems: "center", justifyContent: "space-between",
-            background: "#f9fafb", border: "1px solid #e5e7eb",
-            borderRadius: 8, padding: "10px 14px",
-          }}
-        >
+        <div key={slot.id} className="row">
           <div>
             <span style={{ fontWeight: 600 }}>{slot.time}</span>
-            <span style={{ color: "#6b7280", marginLeft: 12, fontSize: 13 }}>
+            <span className="muted" style={{ marginLeft: 12, fontSize: 13 }}>
               Up to {slot.capacity} guests
             </span>
           </div>
           <button
+            className="btn-primary"
             onClick={() => onBook(slot)}
-            style={{ background: "#4f46e5", color: "#fff", fontSize: 13 }}
+            disabled={booking !== undefined}
+            style={{ fontSize: 13 }}
           >
-            Book
+            {booking === slot.id ? "Booking…" : "Book"}
           </button>
         </div>
       ))}

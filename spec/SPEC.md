@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 3.1.1.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.2.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
@@ -159,6 +159,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 - **13.3.3** A call from a view is an ordinary `tools/call` on the user's connection: it MUST pass the same checks as any other call (role, scope, input, confirmation, credits) and be audited the same way (§ 6.7). A view MUST NOT receive a token or a session of its own.
 - **13.3.4** A view that changes something MUST use the server's confirmation flow (§ 9.2): the preview first, the `confirmationToken` only on the user's action in the view.
 - **13.3.5** A server SHOULD serve views that load nothing from outside the host's sandbox (no `_meta.ui.csp` domains).
+- **13.3.6** (≥ 3.2.0) A server MAY offer Apps hosts a review tool that shows a write's preview in a view for the user to approve. It MUST run the write's checks and preview without running the write (a dry run), and SHOULD give the `confirmationToken` to the view only, in the result's `_meta`, not in the content the model reads; the write then runs only when the user approves in the view.
 - **13.2** A server MAY expose the registry in the page through WebMCP `document.modelContext`. If it does, the same operations, schemas, checks and Results (§§ 4–9) MUST apply there.
 
 ## Appendix A. Schemas

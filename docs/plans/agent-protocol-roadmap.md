@@ -96,8 +96,8 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 9–10d, 9–10e | — | Dropped (2026-11-30) | Feature intros, UI components, `@navwebmcp/server`, audit, credits, telemetry as packages | — (they stay app code) |
 | 3.0.0 | 3.0.0 | Shipped (PR #47) | The breaking defaults parked in 2.x: free text wrapped as `{ untrusted }`, confirmation tokens required | Safe by default, without opting in |
 | 3.x A | 3.1.0 | Shipped (PR #48) | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
-| 3.x A2-1 | 3.1.1 | This PR | Zod 4 everywhere | One Zod in the app and the SDKs; unblocks the Apps SDK |
-| 3.x A2-2 | 3.2.0 | | The full MCP Apps SDK, views built from the site's components | Views look like the site, and get fullscreen, links, follow-up messages and streaming input |
+| 3.x A2-1 | 3.1.1 | Shipped (PR #50) | Zod 4 everywhere | One Zod in the app and the SDKs; unblocks the Apps SDK |
+| 3.x A2-2 | 3.2.0 | This PR | The full MCP Apps SDK, views built from the site's components | Views look like the site, and get fullscreen, links, follow-up messages and streaming input |
 | 3.x B | 3.x | | Events: push and webhook delivery | Hosts that don't poll (ChatGPT, OpenCode) receive our events |
 | 3.x C | 3.x | | OAuth Client Credentials | Background services connect without a person signing in |
 | 3.x D | 3.x | | Tasks: long-running calls | Work longer than the 15-second deadline, and approvals that wait |
@@ -774,7 +774,7 @@ reviewed on its own.
 **Tests:** the full suite, the schema snapshots, `npm run conformance`, e2e over both MCP
 eras, `bench.mjs` (schema conversion runs on every `tools/list`).
 
-**As built in 3.1.1 (this PR):**
+**As built in 3.1.1 (PR #50):**
 - One Zod (4.6) in the tree; `zod-to-json-schema` is gone. The bug-reporter packages accept
   Zod 3 or 4 (peer `^3.23.0 || ^4.0.0`).
 - `toJsonSchema` (`lib/schema.ts`) keeps the Zod 3 form with a small `override`: closed
@@ -829,6 +829,39 @@ eras, `bench.mjs` (schema conversion runs on every `tools/list`).
 **Tests:** the 3.1.0 apps tests unchanged (listing, scope, resources, audit, confirmation,
 dashboard); the harness checks for each new capability; the size budget; a manual check in
 Claude Desktop and claude.ai.
+
+**Decided (2026-11-30):** React views, run on **Preact compat**. Measured on the
+availability view: 426 kB (120 kB gzipped) with React, 252 kB (68 kB) with Preact compat,
+against ~30 kB for 3.1.0's plain views. The SDK itself is ~230 kB of that (it bundles the
+MCP client and Zod). Budget: 300 kB per view.
+
+**As built in 3.2.0 (this PR):**
+- **The site's look:** its colours, radii and primitives moved into custom properties
+  (`app/base.css`, imported by the app and the views; the site renders as before).
+  `AvailabilityList` and `ReservationList` use them instead of inline colours, and the views
+  use those components directly. `lib/apps/views/theme.css` maps the tokens onto the host's
+  style variables, with dark values of its own.
+- **Views** (`lib/apps/views/*.tsx`): availability, reservations, report (and the
+  dashboard) and a new **confirm** view, on the SDK's `useApp`, `useHostStyles` and
+  `applyDocumentTheme` (`shared.tsx`). Each has Open in NavWebMcp (`openLink`, to the origin
+  the server writes into the view), Full screen (`requestDisplayMode`, where offered), and
+  a placeholder from the partial tool input. After a booking, Ask Claude about it posts a
+  message (`sendMessage`), on the user's click.
+- **`review_action`** (new, Apps hosts only): a write that requires confirmation, run as a
+  dry run (checks and preview, never the handler), shown in the confirm view. The token is
+  in the result's `_meta` for the view, not in what the model reads; Approve runs the write
+  through `invoke` with it.
+- **Server:** `registerAppTool` and `registerAppResource` from the SDK for every tool with
+  a view and every view (they add the legacy flat key), the SDK's constants and
+  `getUiCapability`. Our per-token memory of a 2025 `initialize` stays: the SDK doesn't cover it.
+- **Build:** `npm run gen:apps` runs Vite (React plugin, Preact compat aliases,
+  single-file) per view. `lib/apps/views.manifest.json` records each view's sources (hashed),
+  the bundled packages' versions, its size and the budget; `--check` re-hashes without
+  building.
+- **Test host in the repo** (`tests/apps-host/`, `npm run test:apps`): 30 checks in
+  Chromium against a running server, over both MCP eras and both themes. There's no CI
+  workflow in this repo, so it runs by hand, like `scripts/e2e.mjs`.
+- **Not yet:** Claude Desktop or claude.ai itself.
 
 ### 3.x B: Events push and webhook delivery
 

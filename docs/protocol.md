@@ -516,6 +516,7 @@ On an Apps host, `tools/list` also carries:
 | `listReservations`, `getReservation` | `ui://navwebmcp/reservations` | One card per reservation; **Cancel…** asks the server and shows its preview, and only **Cancel reservation** sends the `confirmationToken` |
 | `getDailyRevenueSummary`, `getWeeklyRevenueSummary`, `getOccupancy` | `ui://navwebmcp/report` | Figures, tables and a bar chart, built from the result's shape |
 | `show_dashboard` | `ui://navwebmcp/report` | 1–6 read operations as panels, with **Refresh** |
+| `review_action` (≥ 3.2.0) | `ui://navwebmcp/confirm` | Any write that requires confirmation: the server's preview, **Approve** runs it, **Keep it** declines |
 | `book`, `cancelReservation` | (none) | `_meta.ui.visibility: ["app"]`: called by a view, hidden from the model, which still reaches them through `invoke` |
 
 Each tool is listed only when the caller's role and token scope allow it, as always: a
@@ -527,6 +528,24 @@ refuses anything but read operations (`INVALID_INPUT`, `details[0].path: "panels
 The result is `{ title, generatedAt, panels: [{ name, title, args, success, data | error }] }`,
 in `structuredContent` for the view and as JSON text for the model.
 
+**`review_action({ name, args? })`** (≥ 3.2.0) is for writes that require confirmation
+(`INVALID_INPUT` for any other). It runs the write as a dry run through `invoke`, so the
+role, scope and credit checks apply and nothing is changed, and returns
+`{ name, title, args, preview, expiresAt, status }`. The `confirmationToken` goes in the
+result's `_meta["io.navwebmcp/confirmationToken"]`, for the view, and not in the content
+or `structuredContent` the model reads. So the write runs when the user clicks **Approve**
+(the view calls `invoke` with the token), not when the model decides. (A host that did show
+`_meta` to the model would leave the model where `CONFIRMATION_REQUIRED` already does:
+holding a token it must only use with the user's approval.) After either button the view tells
+the model what happened.
+
+**What else the views do (≥ 3.2.0).** Each has **Open in NavWebMcp** (the host's
+`ui/open-link`, to the site's address the server writes into the view), **Full screen**
+where the host offers that display mode, and a placeholder while the model is still writing
+the call (from `ui/notifications/tool-input-partial`; the dashboard shows its title and
+panel names as they arrive). After a booking, **Ask Claude about it** posts a message into
+the conversation (`ui/message`), on the user's click only.
+
 **Security.** A view runs in the host's sandboxed iframe and talks only to the host
 (postMessage JSON-RPC: `ui/initialize`, the tool input and result, `tools/call`,
 `ui/update-model-context`). Its clicks reach the server as `tools/call` on the user's own
@@ -537,8 +556,15 @@ click. Views are self-contained documents (no external scripts, styles or reques
 `csp` domains), and people's free text is rendered as text, never as HTML. After a
 booking or a cancellation the view tells the model with `ui/update-model-context`.
 
-The views are plain JavaScript in `lib/apps/views/`, compiled into the server by
-`npm run gen:apps` (`lib/apps/views.generated.ts`); a test fails when the two disagree.
+The views (≥ 3.2.0) are React on the official SDK (`@modelcontextprotocol/ext-apps`),
+reusing the site's components (`AvailabilityList`, `ReservationList`) and its tokens
+(`app/base.css`), mapped onto the host's theme variables, with dark values of their own.
+`npm run gen:apps` builds each with Vite into one self-contained document (Preact compat
+in place of React, which keeps a view near 260 kB instead of 430 kB) and compiles them into
+the server (`lib/apps/views.generated.ts`). `lib/apps/views.manifest.json` records each
+view's sources, size and the 300 kB budget; a test fails when the views are stale or over it.
+`npm run test:apps` drives every view in a browser, in a test host built on the SDK's
+`AppBridge` (`tests/apps-host/`), against a running server.
 
 ## 7. RBAC and confirmation gates
 
@@ -713,6 +739,7 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 3.0.0 | Safe by default (breaking): people's free text wrapped as `{ untrusted }` on MCP (`?untrusted=plain` opts out), and an agent's bare `confirm: true` refused (`REQUIRE_CONFIRMATION_TOKEN=false` opts out) |
 | 3.1.0 | MCP Apps: views for availability and booking, reservations and reports, and `show_dashboard`, on hosts that declare `io.modelcontextprotocol/ui` |
 | 3.1.1 | Zod 4 inside (no schema change); `INVALID_INPUT` messages use Zod 4's wording, "Required" for a missing field |
+| 3.2.0 | MCP Apps on the official SDK: the views in React (Preact compat) with the site's components; `review_action` and its approval view; full screen, links to the site, follow-up messages and a placeholder while the call is written |
 
 ## 10. WebMCP standard and polyfill
 

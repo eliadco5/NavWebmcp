@@ -1,6 +1,6 @@
 ---
 name: navwebmcp-agent
-version: 3.1.1
+version: 3.2.0
 protocol: ">=2.0.0 <4.0.0"
 description: >
   How to drive a NavWebMcp server efficiently. Use when connected to a server
@@ -17,7 +17,7 @@ description: >
 
 # NavWebMcp agent guide
 
-NavWebMcp 2.x and 3.x · skill revision 3.1.1. This document is valid for any server whose
+NavWebMcp 2.x and 3.x · skill revision 3.2.0. This document is valid for any server whose
 `protocolVersion` satisfies `>=2.0.0 <4.0.0`. 3.0.0 changed two defaults, marked below:
 people's free text arrives wrapped (§ 8b), and a bare `confirm: true` is refused (§ 10). (On a 1.x server, a single `invoke` wraps
 the result twice and bad input may be `INVALID_ARGS`; see the 2.0.0 changelog.) If the server reports a version outside
@@ -483,11 +483,16 @@ has a few extra tools, and calling them shows the user a view next to your answe
 - `show_dashboard({ title?, panels: [{ name, args?, title? }] })` shows up to 6 read
   operations together. Use it when the user asks to *see* figures or an overview; writes are
   refused.
+- `review_action({ name, args? })` (≥ 3.2.0) shows the user what a write that requires
+  confirmation would do, with **Approve** and **Keep it**, and nothing runs until they
+  approve. On such a host, use it instead of asking for approval in text: call it, then wait
+  for the user. You don't get the token, and don't need it; the view runs the write.
 - `book` and `cancelReservation` may be listed for the views only. Call them through
   `invoke` as usual.
 
 What the user does in a view comes back to you as context ("The user booked reservation
-…"). Don't repeat it, and don't book or cancel the same thing again. You still get every
+…", "The user approved cancelReservation…", "The user declined…"), or, when they press a
+button for it, as a message from them. Don't repeat it, and don't book or cancel the same thing again. You still get every
 result as text, so answer as usual: the view is extra, not a replacement.
 
 ## 12. Credits and pacing (≥ 1.4.0)
