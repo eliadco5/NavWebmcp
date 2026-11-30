@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { defineOperation } from "@navwebmcp/server";
-import { ok } from "@navwebmcp/server";
+import { defineOperation } from "./types";
+import { ok } from "@/lib/result";
 import { housekeepingInspections } from "@/lib/seed";
 import { Id, InspectionSchema } from "./schemas";
 

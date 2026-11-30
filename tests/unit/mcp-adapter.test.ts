@@ -13,7 +13,7 @@ let server: McpServer
 async function connect(role: Role, userId: string, loaded: string[] = []) {
   await import('@/lib/operations/index')
   const { registerMcpTools, withMcpAuthRole } = await import('@/lib/adapters/mcp')
-  const { addLoaded } = await import('@navwebmcp/server')
+  const { addLoaded } = await import('@/lib/loadedTools')
   if (loaded.length) addLoaded(TOKEN, loaded)
 
   server = new McpServer({ name: 'test', version: '0.0.0' })
@@ -117,8 +117,8 @@ describe('tools/call', () => {
 
   it('tools/list publishes exactly the JSON Schemas describe_tool and WebMCP publish (no output schema for always-on tools)', async () => {
     const { tools } = await client.listTools()
-    const { registry } = await import('@navwebmcp/server')
-    const { inputObject, outputObject, toJsonSchema } = await import('@navwebmcp/server')
+    const { registry } = await import('@/lib/operations/registry')
+    const { inputObject, outputObject, toJsonSchema } = await import('@/lib/schema')
     const strip = ({ $schema: _d, ...rest }: Record<string, unknown>) => rest
     for (const t of tools) {
       const op = registry.find((o) => o.name === t.name)!

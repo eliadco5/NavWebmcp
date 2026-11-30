@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { defineOperation } from "@navwebmcp/server";
-import { ok } from "@navwebmcp/server";
+import { defineOperation } from "./types";
+import { ok } from "@/lib/result";
 import { financePayments, financeAdjustments } from "@/lib/seed";
 import { IsoDate } from "./schemas";
 

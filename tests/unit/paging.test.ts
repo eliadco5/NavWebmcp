@@ -7,7 +7,7 @@ import { describe, it, expect, beforeAll, afterEach } from 'vitest'
 import { McpServer, InMemoryTransport } from '@modelcontextprotocol/server'
 import { Client } from '@modelcontextprotocol/client'
 import { adminCtx, customerCtx, supportCtx } from '@/tests/helpers'
-import type { Actor, OperationContext } from '@navwebmcp/server'
+import type { Actor, OperationContext } from '@/lib/operations/types'
 
 beforeAll(async () => {
   await import('@/lib/operations/index')
@@ -22,8 +22,8 @@ const PAGED = [
 async function setup() {
   // setup.ts resets modules before each test: load the registry again.
   await import('@/lib/operations/index')
-  const { execute } = await import('@navwebmcp/server')
-  const { registry } = await import('@navwebmcp/server')
+  const { execute } = await import('@/lib/operations/execute')
+  const { registry } = await import('@/lib/operations/registry')
   const { tasksStore } = await import('@/lib/seed/tasks')
   return { execute, registry, tasks: tasksStore() }
 }
@@ -302,7 +302,7 @@ describe('MCP', () => {
   it('a projected page passes the SDK\'s output check and pages on', async () => {
     await import('@/lib/operations/index')
     const { registerMcpTools, withMcpAuthRole } = await import('@/lib/adapters/mcp')
-    const { addLoaded } = await import('@navwebmcp/server')
+    const { addLoaded } = await import('@/lib/loadedTools')
     const TOKEN = 'tok_paging'
     addLoaded(TOKEN, ['searchTasks'])
     const server = new McpServer({ name: 't', version: '0' })

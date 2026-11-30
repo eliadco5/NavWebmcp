@@ -17,7 +17,7 @@ before it:
 
 | # | Part | What it gives you | Main code |
 |---|---|---|---|
-| 1 | [One execution path](#1-one-execution-path-and-the-actor) | Every call, from every surface, knows **who** made it (human / agent / system) and **how** (channel, session, request) | `packages/server/src/execute.ts` |
+| 1 | [One execution path](#1-one-execution-path-and-the-actor) | Every call, from every surface, knows **who** made it (human / agent / system) and **how** (channel, session, request) | `lib/operations/execute.ts` |
 | 2 | [Sessions and agent identity](#2-sessions-and-agent-identity) | A session per sign-in and an identity per agent, each separately **revocable** | `lib/management/` |
 | 3 | [SOC2 audit trail](#3-the-soc2-audit-trail) | Append-only, **hash-chained**, redacted, retained, exportable record of every call and sign-in event | `lib/audit/` |
 | 4 | [Who created it, on the record](#4-who-created-it-on-the-record) | `createdBy` / `lastModifiedBy` on business records, linked to the audit event | `lib/provenance.ts` |
@@ -50,7 +50,7 @@ Before this layer, each surface (`/api/call`, the MCP adapter, nested calls from
 `invoke` and composites) did its own RBAC, validation and logging, and the server
 couldn't tell a person's click from the in-page agent's: both arrived at `/api/call`
 with the same cookie. Now **every** call goes through `execute()`
-(`packages/server/src/execute.ts`):
+(`lib/operations/execute.ts`):
 
 ```
 lookup → RBAC → input validation → handler → output check → audit + metrics
@@ -59,7 +59,7 @@ lookup → RBAC → input validation → handler → output check → audit + me
 Rejected calls (unknown operation, wrong role, invalid input) are recorded too. HTTP
 statuses and each surface's error codes are unchanged.
 
-Every call carries an **actor** and **call metadata** (`packages/server/src/types.ts`):
+Every call carries an **actor** and **call metadata** (`lib/operations/types.ts`):
 
 ```ts
 interface Actor {

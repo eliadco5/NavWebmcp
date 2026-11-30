@@ -3,7 +3,7 @@
 // registry is bundled into the browser, the service needs Redis and
 // node:crypto. lib/management/service.ts installs itself here when a server
 // entry point imports it (app/api/call/route.ts, lib/adapters/mcp.ts).
-import type { Actor, Channel } from "@navwebmcp/server";
+import type { Actor, Channel } from "@/lib/operations/types";
 import type { AuditEvent } from "@/lib/audit/types";
 import type { AuditQuery } from "@/lib/audit/store";
 import type { ChainVerification } from "@/lib/audit/chain";

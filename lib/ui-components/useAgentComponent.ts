@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { z } from "zod";
 import { getUiRegistry, type UiActionDef } from "./registry";
-import type { UiKind } from "@navwebmcp/server";
+import type { UiKind } from "./contract";
 
 export interface AgentComponentOptions<S extends Record<string, unknown>> {
   /** Stable, page-unique id, e.g. "tasks.table". Agents address the component by it. */

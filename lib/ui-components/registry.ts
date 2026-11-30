@@ -1,6 +1,6 @@
 import type { z } from "zod";
-import { ok, fail, type Result } from "@navwebmcp/server";
-import { toJsonSchema } from "@navwebmcp/server";
+import { ok, fail, type Result } from "@/lib/result";
+import { toJsonSchema } from "@/lib/schema";
 import {
   UI_ERROR,
   type UiKind,
@@ -8,7 +8,7 @@ import {
   type UiComponentContract,
   type UiSetStateResult,
   type UiActionResult,
-} from "@navwebmcp/server";
+} from "./contract";
 
 // The in-page side of the UI-component extension. Components register a typed
 // state contract here while mounted (lib/ui-components/useAgentComponent.ts).

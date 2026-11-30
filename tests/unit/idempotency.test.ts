@@ -4,16 +4,16 @@
 // expiry, composites, credits, and where the key is published.
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import { customerCtx, supportCtx } from '@/tests/helpers'
-import type { Actor, OperationContext } from '@navwebmcp/server'
+import type { Actor, OperationContext } from '@/lib/operations/types'
 
 const BOOK = { date: '2026-07-07', time: '18:00', partySize: 2, name: 'Dana' }
 const task = (title: string, idempotencyKey?: string) => ({ title, department: 'Housekeeping', priority: 'low', ...(idempotencyKey && { idempotencyKey }) })
 
 async function setup() {
   await import('@/lib/operations/index')
-  const exec = await import('@navwebmcp/server')
+  const exec = await import('@/lib/operations/execute')
   const { store } = await import('@/lib/store')
-  const port = await import('@navwebmcp/server')
+  const port = await import('@/lib/idempotency/port')
   return { ...exec, store, port }
 }
 
@@ -279,7 +279,7 @@ describe('credits', () => {
 describe('published contract', () => {
   it('every server-side write publishes idempotencyKey; no read, invoke or ui_* op does', async () => {
     const { registry } = await import('@/lib/operations/index')
-    const { isIdempotentOp } = await import('@navwebmcp/server')
+    const { isIdempotentOp } = await import('@/lib/idempotency/port')
     for (const op of registry) {
       expect('idempotencyKey' in op.inputSchema, op.name).toBe(isIdempotentOp(op))
     }
@@ -299,7 +299,7 @@ describe('published contract', () => {
     expect(caps.data.tools.find((t: any) => t.name === 'book').idempotent).toBe(true)
     expect(caps.data.tools.find((t: any) => t.name === 'getReservation').idempotent).toBeUndefined()
     const { mcpAnnotations } = await import('@/lib/adapters/mcp')
-    const { getOpByName } = await import('@navwebmcp/server')
+    const { getOpByName } = await import('@/lib/operations/execute')
     expect(mcpAnnotations(getOpByName().get('createReservation')!)).toMatchObject({ idempotentHint: true })
     expect(mcpAnnotations(getOpByName().get('getReservation')!)).not.toHaveProperty('idempotentHint')
   })

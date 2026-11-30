@@ -6,16 +6,16 @@ import { EMA_EXTENSION_ID, emaEnabled } from "@/lib/oauth/id-jag";
 import { attachSkills } from "@/lib/skills";
 import { scopesForRole } from "@/lib/auth";
 import type { Role } from "@/lib/auth";
-import type { TokenScope } from "@navwebmcp/server";
-import type { Principal } from "@navwebmcp/server";
+import type { TokenScope } from "@/lib/scope";
+import type { Principal } from "@/lib/access/types";
 import { authenticateAgentToken, requestInfo } from "@/lib/management/auth";
-import { PROTOCOL_VERSION } from "@navwebmcp/server";
+import { PROTOCOL_VERSION } from "@/lib/protocol";
 import { AGENT_INSTRUCTIONS } from "@/lib/agent-instructions";
 import { withSharedState } from "@/lib/shared-state";
 import { declaredTooLarge, readTextCapped } from "@/lib/http-limits";
 import { gateHint, withResponseGate } from "@/lib/credits/gate";
 import { quickRefusal } from "@/lib/credits";
-import { fail } from "@navwebmcp/server";
+import { fail } from "@/lib/result";
 
 // mcp-handler needs the Node runtime (lib/adapters/mcp.ts uses AsyncLocalStorage
 // from async_hooks) — don't let this get inferred to edge.

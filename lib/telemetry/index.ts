@@ -2,11 +2,11 @@
 // metrics.ts, summarised by ./summary.ts) and, when configured, OpenTelemetry
 // export (./otlp.ts). Importing this module from a server entry point turns it
 // on for execute() via ./port.ts.
-import { installTelemetry, type CallObservation } from "@navwebmcp/server";
+import { installTelemetry, type CallObservation } from "./port";
 import { recordCallMetrics } from "./metrics";
 import { enqueueOtlp } from "./otlp";
 
-export type { CallObservation } from "@navwebmcp/server";
+export type { CallObservation } from "./port";
 export { getUsageSummary, liveConnections, LATENCY_SLO_MS, type UsageSummary, type UsageQuery } from "./summary";
 
 /** Never throws, and never blocks on the network beyond one metrics write. */

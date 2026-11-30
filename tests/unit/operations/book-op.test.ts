@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, beforeEach } from 'vitest'
-import { customerCtx, adminCtx, supportCtx, alwaysOnOp } from '@/tests/helpers'
+import { customerCtx, adminCtx, supportCtx } from '@/tests/helpers'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let bookOp: any
@@ -262,7 +262,7 @@ describe('bookOp in registry', () => {
   })
 
   it('is discoverable via explore(reservation.booking)', async () => {
-    const { explore } = await alwaysOnOp('explore')
+    const { explore } = await import('@/lib/operations/explore')
     const result = await explore.handler({ path: 'reservation.booking' }, customerCtx)
     expect(result.success).toBe(true)
     if (!result.success) throw new Error(result.error.message)
@@ -271,7 +271,7 @@ describe('bookOp in registry', () => {
   })
 
   it('is discoverable via search("book")', async () => {
-    const { search } = await alwaysOnOp('search')
+    const { search } = await import('@/lib/operations/search')
     const result = await search.handler({ pattern: 'book' }, customerCtx)
     expect(result.success).toBe(true)
     if (!result.success) throw new Error(result.error.message)
@@ -280,7 +280,7 @@ describe('bookOp in registry', () => {
   })
 
   it('describe_tool("book") returns full inputSchema', async () => {
-    const { describeTool } = await alwaysOnOp('describeTool')
+    const { describeTool } = await import('@/lib/operations/describeTool')
     const result = await describeTool.handler({ name: 'book' }, customerCtx)
     expect(result.success).toBe(true)
     if (!result.success) throw new Error(result.error.message)
@@ -292,7 +292,7 @@ describe('bookOp in registry', () => {
   })
 
   it('invoke("book") dispatches to bookOp handler', async () => {
-    const { invoke } = await alwaysOnOp('invoke')
+    const { invoke } = await import('@/lib/operations/invoke')
     const found = await firstAvailableSlot(2)
     const { slot, date } = found!
     const result = await invoke.handler(

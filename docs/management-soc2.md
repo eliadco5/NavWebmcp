@@ -17,7 +17,7 @@ It answers three questions for every action in the app:
 
 Every operation call, from any surface (the UI, the in-page WebMCP agent, an
 external MCP agent, or a composite calling other operations), goes through one
-function, `execute()` (`packages/server/src/execute.ts`). It enforces RBAC and input
+function, `execute()` (`lib/operations/execute.ts`). It enforces RBAC and input
 validation, runs the handler, and then writes one audit event
 (`lib/audit/`) and one telemetry observation (`lib/telemetry/`). Sign-ins, logouts,
 role switches, agent-token issuance and revocations are audited by the routes that
@@ -47,7 +47,7 @@ of the same user are distinguishable in the trail and revocable separately.
 
 | SOC 2 criterion | What the system does | Where |
 |---|---|---|
-| **CC6.1** Logical access: authorised users only | RBAC on every operation in `execute()`, on all surfaces. Admin APIs behind one guard (`requireAdmin`). The activity feed (`GET /api/audit`) shows non-admins only their own calls in full. | `packages/server/src/execute.ts`, `lib/management/guard.ts`, `lib/auditlog.ts` (`scopeFeed`) |
+| **CC6.1** Logical access: authorised users only | RBAC on every operation in `execute()`, on all surfaces. Admin APIs behind one guard (`requireAdmin`). The activity feed (`GET /api/audit`) shows non-admins only their own calls in full. | `lib/operations/execute.ts`, `lib/management/guard.ts`, `lib/auditlog.ts` (`scopeFeed`) |
 | **CC6.2** Credentials issued to registered users | Per-session ids in signed cookies; per-agent client ids in bearer tokens. Token issuance and agent-client creation are audited. | `lib/auth-tokens.ts`, `app/api/agent-clients` |
 | **CC6.3** Access removed when no longer needed | Logout ends the session server-side. Users revoke their own agents; admins revoke any session or agent client. Revocation takes effect on the next request, across all server instances. Revoking a session also disconnects the agents it authorised (a logout deliberately doesn't). | `lib/management/auth.ts`, `lib/management/sessions.ts`, `/api/admin/sessions`, `/api/admin/clients`, `revokeSession` / `revokeAgentClient` ops |
 | **CC7.2** Monitoring for anomalies | Every denial is audited with outcome `denied` (RBAC, failed sign-in with IP and attempted username, use of a revoked session or agent token, non-admin hitting admin APIs). Usage metrics show error and denial rates, human vs agent activity, and latency against the SLO. Audit events can stream to a SIEM. | `lib/audit/`, `lib/telemetry/`, Management tab |

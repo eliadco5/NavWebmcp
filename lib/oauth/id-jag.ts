@@ -33,7 +33,7 @@ import { oidcSettings } from "@/lib/access/config";
 import { normaliseGroups } from "@/lib/access/policy";
 import { getIdpUser, idpUserId, upsertIdpUser, type IdpUser } from "@/lib/access/idp-users";
 import { resolveUser } from "@/lib/access/resolve";
-import { normaliseScope, type TokenScope } from "@navwebmcp/server";
+import { normaliseScope, type TokenScope } from "@/lib/scope";
 import { accessTokenTtlS, issuer, oauthEnabled } from "./config";
 import type { OAuthClient } from "./clients";
 import { OAuthError, scopeFromOAuth, type TokenResponse } from "./grants";

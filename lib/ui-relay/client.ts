@@ -7,7 +7,7 @@
 //     results straight back.
 import { getUiRegistry, type UiComponentRegistry } from "@/lib/ui-components/registry";
 import { getTabId } from "@/lib/ui-components/local";
-import type { UiCommand } from "@navwebmcp/server";
+import type { UiCommand } from "@/lib/ui-components/contract";
 
 const HEARTBEAT_MS = 10_000;          // < SNAPSHOT_TTL_MS (30s)
 const POLL_VISIBLE_MS = 1_000;

@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { defineOperation } from "@navwebmcp/server";
+import { defineOperation } from "./types";
 import { hostVipGuestOrchestration } from "@/lib/core/hostVipGuest";
-import { makeDispatch } from "@navwebmcp/server";
+import { makeDispatch } from "./dispatch";
 import { Id, Points, LongText, PreferencesSchema, LoyaltySchema } from "./schemas";
 
 export const hostVipGuestOp = defineOperation({

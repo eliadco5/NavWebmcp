@@ -7,9 +7,9 @@
 // same token. Without Redis, or while it is down, the per-process map in
 // ./port.ts is used: the same fail-open trade-off as the rest of shared state.
 import { getRedis } from "@/lib/shared-state/redis";
-import { hmacSigner, importHmacKey, installConfirmation, memoryConfirmationPort, type ConfirmationPort } from "@navwebmcp/server";
+import { hmacSigner, importHmacKey, installConfirmation, memoryConfirmationPort, type ConfirmationPort } from "./port";
 
-export * from "@navwebmcp/server";
+export * from "./port";
 
 function secret(): string {
   return process.env.CONFIRMATION_SECRET ?? process.env.AUTH_SECRET ?? "agentbridge-demo-insecure-confirmation-key";

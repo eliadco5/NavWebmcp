@@ -1,4 +1,4 @@
-import { fail } from "@navwebmcp/server";
+import { fail } from "@/lib/result";
 
 // Request-size limits for the JSON routes. Without them a caller could post a
 // body of any size and the server would buffer and parse all of it before any

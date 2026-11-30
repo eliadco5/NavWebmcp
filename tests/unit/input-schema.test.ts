@@ -20,8 +20,8 @@ let registry: any[]
 let schema: any
 beforeEach(async () => {
   await import('@/lib/operations/index')
-  registry = (await import('@navwebmcp/server')).registry
-  schema = await import('@navwebmcp/server')
+  registry = (await import('@/lib/operations/registry')).registry
+  schema = await import('@/lib/schema')
 })
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -84,7 +84,7 @@ describe('unknown input keys are rejected, not silently dropped', () => {
   })
 
   it('dispatch (invoke / composites)', async () => {
-    const { runOne } = await import('@navwebmcp/server')
+    const { runOne } = await import('@/lib/operations/dispatch')
     const r = await runOne('updateGuestPreferences', typo, adminCtx)
     expect(r.success).toBe(false)
     if (!r.success) {
@@ -109,7 +109,7 @@ describe('unknown input keys are rejected, not silently dropped', () => {
   })
 
   it('nothing was written by the rejected calls', async () => {
-    const { runOne } = await import('@navwebmcp/server')
+    const { runOne } = await import('@/lib/operations/dispatch')
     await runOne('updateGuestPreferences', typo, adminCtx)
     const r = await runOne('getGuestPreferences', { guestId: 'g_001' }, adminCtx)
     expect(r.success && (r.data as { preferences: { specialNotes: string } }).preferences.specialNotes)
@@ -132,7 +132,7 @@ describe('tightened fields', () => {
   })
 
   it('confirm: false still reaches the handler and returns CONFIRMATION_REQUIRED', async () => {
-    const { runOne } = await import('@navwebmcp/server')
+    const { runOne } = await import('@/lib/operations/dispatch')
     const r = await runOne('deleteTask', { taskId: 'task_003', confirm: false }, adminCtx)
     expect(r.success).toBe(false)
     if (!r.success) expect(r.error.code).toBe('CONFIRMATION_REQUIRED')

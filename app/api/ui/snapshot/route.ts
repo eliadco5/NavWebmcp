@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { authenticateSession } from "@/lib/management/auth";
-import { UiPageSnapshotSchema, TabRef } from "@navwebmcp/server";
+import { UiPageSnapshotSchema, TabRef } from "@/lib/ui-components/contract";
 import { putSnapshot, removeSnapshot } from "@/lib/ui-relay/store";
 import { readTextCapped } from "@/lib/http-limits";
 

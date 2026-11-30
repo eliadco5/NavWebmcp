@@ -19,7 +19,7 @@ async function connect(role: Role, userId: string, opts: { url?: string; loaded?
   const { registerMcpTools, withMcpAuthRole } = await import('@/lib/adapters/mcp')
   const { registerEvents } = await import('@/lib/adapters/mcp-events')
   const { attachSkills } = await import('@/lib/skills')
-  const { addLoaded } = await import('@navwebmcp/server')
+  const { addLoaded } = await import('@/lib/loadedTools')
   if (opts.loaded?.length) addLoaded(TOKEN, opts.loaded)
 
   const server = new McpServer({ name: 'test', version: '0.0.0' })

@@ -18,8 +18,8 @@ let bugId: string
 
 beforeEach(async () => {
   await import('@/lib/operations/index')
-  registry = (await import('@navwebmcp/server')).registry
-  schema = await import('@navwebmcp/server')
+  registry = (await import('@/lib/operations/registry')).registry
+  schema = await import('@/lib/schema')
   const seed = await import('@/lib/seed/store')
   today = seed.today()
   yesterday = seed.daysAgo(1)
@@ -274,7 +274,7 @@ describe('a paged, projected list matches the published outputSchema', () => {
     it(`${name} paged`, async () => {
       const op = registry.find((o) => o.name === name)
       if (!op.listInfo) return
-      const { execute } = await import('@navwebmcp/server')
+      const { execute } = await import('@/lib/operations/execute')
       const r = await execute(name, { ...cases[0].args(), limit: 1, fields: [op.listInfo.id] }, adminCtx) as any
       expect(r.success, JSON.stringify(r.error)).toBe(true)
       const wire = JSON.parse(JSON.stringify(r.data))

@@ -7,7 +7,7 @@
 import { cookies } from "next/headers";
 import type { User } from "@/lib/auth";
 import { auditAdmin, humanActor } from "@/lib/audit";
-import type { Actor } from "@navwebmcp/server";
+import type { Actor } from "@/lib/operations/types";
 import { authenticateSession, requestInfo, type RequestInfo } from "./auth";
 
 export interface AdminContext {
