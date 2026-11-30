@@ -12,12 +12,10 @@ describe('packages/', () => {
   }, 60_000)
 
   it('the app consumes the packages by name, like any other user would', async () => {
-    const { buildIndex } = await import('@navwebmcp/search')
-    const { UntrustedText } = await import('@navwebmcp/untrusted')
     const { getModelContext } = await import('@navwebmcp/webmcp-polyfill')
     const { BugReportSchema } = await import('@navwebmcp/bug-reporter/schema')
     const { createBugReportHandler } = await import('@navwebmcp/bug-reporter-server')
-    expect([typeof buildIndex, typeof UntrustedText, typeof getModelContext, typeof BugReportSchema.parse, typeof createBugReportHandler])
-      .toEqual(['function', 'function', 'function', 'function', 'function'])
+    expect([typeof getModelContext, typeof BugReportSchema.parse, typeof createBugReportHandler])
+      .toEqual(['function', 'function', 'function'])
   })
 })

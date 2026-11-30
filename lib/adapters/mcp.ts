@@ -24,7 +24,7 @@ import { executeDetailed, requestMeta } from "@/lib/operations/execute";
 import type { ConfirmationInfo, CreditInfo, IdempotencyInfo, ProtocolError, Result } from "@/lib/result";
 import { getOpByName } from "@/lib/operations/execute";
 import { FORMAT_HEADER, TEXT_FORMATS, type TextFormat } from "@/lib/constants";
-import { UNTRUSTED_HEADER, untrustedModeFrom, wrapUntrusted, wrappedShape, type UntrustedMode } from "@navwebmcp/untrusted";
+import { UNTRUSTED_HEADER, untrustedModeFrom, wrapUntrusted, wrappedShape, type UntrustedMode } from "@/lib/untrusted";
 import { creditCost } from "@/lib/credits/policy";
 import { isIdempotentOp } from "@/lib/idempotency/port";
 import { noteAgentSoftware } from "@/lib/management/sessions";

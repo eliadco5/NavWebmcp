@@ -1,7 +1,7 @@
 import { canAccess, type Access } from "@/lib/scope";
 import type { Operation } from "@/lib/operations/types";
 import { creditCost } from "@/lib/credits/policy";
-import { buildIndex, rank, type SearchIndex } from "@navwebmcp/search";
+import { buildIndex, rank, type SearchIndex } from "@/lib/search/rank";
 
 /** search({ query }) ranks by these fields (NavWebMcp 2.8.0), in the order `matchedOn`
  *  lists them: a word in an operation's name says more than one in a sentence. */

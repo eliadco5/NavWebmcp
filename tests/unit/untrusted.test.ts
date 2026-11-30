@@ -1,15 +1,15 @@
 // @vitest-environment node
 // Field-level untrusted content (NavWebMcp 2.9.0) in this app: every free-text
 // field is marked, and the surfaces that don't opt in (the UI, /api/call) still
-// get plain strings. The package itself (@navwebmcp/untrusted) has its own tests.
+// get plain strings. The marker itself is tested in untrusted-text.test.ts.
 import { describe, it, expect } from 'vitest'
 import { z } from 'zod'
 import {
   UntrustedText, containsUntrusted, isUntrustedText, untrustedModeFrom, wrapUntrusted, wrappedSchema, wrappedShape,
-} from '@navwebmcp/untrusted'
+} from '@/lib/untrusted'
 import { supportCtx } from '@/tests/helpers'
 
-// The marker, wrapping and the mode are tested in packages/untrusted/test.
+// The marker, wrapping and the mode are tested in untrusted-text.test.ts.
 
 describe('the operations', () => {
   it('every field described as untrusted free text is marked, and only those', async () => {

@@ -4,7 +4,7 @@
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
-[`navwebmcp-conformance`](../packages/conformance/README.md) checks a running server against this document: `npx navwebmcp-conformance <url> --token <bearer>`. Each rule below that it checks names the check, as **Check:** `id`.
+[The conformance kit](../lib/conformance/README.md) checks a running server against this document: `npm run conformance -- <url> --token <bearer>` from a checkout of this repository. Each rule below that it checks names the check, as **Check:** `id`.
 
 ## 1. Conventions
 

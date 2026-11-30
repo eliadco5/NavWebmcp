@@ -31,7 +31,7 @@
     "build-pptx": "node scripts/build-pptx.mjs",
     "gen:skills": "node scripts/gen-skills.mjs",
     "gen:spec": "node scripts/gen-spec.mjs",
-    "conformance": "node packages/conformance/bin/navwebmcp-conformance.mjs",
+    "conformance": "node lib/conformance/cli.mjs",
     "test:idp": "node scripts/e2e-idp.mjs"
   },
   "dependencies": {
@@ -56,6 +56,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitest/coverage-v8": "^4.1.10",
+    "ajv": "^8.17.1",
     "jsdom": "^29.1.1",
     "playwright": "^1.52.0",
     "pptxgenjs": "^4.0.1",

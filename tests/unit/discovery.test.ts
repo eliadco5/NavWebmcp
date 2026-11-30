@@ -114,7 +114,7 @@ describe('search({ query })', () => {
   })
 })
 
-// tokenize() and stem() are tested with the ranker, in packages/search/test.
+// tokenize() and stem() are tested with the ranker, in search.test.ts.
 
 describe('describe_tool guides', () => {
   it('every business operation has a guide; every write says what it changes', async () => {

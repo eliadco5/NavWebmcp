@@ -3,7 +3,7 @@
 Checks a running [NavWebMcp](../../spec/SPEC.md) server against the specification, over real MCP Streamable HTTP.
 
 ```bash
-npx navwebmcp-conformance https://your-server.example --token "$TOKEN"
+npm run conformance -- https://your-server.example --token "$TOKEN"
 ```
 
 ```
@@ -34,7 +34,7 @@ Each check names the spec rule it tests (Appendix B of the spec). A broken MUST 
 ## As a library
 
 ```js
-import { runChecks, CHECKS } from "navwebmcp-conformance";
+import { runChecks, CHECKS } from "@/lib/conformance/checks.mjs";
 const results = await runChecks({ url: "https://host/api/mcp", token, era: "modern" });
 // [{ id, rule, level: "MUST" | "SHOULD", status: "pass" | "fail" | "warn" | "skip", detail? }]
 ```
@@ -43,4 +43,4 @@ const results = await runChecks({ url: "https://host/api/mcp", token, era: "mode
 
 Confirmation tokens and elicitation, scoped tokens, OAuth and enterprise-managed authorization, Events and Skills. They need a second token or knowledge of the server's operations.
 
-The JSON Schemas it validates against come from the spec (`spec/schemas/`); they are copied into the package when it is packed.
+The JSON Schemas it validates against are the spec's, read from `spec/schemas/`.

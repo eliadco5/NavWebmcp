@@ -93,7 +93,7 @@ describe('SPEC.md', () => {
     const spec = readFileSync(path.join(ROOT, 'SPEC.md'), 'utf8')
     const appendix = spec.slice(spec.indexOf('## Appendix B'))
     const named = new Set([...appendix.matchAll(/`([a-z]+\.[a-z-]+)`/g)].map((m) => m[1]))
-    const { CHECK_IDS } = await import('@/packages/conformance/src/checks.mjs')
+    const { CHECK_IDS } = await import('@/lib/conformance/checks.mjs')
     expect([...named].sort()).toEqual([...CHECK_IDS].sort())
   })
 })
