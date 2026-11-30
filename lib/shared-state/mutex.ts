@@ -6,8 +6,8 @@ import { AsyncLocalStorage } from "async_hooks";
 // process (Vercel functions serve concurrent requests, not just concurrent
 // instances) can interleave: request B's hydrate can stomp the exact objects
 // request A is mid-write on, and A's write is lost before A ever flushes. That's
-// a same-instance data-loss bug, distinct from (and worse than) the
-// cross-instance last-write-wins trade-off this whole feature already accepts.
+// a same-instance data-loss bug. (Across instances, saves are compare-and-set
+// with a record-level merge: lib/shared-state/index.ts casSave, merge.ts.)
 //
 // Only routes that call withSharedState() take this lock — read-only polling
 // (GET /api/audit) deliberately bypasses it entirely, see lib/shared-state/index.ts.

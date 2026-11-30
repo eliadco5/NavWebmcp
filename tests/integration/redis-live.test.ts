@@ -225,4 +225,48 @@ describe.skipIf(!URL)('against a real Redis', () => {
     globalThis.__mgmtRecords = undefined
     expect(await getRecord('idpLinks', id)).toEqual({ userId: 'idp_target' })
   })
+
+  it('shared state: another instance saving the same section mid-request loses neither booking', async () => {
+    await import('@/lib/operations/index')
+    const { execute } = await import('@/lib/operations/execute')
+    const { withSharedState, keyFor } = await import('@/lib/shared-state')
+    const { getRedis } = await import('@/lib/shared-state/redis')
+    const r = (await getRedis())!
+    const ctx = (userId: string) => ({ userId, role: 'customer' as const, token: '', actor: { type: 'human' as const, userId, role: 'customer' as const, assurance: 'asserted' as const }, meta: { channel: 'ui' as const } })
+    // Seed the section, so both "instances" start from the same version.
+    await withSharedState(async () => { await execute('book', { date: '2027-02-01', time: '10:00', partySize: 2, name: 'Seed' }, ctx('u_alice') as never) })()
+    const v0 = Number(await r.get(keyFor('booking:v')))
+    let otherId = ''
+    const mine = await withSharedState(async () => {
+      // Instance B saves first: it read v0 too, added its booking and wrote v0+1.
+      const theirs = JSON.parse((await r.get(keyFor('booking')))!)
+      otherId = 'other_' + crypto.randomUUID().slice(0, 6)
+      theirs.reservations.push({ id: otherId, slotId: 'slot_2027-02-01_2000', name: 'B', partySize: 2, date: '2027-02-01', time: '20:00', createdAt: new Date().toISOString(), userId: 'u_bob', status: 'pending' })
+      await r.multi().set(keyFor('booking'), JSON.stringify(theirs)).set(keyFor('booking:v'), String(v0 + 1)).exec()
+      // This instance's own booking, from the state it hydrated at v0.
+      return execute('book', { date: '2027-02-01', time: '12:00', partySize: 2, name: 'A' }, ctx('u_alice') as never)
+    })()
+    expect(mine.success).toBe(true)
+    const saved = JSON.parse((await r.get(keyFor('booking')))!) as { reservations: { id: string; name: string }[] }
+    const ids = saved.reservations.map((x) => x.id)
+    expect(ids).toContain(otherId)
+    expect(ids).toContain((mine as { data: { reservation: { id: string } } }).data.reservation.id)
+    expect(saved.reservations.some((x) => x.name === 'Seed')).toBe(true)
+    expect(Number(await r.get(keyFor('booking:v')))).toBe(v0 + 2)
+  })
+
+  it('activity feed: its own list, newest first, trimmed at 100, read by readAuditEntries', async () => {
+    const { auditLog } = await import('@/lib/auditlog')
+    const { flushFeedNow, readAuditEntries, keyFor } = await import('@/lib/shared-state')
+    const { getRedis } = await import('@/lib/shared-state/redis')
+    const r = (await getRedis())!
+    for (let i = 0; i < 120; i++) auditLog.record(`op${i}`, {}, true, 'agent')
+    await flushFeedNow()
+    expect(await r.lLen(keyFor('feed'))).toBe(100)
+    const feed = await readAuditEntries()
+    expect(feed[0].operation).toBe('op119')
+    expect(feed.at(-1)!.operation).toBe('op20')
+    // Not part of the sections every request reads.
+    expect(await r.exists(keyFor('audit'))).toBe(0)
+  })
 })
