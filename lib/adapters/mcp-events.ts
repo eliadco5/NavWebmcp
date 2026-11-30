@@ -7,6 +7,7 @@
 import { ProtocolError, type McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Role } from "@/lib/auth";
+import type { TokenScope } from "@/lib/scope";
 import { credits as creditsPort } from "@/lib/credits/port";
 import { bytesOf } from "@/lib/credits/policy";
 import { requestMeta } from "@/lib/operations/execute";
@@ -30,8 +31,9 @@ function viewerOf(ctx: HandlerContext): { viewer: Viewer; actor: Actor } {
   const role = auth?.extra?.role as Role | undefined;
   if (!userId || !role) throw new ProtocolError(EVENTS_ERRORS.Forbidden, "A valid user token is required.", { reason: "unauthenticated" });
   const clientId = auth?.clientId ?? userId;
+  const scope = auth?.extra?.scope as TokenScope | undefined;
   return {
-    viewer: { userId, role, clientId },
+    viewer: { userId, role, clientId, ...(scope && { scope }) },
     actor: {
       type: "agent", userId, role, assurance: "verified",
       sessionId: auth?.extra?.sid as string | undefined,
@@ -50,7 +52,7 @@ export function registerEvents(server: McpServer): void {
 
   s.setRequestHandler("events/list", { params: AnyParams }, async (_params, ctx) => {
     const { viewer } = viewerOf(ctx as HandlerContext);
-    return { resultType: "complete", events: listEventTypes(viewer.role) };
+    return { resultType: "complete", events: listEventTypes(viewer) };
   });
 
   s.setRequestHandler("events/poll", { params: AnyParams }, async (params, ctx) => {

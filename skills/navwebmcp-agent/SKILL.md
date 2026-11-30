@@ -1,6 +1,6 @@
 ---
 name: navwebmcp-agent
-version: 2.9.0
+version: 2.10.0
 protocol: ">=2.0.0 <3.0.0"
 description: >
   How to drive a NavWebMcp server efficiently. Use when connected to a server
@@ -17,7 +17,7 @@ description: >
 
 # NavWebMcp agent guide
 
-NavWebMcp 2.x · skill revision 2.9.0. This document is valid for any server whose
+NavWebMcp 2.x · skill revision 2.10.0. This document is valid for any server whose
 `protocolVersion` satisfies `>=2.0.0 <3.0.0`. (On a 1.x server, a single `invoke` wraps
 the result twice and bad input may be `INVALID_ARGS`; see the 2.0.0 changelog.) If the server reports a version outside
 that range, trust its own `getCapabilities` / `describe_tool` output over this document —
@@ -65,6 +65,9 @@ a single schema. If the surface supports batching (see §5), issue both as one b
   `capabilityHash` is **role-scoped** — two different callers legitimately get different
   hashes for the same registry. **Never share a cached manifest across two different
   credentials.**
+- A **scoped token** (≥ 2.10.0) sees less than its role: `getCapabilities` lists only what
+  it may call and returns its `scope` (e.g. `{ "permissions": ["read"],
+  "limits": { "maxRefundAmount": 100 } }`). Plan within it (§ 10b).
 
 ## 3. Why `tools/list` looks almost empty
 
@@ -356,6 +359,34 @@ invoke({ name: "book", args: { date, time, partySize, name, idempotencyKey: "3f6
 - A keyed composite (`book`) passes derived keys to the writes it runs, so a retried
   composite is idempotent end to end.
 
+## 10b. Your token's scope, and saying why (≥ 2.10.0)
+
+The user may have connected you with less than their role: read only, some modules or
+operations, a refund cap, a number of calls per hour, a shorter life. Discovery already
+reflects it (`tools/list`, `explore`, `search`, `describe_tool`, `getCapabilities` and
+`events/list` only show what the token allows), so:
+
+- Read `getCapabilities().scope` on connect. If the task needs something the scope
+  excludes, say so before starting, rather than doing half of it.
+- `FORBIDDEN` whose `details[0].path` starts with `scope` means the token doesn't allow it.
+  Don't retry, and don't try to reach it through `invoke` or a composite (they're held to
+  the same scope): tell the user, who can connect a token that allows it.
+- `scope.limits.maxRefundAmount`: a refund above it is refused, in the `dryRun` preview too.
+  Offer a smaller one, or let the user do it.
+- `RATE_LIMITED` (`maxCallsPerHour`): wait the time in the message. Batches count as one
+  call, so batch independent work with `invoke({ calls })`.
+
+**`reason` on writes.** Every write accepts an optional `reason` (≤ 200 characters), kept
+in the audit trail, so a person reviewing it later sees why you did it. Pass one sentence
+in the user's terms ("Guest called to move the booking to 8 pm."). A write that already has
+its own `reason` field (`issueRefund`) uses that one.
+
+```json
+invoke({ "name": "cancelReservation",
+         "args": { "reservationId": "r_17", "reason": "Guest asked by email to cancel.",
+                   "confirmationToken": "c1.…" } })
+```
+
 ## 11. Operating the UI (≥ 1.3.0)
 
 Business operations return data **to you**. The user's screen does not change. When the
@@ -494,7 +525,8 @@ Every error has the same shape (≥ 2.0.0):
 | Code | Meaning | React |
 |---|---|---|
 | `UNAUTHENTICATED` | Credentials missing or expired | Re-authenticate. Don't retry the same call as-is. |
-| `FORBIDDEN` | Caller's role can't access this operation | Stop — `getCapabilities` already told you this was off-limits. Don't retry. |
+| `FORBIDDEN` | Caller's role can't access this operation; with `details[0].path` starting `scope`, your agent token's scope (≥ 2.10.0) | Stop — `getCapabilities` already told you this was off-limits. Don't retry; for a scope, tell the user (§ 10b). |
+| `RATE_LIMITED` | The token's `maxCallsPerHour` is reached (≥ 2.10.0) | Wait the time in the message, then retry; batch to make fewer calls. |
 | `INVALID_INPUT` | Arguments failed validation | Fix the fields in `details` (`describe_tool(name)` if unsure), retry once. |
 | `UNKNOWN_TOOL` | You called an operation name that doesn't exist | You likely guessed a name. Check `suggestions`, else use `search()`. |
 | `NOT_FOUND` | A referenced entity or module path doesn't exist | Not retryable with the same identifier. |
@@ -540,6 +572,8 @@ Read the `message` field for those — don't blind-retry a code you don't recogn
 - Calling a business operation and narrating its result when the user asked to *see* it on
   screen. Use `ui_set_state` instead.
 - Asking the user to confirm a `ui_*` change. It is view-only.
+- Trying to get around a scope refusal through `invoke`, a composite or another operation.
+- Leaving `reason` off a write the user will want to understand later.
 
 ## 15. Installing this skill
 

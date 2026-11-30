@@ -4,7 +4,7 @@ import { ok } from "@/lib/result";
 import { roleSatisfies } from "@/lib/auth";
 import { getOpByName } from "./dispatch";
 import { suggestOpNames } from "./execute";
-import type { Role } from "./types";
+import { accessOf, roleOf, scopeOf, scopeRefusal, type Access } from "@/lib/scope";
 import { inputObject, outputObject, toJsonSchema } from "@/lib/schema";
 import { ShortText, DescribedToolSchema } from "./schemas";
 import { creditCost } from "@/lib/credits/policy";
@@ -27,13 +27,16 @@ function bare(schema: Record<string, unknown>): Record<string, unknown> {
 
 /** `wrap`: the caller's connection wraps people's free text (2.9.0), so the
  *  output schema and the example say what it will actually receive. */
-function describeOne(name: string, role: Role, examples?: Record<string, Example>, wrap = false): z.infer<typeof DescribedToolSchema> {
+function describeOne(name: string, access: Access, examples?: Record<string, Example>, wrap = false): z.infer<typeof DescribedToolSchema> {
   const op = getOpByName().get(name);
   if (!op) {
-    const suggestions = suggestOpNames(name, role);
+    const suggestions = suggestOpNames(name, access);
     return { name, error: "UNKNOWN_TOOL", message: `No operation named '${name}'.`, ...(suggestions.length > 0 ? { suggestions } : {}) };
   }
-  if (!roleSatisfies(role as never, op.roles)) return { name, error: "FORBIDDEN", message: `Role '${role}' cannot access '${name}'.` };
+  const role = roleOf(access);
+  if (!roleSatisfies(role, op.roles)) return { name, error: "FORBIDDEN", message: `Role '${role}' cannot access '${name}'.` };
+  const outOfScope = scopeRefusal(scopeOf(access), op);
+  if (outOfScope) return { name, error: "FORBIDDEN", message: outOfScope.message };
   const out = wrap ? wrappedShape(op.outputSchema) : op.outputSchema;
   const example = examples?.[op.name];
   return {
@@ -75,7 +78,8 @@ export const describeTool = defineOperation({
   async handler({ name, examples }, ctx) {
     const ex = examples ? await loadExamples() : undefined;
     const wrap = ctx.meta?.untrusted === "wrap";
-    if (typeof name === "string") return ok(describeOne(name, ctx.role, ex, wrap));
-    return ok({ tools: name.map((n) => describeOne(n, ctx.role, ex, wrap)) });
+    const access = accessOf(ctx);
+    if (typeof name === "string") return ok(describeOne(name, access, ex, wrap));
+    return ok({ tools: name.map((n) => describeOne(n, access, ex, wrap)) });
   },
 });

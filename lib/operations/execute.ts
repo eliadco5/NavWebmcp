@@ -22,6 +22,9 @@ import {
   isIdempotentOp, scopeKey, sha256Hex, type IdempotencyRecord,
 } from "@/lib/idempotency/port";
 import { captureEvents } from "@/lib/events/port";
+import { canAccess, scopeRefusal, type Access } from "@/lib/scope";
+import { REASON_FIELD, hasInjectedReason, reasonOf } from "@/lib/reason";
+import { CALL_WINDOW_MS, callCounter, callWindow } from "@/lib/call-limit/port";
 
 /**
  * The single execution path for every operation call, whatever surface it came
@@ -76,15 +79,16 @@ function editDistance(a: string, b: string): number {
   return prev[b.length];
 }
 
-/** Up to 3 operation names the caller's role can see that look like `name`:
+/** Up to 3 operation names the caller can see that look like `name`:
  *  case-insensitive substring matches first, then small edit distances. Never
- *  names an op the role can't call, so it can't leak what exists. */
-export function suggestOpNames(name: string, role: Actor["role"]): string[] {
+ *  names an op the caller's role or token scope excludes, so it can't leak
+ *  what exists. */
+export function suggestOpNames(name: string, access: Access): string[] {
   const needle = name.toLowerCase();
   if (!needle) return [];
   const scored: { name: string; score: number }[] = [];
   for (const op of registry) {
-    if (!roleSatisfies(role, op.roles)) continue;
+    if (!canAccess(access, op)) continue;
     const hay = op.name.toLowerCase();
     const substring = hay.includes(needle) || needle.includes(hay);
     const dist = editDistance(needle, hay);
@@ -112,7 +116,8 @@ function normaliseFailure(result: Result<unknown>, meta: CallMeta): Result<unkno
 
 /** Where a call stopped. Lets a surface map gate failures to its own status
  *  codes (HTTP 404/403/429) without confusing them with a handler's own errors. */
-export type ExecuteStage = "credits" | "fanout" | "lookup" | "rbac" | "input" | "idempotency" | "confirmation" | "handler";
+export type ExecuteStage =
+  | "credits" | "fanout" | "lookup" | "rbac" | "scope" | "rate" | "input" | "idempotency" | "confirmation" | "handler";
 
 /** Fan-out limits for one request (invoke batches, composites, invoke inside invoke). */
 export const FANOUT = {
@@ -179,6 +184,7 @@ export async function executeDetailed(
     childKeySeq: new Map(),
     approvedBy: undefined,
     dryRun: undefined,
+    reason: undefined,
   };
   const callCtx: OperationContext = { ...ctx, actor, meta };
 
@@ -256,10 +262,31 @@ export async function executeDetailed(
   let idem: { scope: string; token: string } | undefined;
   try {
     if (!op) {
-      return finish("lookup", fail("UNKNOWN_TOOL", `No operation named '${name}'.`, { suggestions: suggestOpNames(name, actor.role) }));
+      return finish("lookup", fail("UNKNOWN_TOOL", `No operation named '${name}'.`, { suggestions: suggestOpNames(name, { role: actor.role, scope: ctx.scope }) }));
     }
     if (!roleSatisfies(actor.role, op.roles)) {
       return finish("rbac", fail("FORBIDDEN", `Role '${actor.role}' is not permitted to call '${name}'.`));
+    }
+    // 2.10.0: the agent token's scope, after the role (it can only narrow it).
+    // Nested calls inherit ctx.scope, so invoke and composites are held to it too.
+    const outOfScope = scopeRefusal(ctx.scope, op);
+    if (outOfScope) {
+      return finish("scope", fail("FORBIDDEN", outOfScope.message, {
+        details: [outOfScope],
+        hint: "This agent token doesn't allow it. Don't retry; tell the user, who can connect a token whose scope does.",
+      }));
+    }
+    const maxPerHour = ctx.scope?.limits?.maxCallsPerHour;
+    if (maxPerHour !== undefined && !nested) {
+      const w = callWindow(Date.now());
+      const count = await callCounter().hit(`c:${actor.agent?.clientId ?? actor.userId}`, w.start, CALL_WINDOW_MS);
+      if (count > maxPerHour) {
+        const mins = Math.max(1, Math.ceil(w.resetMs / 60_000));
+        return finish("rate", fail("RATE_LIMITED", `This agent token allows ${maxPerHour} calls per hour; the limit resets in ${mins} min.`, {
+          details: [{ path: "scope.limits.maxCallsPerHour", message: `At most ${maxPerHour} calls per clock hour.` }],
+          hint: `Wait ${mins} min, then retry. Batch work with invoke({ calls }) to make fewer calls.`,
+        }));
+      }
     }
     const parsed = inputObject(op.inputSchema).safeParse(args);
     if (!parsed.success) {
@@ -276,6 +303,14 @@ export async function executeDetailed(
       data = { ...data };
       delete data[DRY_RUN_FIELD];
       delete data[CONFIRMATION_TOKEN_FIELD];
+    }
+    // 2.10.0 audit reason: recorded for the call; the injected field never
+    // reaches the handler (an op's own `reason` input does). A write inside a
+    // composite without its own reason is recorded with the composite's.
+    meta.reason = acceptsDryRun(op) ? reasonOf(data) ?? (nested ? parentMeta.reason : undefined) : undefined;
+    if (hasInjectedReason(op) && REASON_FIELD in data) {
+      data = { ...data };
+      delete data[REASON_FIELD];
     }
     // 2.7.0 paging fields: the handler returns the full list, paged below.
     let page: PageRequest | undefined;

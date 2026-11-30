@@ -1,6 +1,6 @@
 import type { Operation } from "@/lib/operations/types";
 import type { Role } from "@/lib/auth";
-import { roleSatisfies } from "@/lib/auth";
+import { canAccess, scopeOf, type Access, type TokenScope } from "@/lib/scope";
 import { PROTOCOL_VERSION } from "@/lib/protocol";
 import { creditCost } from "@/lib/credits/policy";
 import { inputObject, outputObject, toJsonSchema } from "@/lib/schema";
@@ -79,10 +79,10 @@ export function computeCapabilityHash(ops: Operation<any, any>[]): string {
   return djb2(fingerprint);
 }
 
-/** Operations visible to a given role. */
+/** Operations visible to a role, narrowed by a token scope when there is one. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function visibleOps(role: Role, registry: Operation<any, any>[]): Operation<any, any>[] {
-  return registry.filter((op) => roleSatisfies(role, op.roles));
+export function visibleOps(access: Access, registry: Operation<any, any>[]): Operation<any, any>[] {
+  return registry.filter((op) => canAccess(access, op));
 }
 
 export interface CapabilityManifestTool {
@@ -102,16 +102,21 @@ export interface CapabilityManifestTool {
 export interface CapabilityManifest {
   /** Semver of the NavWebMcp protocol contract. Global — identical for every role. */
   protocolVersion: string;
-  /** 8-hex content hash of the ops visible to THIS role. Cache-bust key. */
+  /** 8-hex content hash of the ops visible to THIS caller (role and token
+   *  scope). Cache-bust key. */
   capabilityHash: string;
   count: number;
   tools: CapabilityManifestTool[];
+  /** The agent token's scope (2.10.0), when it has one: what it narrows, and
+   *  its limits. Absent for an unscoped token. */
+  scope?: TokenScope;
 }
 
 /** The manifest an agent receives from getCapabilities. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function capabilityManifest(role: Role, registry: Operation<any, any>[]): CapabilityManifest {
-  const ops = visibleOps(role, registry);
+export function capabilityManifest(access: Access, registry: Operation<any, any>[]): CapabilityManifest {
+  const ops = visibleOps(access, registry);
+  const scope = scopeOf(access);
   return {
     protocolVersion: PROTOCOL_VERSION,
     capabilityHash: computeCapabilityHash(ops),
@@ -125,5 +130,6 @@ export function capabilityManifest(role: Role, registry: Operation<any, any>[]):
       ...(isIdempotentOp(op) && { idempotent: true as const }),
       credits: creditCost(op),
     })),
+    ...(scope && { scope }),
   };
 }

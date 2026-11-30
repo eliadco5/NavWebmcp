@@ -125,6 +125,7 @@ export function auditOperation(a: OperationAudit): Promise<AuditEvent | null> {
     ...(a.meta.idempotencyReplayed && { replayed: true as const }),
     ...(a.meta.approvedBy && { approvedBy: a.meta.approvedBy }),
     ...(a.meta.dryRun && { dryRun: true as const }),
+    ...(a.meta.reason && { reason: a.meta.reason }),
   });
 }
 

@@ -31,7 +31,7 @@ import type { User } from "@/lib/auth";
 export const dynamic = "force-dynamic";
 
 
-const STATUS: Partial<Record<ExecuteStage, number>> = { lookup: 404, rbac: 403, credits: 429 };
+const STATUS: Partial<Record<ExecuteStage, number>> = { lookup: 404, rbac: 403, scope: 403, rate: 429, credits: 429 };
 
 /** NavWebMcp credits over HTTP (docs/credits.md): always as headers; in the
  *  body only when the Result carries a hint. */

@@ -16,6 +16,8 @@ import { inputObject, toJsonSchema } from "@/lib/schema";
 import { wrappedSchema, wrapUntrusted } from "@/lib/untrusted";
 import { comparePos, eventLog, eventsRetentionMs, posMs, type LogPosition } from "./port";
 import { EVENT_TYPES, EVENT_TYPE_BY_NAME, type EventType } from "./types";
+import { reachesModules, roleOf, type Access, type TokenScope } from "@/lib/scope";
+import { registry } from "@/lib/operations/registry";
 
 export const EVENTS_EXTENSION_ID = "io.modelcontextprotocol/events";
 
@@ -40,6 +42,13 @@ export interface Viewer {
   role: Role;
   /** The agent client the token identifies; "" when none. */
   clientId: string;
+  /** The token's scope (2.10.0), checked at subscribe time and at delivery. */
+  scope?: TokenScope;
+}
+
+/** Whether a scoped token reaches the event type's modules. */
+function inScope(type: EventType, access: Access): boolean {
+  return reachesModules(access, type.modules, registry);
 }
 
 /** Recommended wait between polls (EVENTS_POLL_MS, default 5 s). */
@@ -77,9 +86,9 @@ function descriptor(t: EventType): Record<string, unknown> {
   return d;
 }
 
-/** events/list: the event types this caller's role may subscribe to. */
-export function listEventTypes(role: Role): Record<string, unknown>[] {
-  return EVENT_TYPES.filter((t) => roleSatisfies(role, t.roles)).map(descriptor);
+/** events/list: the event types this caller's role and token scope may subscribe to. */
+export function listEventTypes(access: Access): Record<string, unknown>[] {
+  return EVENT_TYPES.filter((t) => roleSatisfies(roleOf(access), t.roles) && inScope(t, access)).map(descriptor);
 }
 
 // ── Cursors ──────────────────────────────────────────────────────────────────
@@ -179,6 +188,9 @@ export function checkSubscription(name: string, args: unknown, viewer: Viewer): 
   if (!roleSatisfies(viewer.role, type.roles)) {
     throw new EventsError(EVENTS_ERRORS.Forbidden, `Role '${viewer.role}' may not subscribe to '${name}'.`, { reason: "role" });
   }
+  if (!inScope(type, viewer)) {
+    throw new EventsError(EVENTS_ERRORS.Forbidden, `This agent token's scope doesn't include '${name}'.`, { reason: "scope" });
+  }
   const parsed = inputObject(type.args).safeParse(args ?? {});
   if (!parsed.success) {
     throw new EventsError(EVENTS_ERRORS.InvalidParams, `The arguments don't match ${name}'s inputSchema.`, { details: issues(parsed.error, "arguments") });
@@ -189,6 +201,7 @@ export function checkSubscription(name: string, args: unknown, viewer: Viewer): 
 /** Whether `viewer` may see this occurrence: role at delivery, then ownership. */
 function visible(type: EventType, viewer: Viewer, owner: string | undefined): boolean {
   if (!roleSatisfies(viewer.role, type.roles)) return false;
+  if (!inScope(type, viewer)) return false;
   if (type.ownerScoped && !roleSatisfies(viewer.role, ["support"])) return owner !== undefined && owner === viewer.userId;
   return true;
 }

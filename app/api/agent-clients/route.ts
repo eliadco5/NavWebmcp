@@ -2,14 +2,18 @@ import { readJsonOrEmpty } from "@/lib/http-limits";
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
-import { issueToken, newClientId } from "@/lib/auth-tokens";
+import { claimsForToken, issueToken, newClientId } from "@/lib/auth-tokens";
 import { authenticateSession, requestInfo, revokeClient } from "@/lib/management/auth";
 import { getClient, listClients, recordClient } from "@/lib/management/sessions";
 import { auditAuth, humanActor } from "@/lib/audit";
+import { registry } from "@/lib/operations"; // populated registry, to check scopes against
+import { MODULE_DEFS } from "@/lib/modules";
+import { TOKEN_TTL_S, TokenScopeSchema, checkScope, normaliseScope } from "@/lib/scope";
 
 // Self-service agent connections for the signed-in user:
 //   GET    → the caller's own agent clients, with last-seen / revoked state
-//   POST   { label } → mint a token for a NEW, separately-revocable agent client
+//   POST   { label, scope?, expiresIn? } → mint a token for a NEW, separately-revocable
+//            agent client; scope and expiresIn (seconds) can only narrow it (2.10.0)
 //   DELETE { clientId } → revoke one of the caller's own clients
 // Admin-wide views and revocation of anyone's clients belong to the
 // management APIs, not here.
@@ -28,19 +32,36 @@ export async function GET(req: NextRequest) {
   return Response.json({ success: true, clients: await listClients({ userId: user.id }) });
 }
 
-const CreateBody = z.object({ label: z.string().trim().min(1).max(60) });
+const CreateBody = z.object({
+  label: z.string().trim().min(1).max(60),
+  scope: TokenScopeSchema.optional(),
+  expiresIn: z.number().int().min(TOKEN_TTL_S.min).max(TOKEN_TTL_S.max).optional(),
+}).strict();
+
+function invalid(message: string, details?: { path: string; message: string }[]) {
+  return Response.json(
+    { success: false, error: { code: "INVALID_INPUT", message, retryable: false, ...(details && { details }) } },
+    { status: 400 }
+  );
+}
 
 export async function POST(req: NextRequest) {
   const { user, sid } = await authenticateSession(await cookies(), requestInfo(req.headers));
   if (!user) return unauthenticated();
   const parsed = CreateBody.safeParse((await readJsonOrEmpty(req)) as unknown);
   if (!parsed.success) {
-    return Response.json(
-      { success: false, error: { code: "INVALID_INPUT", message: "label must be 1-60 characters." } },
-      { status: 400 }
-    );
+    const details = parsed.error.issues.map((i) => ({ path: i.path.map(String).join("."), message: i.message }));
+    return invalid(details.map((d) => (d.path ? `${d.path}: ${d.message}` : d.message)).join("; "), details);
   }
+  const scope = normaliseScope(parsed.data.scope);
+  if (scope) {
+    const problems = checkScope(scope, user.role, registry, MODULE_DEFS.map((m) => m.path));
+    if (problems.length) return invalid(problems.map((p) => `${p.path}: ${p.message}`).join("; "), problems);
+  }
+  const expiresIn = parsed.data.expiresIn;
   const clientId = newClientId();
+  const agentToken = issueToken(user, { clientId, sid, scope, expiresInS: expiresIn });
+  const expiresAt = new Date(claimsForToken(agentToken)!.exp).toISOString();
   await recordClient({
     clientId,
     userId: user.id,
@@ -49,6 +70,8 @@ export async function POST(req: NextRequest) {
     label: parsed.data.label,
     sid,
     createdAt: new Date().toISOString(),
+    ...(scope && { scope }),
+    expiresAt,
   });
   await auditAuth({
     action: "auth.agent_client_created",
@@ -56,9 +79,9 @@ export async function POST(req: NextRequest) {
     actor: humanActor(user, sid),
     ...requestInfo(req.headers),
     target: { type: "agentClient", id: clientId },
-    detail: { label: parsed.data.label },
+    detail: { label: parsed.data.label, ...(scope && { scope }), expiresAt },
   });
-  return Response.json({ success: true, clientId, agentToken: issueToken(user, { clientId, sid }) });
+  return Response.json({ success: true, clientId, agentToken, expiresAt, ...(scope && { scope }) });
 }
 
 const RevokeBody = z.object({ clientId: z.string().min(1).max(100) });

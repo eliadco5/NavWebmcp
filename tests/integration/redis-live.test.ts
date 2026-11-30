@@ -173,4 +173,20 @@ describe.skipIf(!URL)('against a real Redis', () => {
     expect(await r.xLen(key)).toBe(3)
     expect(await r.pTTL(key)).toBeGreaterThan(0)
   })
+
+  it('maxCallsPerHour: one count shared by every "instance", on a key that expires with its window', async () => {
+    const { serverCallCounter } = await import('@/lib/call-limit')
+    const { callWindow, CALL_WINDOW_MS } = await import('@/lib/call-limit/port')
+    const w = callWindow(Date.now())
+    expect(await serverCallCounter.hit('c:live', w.start, CALL_WINDOW_MS)).toBe(1)
+    expect(await serverCallCounter.hit('c:live', w.start, CALL_WINDOW_MS)).toBe(2)
+    // Another instance: nothing in this process's memory.
+    globalThis.__callLimitMem = undefined
+    expect(await serverCallCounter.hit('c:live', w.start, CALL_WINDOW_MS)).toBe(3)
+    const { getRedis } = await import('@/lib/shared-state/redis')
+    const r = (await getRedis())!
+    const ttl = await r.pTTL(`webmcp:calls:${NS}:c:live:${w.start}`)
+    expect(ttl).toBeGreaterThan(0)
+    expect(ttl).toBeLessThanOrEqual(CALL_WINDOW_MS + 60_000)
+  })
 })

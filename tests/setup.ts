@@ -42,6 +42,8 @@ const SINGLETON_KEYS = [
   "__eventsPort",
   "__eventsMem",
   "__eventsLastPos",
+  "__callLimitPort",
+  "__callLimitMem",
 ] as const;
 
 beforeEach(() => {

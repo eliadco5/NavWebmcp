@@ -133,6 +133,7 @@ export async function authenticateAgentToken(
       kind: claims.clientId.startsWith("legacy-") ? "legacy" : claims.clientId.startsWith("c_d") ? "default" : "connected",
       sid: claims.sid,
       createdAt: new Date().toISOString(),
+      ...(claims.scope && { scope: claims.scope }),
     });
   }
   return claims;

@@ -79,6 +79,11 @@ registry.push(yourOp);
    - If the write is something an agent would want to wait for, add it to `EVENT_SOURCES` in `lib/events/sources.ts` (and a new event type to `lib/events/types.ts`). Keep payloads to an id and a few fields to triage; wrap free text with `UntrustedText`. `tests/unit/events.test.ts` checks every emitted payload against its schema.
    - Edited `skills/navwebmcp-agent/`? Run `npm run gen:skills`, which writes the bytes the server serves over MCP; `tests/unit/skills.test.ts` fails until you do.
 
+6. **Token scopes and `reason` come for free (≥ 2.10.0).**
+   - Give the operation a `module`: a scoped agent token (`modules: [...]`) is allowed or refused by it, and an operation without one is reachable only by name (`operations: [...]`).
+   - A write gets the optional `reason` control field injected, like `dryRun`, and `execute()` strips it before your handler. If your write needs its own `reason` input, name it `reason`: it is then recorded as the audit reason and still reaches the handler.
+   - A per-token numeric limit (like `maxRefundAmount` in `issueRefund`) is checked with `limitRefusal(ctx.scope, …)` from `lib/scope.ts`, in the preview as well as the handler.
+
 The operation automatically appears on both surfaces with full RBAC, audit logging, progressive disclosure, input/output schemas and annotations. To add a new module to the tree, append an entry to `MODULE_DEFS` in `lib/modules.ts`.
 
 **Audit and attribution come for free, with two things to know:**

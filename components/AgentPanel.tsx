@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useBridge } from "@/app/providers";
 import { CapabilitiesCard } from "./CapabilitiesCard";
 import { ExploreCard } from "./ExploreCard";
+import { RestrictedTokenCard } from "./RestrictedTokenCard";
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -118,6 +119,7 @@ export function AgentPanel() {
         </p>
       </div>
 
+      <RestrictedTokenCard />
       <ResetDemoDataCard />
       </div>
       <div className="col">

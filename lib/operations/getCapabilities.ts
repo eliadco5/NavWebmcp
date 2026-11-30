@@ -4,6 +4,7 @@ import { registry } from "./registry";
 import { capabilityManifest } from "@/lib/capabilities";
 import { z } from "zod";
 import { CapabilityToolSchema } from "./schemas";
+import { TokenScopeSchema, accessOf } from "@/lib/scope";
 
 export const getCapabilities = defineOperation({
   name: "getCapabilities",
@@ -21,8 +22,9 @@ export const getCapabilities = defineOperation({
     capabilityHash: z.string().describe("8-hex content hash of this role's tool set"),
     count: z.number().int(),
     tools: z.array(CapabilityToolSchema),
+    scope: TokenScopeSchema.optional().describe("This agent token's scope and limits, when it has one (2.10.0)"),
   },
   async handler(_input, ctx) {
-    return ok(capabilityManifest(ctx.role, registry));
+    return ok(capabilityManifest(accessOf(ctx), registry));
   },
 });

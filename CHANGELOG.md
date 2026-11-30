@@ -23,6 +23,42 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 2.10.0
+
+Least-privilege agent tokens. Additive: a token without a scope behaves exactly as before.
+
+- **Scoped agent tokens.** `POST /api/agent-clients` (and the new *Connect an agent with
+  less access* card on the Agent tab) takes `scope` and `expiresIn`:
+  `permissions` (`["read"]` for read-only), `modules` (`reservation`, `reservation.*`),
+  `operations`, `limits.maxRefundAmount`, `limits.maxCallsPerHour`, and a lifetime of
+  15 minutes to 8 hours. A scope only narrows the role: an unknown module or operation, or
+  one the role can't call, is `INVALID_INPUT`. The scope is signed into the token (a 7th
+  payload field); tokens without one keep the old form and still verify.
+- **Enforced in `execute()`**, right after RBAC, for every call including nested ones, so
+  `invoke` and composites can't reach past it. A refusal is `FORBIDDEN` with
+  `details: [{ path: "scope.permissions" | "scope.modules" | "scope.operations" | "scope" }]`.
+  `issueRefund` refuses an amount over `maxRefundAmount` (`scope.limits.maxRefundAmount`),
+  in its preview too.
+- **`RATE_LIMITED`** (new, retryable): the token's `maxCallsPerHour` is reached. Counted
+  per agent client and clock hour, across instances with `REDIS_URL`; one `invoke` batch
+  is one call.
+- **Discovery follows the scope:** `tools/list`, `explore`, `search`, `describe_tool`,
+  `load_tools`, `UNKNOWN_TOOL` suggestions and `getCapabilities`, whose `capabilityHash`
+  covers the scoped set and which now returns `scope` for a scoped token. `events/list`
+  and `events/poll` offer an event type only when the token can use an operation in its
+  modules, checked at subscribe time and on every poll. A read-only token's OAuth scopes
+  drop `booking:write`.
+- **`reason` on every write** (optional, at most 200 characters), stored in the audit
+  trail as `reason`. It never reaches the handler and doesn't change idempotency or
+  confirmation bindings. Writes with their own `reason` input (`issueRefund`, …) record
+  that one; the writes a composite makes record the composite's.
+- `lastModifiedBy` in output schemas no longer repeats the field descriptions of
+  `createdBy` next to it: about 37 to 60 tokens less per `describe_tool` of an operation
+  returning a record, more than the new `reason` field adds.
+- `AGENT_INSTRUCTIONS` and the skill: the token's scope, `RATE_LIMITED`, `reason`.
+
+Refresh tokens moved to Day 8b (2.11.0), with the IdP sign-in that issues them.
+
 ## 2.9.0
 
 Events, the agent skill over MCP, and output safety. Additive: nothing changes for a
