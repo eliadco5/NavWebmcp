@@ -1,6 +1,6 @@
 {
   "name": "@navwebmcp/bug-reporter",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "An in-app \"Report a bug\" for any web app: console and network logs from page load, an element inspector with data provenance, screenshots, recorded steps with a DOM replay and video, and a Playwright repro draft",
   "keywords": [
     "bug-report",
