@@ -6,6 +6,7 @@ import "@/lib/operations"; // populates the registry
 import { getOpByName, requestMeta } from "@/lib/operations/execute";
 import { roleSatisfies } from "@/lib/auth";
 import { auditLog } from "@/lib/auditlog";
+import { flushFeedNow } from "@/lib/shared-state";
 import { auditOperation } from "@/lib/audit";
 import { observeCall } from "@/lib/telemetry";
 import { authenticateSession, requestInfo } from "@/lib/management/auth";
@@ -68,6 +69,8 @@ export async function POST(req: NextRequest) {
   };
   auditLog.recordCall(call);
   await Promise.all([
+    // Outside withSharedState: push the feed entry to the shared list now.
+    flushFeedNow(),
     auditOperation({ ...call, op, reportedBy: "client" }),
     // Ran in the browser, so its real duration isn't known here.
     observeCall({ ...call, permission: op.permission, durationMs: 0, startedAt: Date.now() }),

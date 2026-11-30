@@ -15,7 +15,6 @@ import {
 } from "@/lib/seed";
 import { shiftNotes } from "@/lib/seed/frontoffice";
 import { store as bookingStore } from "@/lib/store";
-import { auditLog } from "@/lib/auditlog";
 import { snapshotLoaded, restoreLoaded } from "@/lib/loadedTools";
 import { snapshotAppsHosts, restoreAppsHosts } from "@/lib/apps/hosts";
 import { bugReports } from "@/lib/bugreports";
@@ -61,11 +60,8 @@ const bookingDescriptor: StoreDescriptor = {
   restore: (data) => bookingStore.restore(data as ReturnType<typeof bookingStore.snapshot>),
 };
 
-const auditDescriptor: StoreDescriptor = {
-  key: "audit",
-  snapshot: () => auditLog.snapshot(),
-  restore: (data) => auditLog.restore(data as ReturnType<typeof auditLog.snapshot>),
-};
+// The activity feed (lib/auditlog.ts) is not a section: it is its own Redis
+// list, pushed by each flush and read only by GET /api/audit (lib/shared-state).
 
 // Which tokens' 2025-era clients declared MCP Apps in initialize (3.1.0).
 const appsHostsDescriptor: StoreDescriptor = {
@@ -121,7 +117,6 @@ export const SEED_DESCRIPTORS: StoreDescriptor[] = [
 
 export const ALL_DESCRIPTORS: StoreDescriptor[] = [
   bookingDescriptor,
-  auditDescriptor,
   loadedToolsDescriptor,
   appsHostsDescriptor,
   // User-submitted, not seed data — kept out of SEED_DESCRIPTORS on purpose.

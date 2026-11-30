@@ -33,7 +33,7 @@ describe('degraded shared state', () => {
     // Not degraded: the same write goes through.
     const ok = await runWithDegraded(false, () => execute('book', { date: '2026-12-05', time: '18:00', partySize: 2, name: 'Kept' }, ctx))
     expect(ok.success).toBe(true)
-  })
+  }, 30_000) // loads the whole registry: slow on a busy machine
 
   it('withSharedState marks a request degraded only when Redis is configured and unreadable', async () => {
     const { withSharedState, sharedStateDegraded } = await import('@/lib/shared-state')

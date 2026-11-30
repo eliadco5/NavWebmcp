@@ -75,6 +75,8 @@ export function clipForFeed<T>(v: T): T | { truncated: true; bytes: number; prev
 
 class AuditLog {
   private entries: AuditEntry[] = [];
+  /** Recorded here and not yet pushed to the shared feed list (lib/shared-state). */
+  private pending: AuditEntry[] = [];
 
   /** Record one operation call with its full actor/channel context. */
   recordCall(c: CallRecord): AuditEntry {
@@ -104,7 +106,21 @@ class AuditLog {
   private push(entry: AuditEntry): AuditEntry {
     this.entries.unshift(entry);
     if (this.entries.length > 100) this.entries.pop();
+    this.pending.push(entry);
+    if (this.pending.length > 100) this.pending.shift();
     return entry;
+  }
+
+  /** The entries recorded since the last call, oldest first; clears them. */
+  takePending(): AuditEntry[] {
+    const out = this.pending;
+    this.pending = [];
+    return out;
+  }
+
+  /** Put back entries a failed push couldn't send, ahead of newer ones. */
+  requeue(entries: AuditEntry[]): void {
+    this.pending = [...entries, ...this.pending].slice(-100);
   }
 
   record(
@@ -140,6 +156,7 @@ class AuditLog {
   restore(data: AuditEntry[]): void {
     this.entries.length = 0;
     this.entries.push(...data);
+    this.pending = [];
   }
 }
 

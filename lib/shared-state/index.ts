@@ -4,6 +4,7 @@ import { withStateLock } from "./mutex";
 import { installDegradedProbe } from "./degraded";
 export { sharedStateDegraded } from "./degraded";
 import { ALL_DESCRIPTORS, type StoreDescriptor } from "./registry";
+import { merge3 } from "./merge";
 import { auditLog, type AuditEntry } from "@/lib/auditlog";
 
 // Bump whenever a descriptor's snapshot shape changes incompatibly with what
@@ -39,7 +40,35 @@ interface HydrationBaseline {
    *  successful write so a second flush() call in the same request (see
    *  baselineContext below) doesn't re-write what the first one already sent. */
   snapshots: Map<string, string>;
+  /** descriptor key -> the version that snapshot was at in Redis (0: none yet).
+   *  A save is a compare-and-set against it; see casSave(). */
+  versions: Map<string, number>;
+  /** descriptor key -> what Redis holds at that version, when it isn't this
+   *  instance's own snapshot (after a merge brought in another instance's
+   *  changes). A later save applies this instance's new change on top of it. */
+  stored: Map<string, string>;
 }
+
+/** The version key beside each section's value. */
+const versionKey = (key: string) => keyFor(`${key}:v`);
+
+/** The activity feed: a Redis list (newest first), not a section. Only GET
+ *  /api/audit reads it, so no other request downloads it. */
+const FEED_KEY = "feed";
+const FEED_MAX = 100;
+
+// Compare-and-set one section: write only if nobody saved since we read
+// `expected`. Atomic (one script), so it needs no WATCH and no dedicated
+// connection. Returns {1, false, newVersion} or {0, currentValue, currentVersion}.
+const CAS_SCRIPT = `
+local v = tonumber(redis.call('GET', KEYS[2]) or '0')
+if v ~= tonumber(ARGV[1]) then
+  return {0, redis.call('GET', KEYS[1]) or false, v}
+end
+redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+redis.call('SET', KEYS[2], tostring(v + 1), 'EX', ARGV[3])
+return {1, false, v + 1}
+`;
 
 // mcp-handler's Streamable HTTP transport resolves the route's Response before
 // the tool call that produced it has actually finished running — the body is a
@@ -74,10 +103,14 @@ async function hydrate(): Promise<HydrationBaseline | null> {
   if (!redis) return null; // local dev / tests: fall through to today's in-memory behavior
 
   let results: (string | null)[];
+  let versionsRaw: (string | null)[];
   try {
     const multi = redis.multi();
     for (const d of ALL_DESCRIPTORS) multi.get(keyFor(d.key));
-    results = (await multi.exec()) as unknown as (string | null)[];
+    for (const d of ALL_DESCRIPTORS) multi.get(versionKey(d.key));
+    const all = (await multi.exec()) as unknown as (string | null)[];
+    results = all.slice(0, ALL_DESCRIPTORS.length);
+    versionsRaw = all.slice(ALL_DESCRIPTORS.length);
   } catch (err) {
     // Fail OPEN: a Redis outage degrades to today's per-instance behavior rather
     // than a 500. Stale/local data beats a broken demo.
@@ -92,7 +125,9 @@ async function hydrate(): Promise<HydrationBaseline | null> {
   // this request. A descriptor that fails just keeps its freshly-seeded
   // in-memory state and gets flushed as-is, same as a missing key would.
   const snapshots = new Map<string, string>();
+  const versions = new Map<string, number>();
   ALL_DESCRIPTORS.forEach((d, i) => {
+    versions.set(d.key, Number(versionsRaw[i] ?? 0) || 0);
     const raw = results[i];
     try {
       if (raw !== null && raw !== undefined) d.restore(JSON.parse(raw));
@@ -102,7 +137,7 @@ async function hydrate(): Promise<HydrationBaseline | null> {
     snapshots.set(d.key, JSON.stringify(d.snapshot()));
   });
 
-  return { descriptors: ALL_DESCRIPTORS, snapshots };
+  return { descriptors: ALL_DESCRIPTORS, snapshots, versions, stored: new Map() };
 }
 
 async function flush(baseline: HydrationBaseline | null): Promise<void> {
@@ -122,26 +157,84 @@ async function flushOnce(baseline: HydrationBaseline, last: boolean): Promise<bo
   }
 
   try {
-    const multi = redis.multi();
-    const pending: { key: string; next: string }[] = [];
+    await flushFeed(redis);
     for (const d of baseline.descriptors) {
       const next = JSON.stringify(d.snapshot());
       if (next === baseline.snapshots.get(d.key)) continue; // untouched since last flush
-      multi.set(keyFor(d.key), next, { EX: TTL_SECONDS });
-      pending.push({ key: d.key, next });
-    }
-    if (pending.length > 0) {
-      await multi.exec();
-      // Update in place so a second flush() in the same request (the wrapper's
-      // own safety-net flush, after an explicit mid-request one) sees no further
-      // diff instead of re-writing the same value.
-      for (const p of pending) baseline.snapshots.set(p.key, p.next);
+      await casSave(redis, baseline, d.key, next);
     }
     return true;
   } catch (err) {
     console.warn(`[shared-state] flush failed${last ? "" : ", retrying"}:`, err);
     return false;
   }
+}
+
+type Redis = NonNullable<Awaited<ReturnType<typeof getRedis>>>;
+const CAS_ATTEMPTS = 5;
+
+/** Save one section with compare-and-set. When another instance saved since
+ *  this one read it, merge record by record (lib/shared-state/merge.ts) and try
+ *  again against the newer version, so neither side's changes are lost.
+ *
+ *  The baseline then holds this instance's own snapshot (so a second flush()
+ *  in the same request sees no diff), the version written, and, after a merge,
+ *  what Redis holds (`stored`), which a later save in the same request builds
+ *  on. Memory isn't restored from the merge: the next request hydrates it, and
+ *  this may run outside the state lock (the MCP tool's flush). */
+async function casSave(redis: Redis, baseline: HydrationBaseline, key: string, local: string): Promise<void> {
+  const parse = (x: string | undefined) => (x === undefined ? undefined : JSON.parse(x));
+  const mineBefore = baseline.snapshots.get(key);
+  const stored = baseline.stored.get(key);
+  // `ours`: this instance's change applied on top of `base`, which is what Redis
+  // holds at `version`. After a conflict, `ours` is the merge and `base` what
+  // was in Redis then, so the next attempt re-applies the same change.
+  let base = stored ?? mineBefore;
+  let ours = stored === undefined ? local : JSON.stringify(merge3(parse(mineBefore), parse(local), parse(stored)));
+  let version = baseline.versions.get(key) ?? 0;
+  for (let attempt = 1; attempt <= CAS_ATTEMPTS; attempt++) {
+    const [ok, current, currentVersion] = (await redis.eval(CAS_SCRIPT, {
+      keys: [keyFor(key), versionKey(key)],
+      arguments: [String(version), ours, String(TTL_SECONDS)],
+    })) as unknown as [number, string | null, number];
+    if (ok === 1) {
+      baseline.snapshots.set(key, local);
+      baseline.versions.set(key, Number(currentVersion));
+      if (ours === local) baseline.stored.delete(key);
+      else baseline.stored.set(key, ours);
+      return;
+    }
+    // Someone saved first: merge their version with ours, against what we read.
+    ours = JSON.stringify(merge3(parse(base), parse(ours), current === null ? undefined : JSON.parse(current)));
+    base = current ?? undefined;
+    version = Number(currentVersion);
+  }
+  console.warn(`[shared-state] "${key}" kept changing under this save (${CAS_ATTEMPTS} attempts); this instance's change may be lost`);
+}
+
+/** Push this instance's new activity-feed entries onto the shared list. */
+async function flushFeed(redis: Redis): Promise<void> {
+  const pending = auditLog.takePending();
+  if (pending.length === 0) return;
+  try {
+    const key = keyFor(FEED_KEY);
+    // takePending() is oldest first; LPUSH of each puts the newest at the head.
+    await redis.multi()
+      .lPush(key, pending.map((e) => JSON.stringify(e)))
+      .lTrim(key, 0, FEED_MAX - 1)
+      .expire(key, TTL_SECONDS)
+      .exec();
+  } catch (err) {
+    auditLog.requeue(pending); // pushed by the next flush instead
+    throw err;
+  }
+}
+
+/** For routes that record a call outside withSharedState (app/api/audit/report). */
+export async function flushFeedNow(): Promise<void> {
+  const redis = await getRedis();
+  if (!redis) return;
+  try { await flushFeed(redis); } catch (err) { console.warn("[shared-state] feed push failed:", err); }
 }
 
 /** Wrap a route handler so every shared store is hydrated from Redis before it
@@ -185,8 +278,8 @@ export async function readAuditEntries(): Promise<AuditEntry[]> {
   if (!redis) return auditLog.getEntries();
 
   try {
-    const raw = await redis.get(keyFor("audit"));
-    return raw ? JSON.parse(raw) : auditLog.getEntries();
+    const raw = await redis.lRange(keyFor(FEED_KEY), 0, FEED_MAX - 1);
+    return raw.length ? raw.map((x) => JSON.parse(x) as AuditEntry) : auditLog.getEntries();
   } catch (err) {
     console.warn("[shared-state] audit read failed, using in-process state:", err);
     return auditLog.getEntries();
