@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from "async_hooks";
 import { getRedis } from "./redis";
 import { withStateLock } from "./mutex";
+import { installDegradedProbe } from "./degraded";
+export { sharedStateDegraded } from "./degraded";
 import { ALL_DESCRIPTORS, type StoreDescriptor } from "./registry";
 import { auditLog, type AuditEntry } from "@/lib/auditlog";
 
@@ -57,6 +59,16 @@ interface HydrationBaseline {
 // non-streaming callers (app/api/call, app/api/bench/reset) that don't need this.
 const baselineContext = new AsyncLocalStorage<HydrationBaseline | null>();
 
+// null baseline = hydrate() found Redis configured but couldn't read it (or no
+// Redis at all, which REDIS_URL tells apart): see sharedStateDegraded().
+const degradedContext = new AsyncLocalStorage<boolean>();
+installDegradedProbe(() => degradedContext.getStore() === true);
+
+/** Run `fn` as a degraded request or not; withSharedState does this, tests may too. */
+export function runWithDegraded<T>(degraded: boolean, fn: () => T): T {
+  return degradedContext.run(degraded, fn);
+}
+
 async function hydrate(): Promise<HydrationBaseline | null> {
   const redis = await getRedis();
   if (!redis) return null; // local dev / tests: fall through to today's in-memory behavior
@@ -95,8 +107,19 @@ async function hydrate(): Promise<HydrationBaseline | null> {
 
 async function flush(baseline: HydrationBaseline | null): Promise<void> {
   if (!baseline) return;
+  // One retry: a write is already in memory here, and a flush that fails
+  // loses it for every other instance.
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    if (await flushOnce(baseline, attempt === 2)) return;
+  }
+}
+
+async function flushOnce(baseline: HydrationBaseline, last: boolean): Promise<boolean> {
   const redis = await getRedis();
-  if (!redis) return;
+  if (!redis) {
+    if (last) console.warn("[shared-state] flush skipped: Redis unavailable; this instance's changes aren't shared");
+    return false;
+  }
 
   try {
     const multi = redis.multi();
@@ -114,8 +137,10 @@ async function flush(baseline: HydrationBaseline | null): Promise<void> {
       // diff instead of re-writing the same value.
       for (const p of pending) baseline.snapshots.set(p.key, p.next);
     }
+    return true;
   } catch (err) {
-    console.warn("[shared-state] flush failed:", err);
+    console.warn(`[shared-state] flush failed${last ? "" : ", retrying"}:`, err);
+    return false;
   }
 }
 
@@ -130,13 +155,13 @@ export function withSharedState<A extends unknown[], R>(
   return (...args: A) =>
     withStateLock(async () => {
       const baseline = await hydrate();
-      return baselineContext.run(baseline, async () => {
+      return runWithDegraded(baseline === null && Boolean(process.env.REDIS_URL), () => baselineContext.run(baseline, async () => {
         try {
           return await handler(...args);
         } finally {
           await flush(baseline);
         }
-      });
+      }));
     });
 }
 

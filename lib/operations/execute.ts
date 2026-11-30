@@ -1,4 +1,5 @@
 import { fail, invalidInput } from "@/lib/result";
+import { sharedStateDegraded } from "@/lib/shared-state/degraded";
 import { inputObject, checkOutput } from "@/lib/schema";
 import type { Result } from "@/lib/result";
 import { auditLog } from "@/lib/auditlog";
@@ -339,6 +340,16 @@ export async function executeDetailed(
       if (!preview.success) return finish("handler", preview);
       const confirmation = op.requiresConfirmation ? await mintFor(op.name, args, actor) : undefined;
       return finish("handler", { success: true, data: { dryRun: true, preview: preview.data, ...(confirmation && { confirmation }) } });
+    }
+
+    // Shared state unreadable (Redis configured but not answering): a write
+    // here would land only in this instance's memory and vanish for everyone
+    // else, so refuse it, retryable, instead. Reads still run, on local state.
+    if (op.permission === "write" && !op.runsInPage && sharedStateDegraded()) {
+      return finish("handler", fail("HANDLER_ERROR", "The data store isn't reachable right now, so nothing was changed.", {
+        retryable: true,
+        hint: "Retry in a few seconds; the call had no effect.",
+      }));
     }
 
     // Idempotency (2.1.0): a keyed write runs at most once per (user, op, key).

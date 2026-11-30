@@ -59,6 +59,20 @@ export interface CallRecord {
   durationMs?: number;
 }
 
+/** Longest JSON an entry keeps of a call's input or output. The whole feed is
+ *  one shared-state blob that every request reads from Redis; with full
+ *  outputs (a describe_tool, a list of reservations) 100 entries grew to
+ *  ~700 kB, and reading it made requests time out on Redis. */
+export const MAX_ENTRY_JSON = 2048;
+
+/** `v` as stored in the feed: itself when small, else a preview of its JSON. */
+export function clipForFeed<T>(v: T): T | { truncated: true; bytes: number; preview: string } {
+  if (v === undefined) return v;
+  let json: string;
+  try { json = JSON.stringify(v) ?? ""; } catch { return { truncated: true, bytes: 0, preview: "[unserialisable]" }; }
+  return json.length <= MAX_ENTRY_JSON ? v : { truncated: true, bytes: json.length, preview: json.slice(0, MAX_ENTRY_JSON) };
+}
+
 class AuditLog {
   private entries: AuditEntry[] = [];
 
@@ -68,8 +82,8 @@ class AuditLog {
       id: c.meta.callId ?? crypto.randomUUID(),
       timestamp: new Date().toISOString(),
       operation: c.operation,
-      input: c.input,
-      output: c.output,
+      input: clipForFeed(c.input) as Record<string, unknown>,
+      output: clipForFeed(c.output),
       success: c.success,
       source: c.actor.type === "human" ? "ui" : "agent",
       userId: c.actor.userId,
@@ -104,8 +118,8 @@ class AuditLog {
       id: crypto.randomUUID(),
       timestamp: new Date().toISOString(),
       operation,
-      input,
-      output,
+      input: clipForFeed(input) as Record<string, unknown>,
+      output: clipForFeed(output),
       success,
       source,
     };
