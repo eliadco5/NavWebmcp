@@ -16,9 +16,9 @@ beforeAll(async () => {
 
 async function load() {
   await import('@/lib/operations/index')
-  const { execute } = await import('@navwebmcp/server')
-  const { registry } = await import('@navwebmcp/server')
-  const modules = { ...(await import('@navwebmcp/server')), ...(await import('@/lib/modules')) }
+  const { execute } = await import('@/lib/operations/execute')
+  const { registry } = await import('@/lib/operations/registry')
+  const modules = await import('@/lib/modules')
   return { execute, registry, modules }
 }
 
@@ -152,7 +152,7 @@ describe('describe_tool guides', () => {
 describe('describe_tool examples', () => {
   it('every operation has one, and it validates against both schemas', async () => {
     const { registry } = await load()
-    const schema = await import('@navwebmcp/server')
+    const schema = await import('@/lib/schema')
     const examples = JSON.parse(readFileSync('lib/operations/examples.json', 'utf8'))
     expect(Object.keys(examples).sort()).toEqual(registry.map((o: any) => o.name).sort())
     for (const op of registry as any[]) {

@@ -12,7 +12,7 @@ import { auditAuth, humanActor } from "@/lib/audit";
 import { requestInfo, startSession } from "@/lib/management/auth";
 import { upsertIdpUser } from "./idp-users";
 import { resolveUser } from "./resolve";
-import type { IdpProtocol } from "@navwebmcp/server";
+import type { IdpProtocol } from "./types";
 
 export interface SignedInIdentity {
   protocol: IdpProtocol;

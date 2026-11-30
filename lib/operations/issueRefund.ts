@@ -1,11 +1,11 @@
 import { stamp } from "@/lib/provenance";
 import { z } from "zod";
-import { defineOperation } from "@navwebmcp/server";
-import { ok, fail } from "@navwebmcp/server";
+import { defineOperation } from "./types";
+import { ok, fail } from "@/lib/result";
 import { financePayments, financeAdjustments, type Adjustment } from "@/lib/seed";
 import { Id, Money, LongText, Confirm } from "./schemas";
-import { limitRefusal } from "@navwebmcp/server";
-import type { OperationContext } from "@navwebmcp/server";
+import { limitRefusal } from "@/lib/scope";
+import type { OperationContext } from "./types";
 
 /** An agent token's maxRefundAmount (2.10.0), checked in the preview too, so
  *  nobody is asked to approve a refund the token can't issue. */

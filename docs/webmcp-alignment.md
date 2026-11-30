@@ -8,9 +8,9 @@ which was added on 2 Nov 2026 in
 **Our side:**
 - `@navwebmcp/webmcp-polyfill` (`packages/webmcp-polyfill`), the `document.modelContext` used
   when the browser has no native implementation
-- `packages/server/src/webmcp.ts`, which registers our operations into whichever `modelContext` is
+- `lib/agentbridge.ts`, which registers our operations into whichever `modelContext` is
   present
-- NavWebMcp protocol **2.8.0** (`packages/server/src/protocol.ts`, `CHANGELOG.md`)
+- NavWebMcp protocol **2.8.0** (`lib/protocol.ts`, `CHANGELOG.md`)
 
 **The goal is alignment, not a clone.** Tools that AgentBridge registers must work on a
 native `modelContext` exactly as the spec describes. The polyfill is a development
@@ -71,8 +71,8 @@ data schema inside `data`.
 
 | Extension | Where | Why |
 |---|---|---|
-| `modelContext.instructions` | `packages/server/src/webmcp.ts` | Behavioural guidance for in-page agents. Writing it is wrapped in try/catch, so a native object can refuse it |
-| `modelContext.protocolVersion` | `packages/server/src/webmcp.ts` | Lets an agent detect which NavWebMcp version it's talking to |
+| `modelContext.instructions` | `lib/agentbridge.ts` | Behavioural guidance for in-page agents. Writing it is wrapped in try/catch, so a native object can refuse it |
+| `modelContext.protocolVersion` | `lib/agentbridge.ts` | Lets an agent detect which NavWebMcp version it's talking to |
 | `navigator.modelContext` lookup | `getModelContext()` | Earlier drafts attached `modelContext` to `navigator`. We check there first so we never shadow a native implementation |
 | `Result` envelope `{success, data \| error}` | Every operation | Gives one error vocabulary across WebMCP, MCP and `invoke` |
 | Confirmation flow (`requiresConfirmation`, preview + `confirmationToken`, ≥ 2.6.0) | AgentBridge, ops | A human-in-the-loop step for destructive actions: the dialog shows the server's preview, and an approval re-sends the call with its one-use token. The spec offers `consequentialHint`, which we also set |

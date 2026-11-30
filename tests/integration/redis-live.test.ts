@@ -116,7 +116,7 @@ describe.skipIf(!URL)('against a real Redis', () => {
   it('idempotency: a keyed write through execute() replays from Redis after the in-process copy is gone', async () => {
     await import('@/lib/operations/index')
     await import('@/lib/idempotency')
-    const { execute } = await import('@navwebmcp/server')
+    const { execute } = await import('@/lib/operations/execute')
     const ctx = { userId: 'u_carol', role: 'support' as const, token: '' }
     const args = { title: 'Live idem', department: 'Housekeeping', priority: 'low', idempotencyKey: `live-${NS}` }
     const first = await execute('createTask', args, ctx) as any
@@ -130,7 +130,7 @@ describe.skipIf(!URL)('against a real Redis', () => {
   it('confirmation: a token is accepted once across instances, even when two race', async () => {
     await import('@/lib/operations/index')
     await import('@/lib/confirmation')
-    const { execute } = await import('@navwebmcp/server')
+    const { execute } = await import('@/lib/operations/execute')
     const { tasksStore } = await import('@/lib/seed/tasks')
     const ctx = { userId: 'u_bob', role: 'admin' as const, token: '' }
     const created = await execute('createTask', { title: `Live conf ${NS}`, department: 'Housekeeping', priority: 'low' }, ctx) as any
@@ -156,7 +156,7 @@ describe.skipIf(!URL)('against a real Redis', () => {
     await import('@/lib/operations/index')
     const { serverEventLog } = await import('@/lib/events')
     const { pollEvents } = await import('@/lib/events/poll')
-    const { execute } = await import('@navwebmcp/server')
+    const { execute } = await import('@/lib/operations/execute')
     const viewer = { userId: 'u_bob', role: 'admin' as const, clientId: 'c_live' }
     const start = await pollEvents({ name: 'task.assigned' }, viewer)
     const ctx = { userId: 'u_bob', role: 'admin' as const, token: '' }
@@ -177,7 +177,7 @@ describe.skipIf(!URL)('against a real Redis', () => {
 
   it('maxCallsPerHour: one count shared by every "instance", on a key that expires with its window', async () => {
     const { serverCallCounter } = await import('@/lib/call-limit')
-    const { callWindow, CALL_WINDOW_MS } = await import('@navwebmcp/server')
+    const { callWindow, CALL_WINDOW_MS } = await import('@/lib/call-limit/port')
     const w = callWindow(Date.now())
     expect(await serverCallCounter.hit('c:live', w.start, CALL_WINDOW_MS)).toBe(1)
     expect(await serverCallCounter.hit('c:live', w.start, CALL_WINDOW_MS)).toBe(2)

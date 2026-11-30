@@ -5,8 +5,8 @@
 // /api/agent-clients, and the per-write audit reason.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { adminCtx, customerCtx, supportCtx } from '@/tests/helpers'
-import type { OperationContext } from '@navwebmcp/server'
-import type { TokenScope } from '@navwebmcp/server'
+import type { OperationContext } from '@/lib/operations/types'
+import type { TokenScope } from '@/lib/scope'
 
 const { jar } = vi.hoisted(() => ({ jar: new Map<string, string>() }))
 vi.mock('next/headers', () => ({
@@ -26,7 +26,7 @@ beforeEach(async () => {
 })
 
 async function exec() {
-  return (await import('@navwebmcp/server')).execute
+  return (await import('@/lib/operations/execute')).execute
 }
 
 /** An agent context with a scope, like the MCP adapter builds from the token. */
@@ -132,7 +132,7 @@ describe('execute() enforces every scope dimension after RBAC', () => {
   })
 
   it('UNKNOWN_TOOL suggestions never name an operation outside the scope', async () => {
-    const { suggestOpNames } = await import('@navwebmcp/server')
+    const { suggestOpNames } = await import('@/lib/operations/execute')
     expect(suggestOpNames('reservation', 'customer').length).toBeGreaterThan(0)
     expect(suggestOpNames('reservation', { role: 'customer', scope: { modules: ['crm'] } })).toEqual([])
   })
@@ -226,7 +226,7 @@ describe('the per-write reason', () => {
   // tests/setup.ts drops the recorder between tests; put it back.
   beforeEach(async () => {
     const { auditOperation } = await import('@/lib/audit')
-    ;(await import('@navwebmcp/server')).installAuditRecorder(auditOperation)
+    ;(await import('@/lib/audit/port')).installAuditRecorder(auditOperation)
   })
   async function trail(action: string) {
     return (await (await import('@/lib/audit')).queryAudit({ action })).events
@@ -234,7 +234,7 @@ describe('the per-write reason', () => {
 
   it('is published on writes, recorded in the audit trail, and never reaches the handler', async () => {
     const execute = await exec()
-    const { getOpByName } = await import('@navwebmcp/server')
+    const { getOpByName } = await import('@/lib/operations/execute')
     expect('reason' in getOpByName().get('createReservation')!.inputSchema).toBe(true)
     expect('reason' in getOpByName().get('searchAvailability')!.inputSchema).toBe(false)
     const { store } = await import('@/lib/store')
@@ -326,7 +326,7 @@ describe('over MCP (SDK, in-memory transport)', () => {
     const { Client } = await import('@modelcontextprotocol/client')
     const { registerMcpTools, withMcpAuthRole } = await import('@/lib/adapters/mcp')
     const { registerEvents } = await import('@/lib/adapters/mcp-events')
-    const { addLoaded } = await import('@navwebmcp/server')
+    const { addLoaded } = await import('@/lib/loadedTools')
     const { z } = await import('zod')
     const TOKEN = 'tok_scoped_mcp'
     const scope: TokenScope = { permissions: ['read'], modules: ['reservation'] }

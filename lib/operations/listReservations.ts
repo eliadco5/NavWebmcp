@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { defineOperation } from "@navwebmcp/server";
+import { defineOperation } from "./types";
 import { store } from "@/lib/store";
-import { ok } from "@navwebmcp/server";
+import { ok } from "@/lib/result";
 import { ReservationSchema, ReservationStatus } from "./schemas";
 
 export const listReservations = defineOperation({

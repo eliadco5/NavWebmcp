@@ -1,9 +1,8 @@
-import { AgentBridge, type AgentBridgeOptions } from "@navwebmcp/server/webmcp";
-import { auditLog } from "@/lib/auditlog";
+import { AgentBridge, type AgentBridgeOptions } from "@/lib/agentbridge";
 import { registry } from "@/lib/operations";
 import { AGENT_INSTRUCTIONS } from "@/lib/agent-instructions";
 import { runUiOpLocally } from "@/lib/ui-components/local";
-import type { Result } from "@navwebmcp/server";
+import type { Result } from "@/lib/result";
 
 let _bridge: AgentBridge | null = null;
 
@@ -47,13 +46,7 @@ export function initAgentBridge(
   dispatch: (name: string, params: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>
 ): AgentBridge {
   if (!_bridge) {
-    _bridge = new AgentBridge({
-      instructions: AGENT_INSTRUCTIONS,
-      page: "booking",
-      // The page's own activity feed shows in-page calls too.
-      onCall: (name, input, success, output) => { auditLog.record(name, input, success, "ui", output); },
-      ...options,
-    });
+    _bridge = new AgentBridge({ instructions: AGENT_INSTRUCTIONS, ...options });
     // Expose on window for console inspection
     if (typeof window !== "undefined") {
       (window as unknown as Record<string, unknown>)["agentBridge"] = _bridge;

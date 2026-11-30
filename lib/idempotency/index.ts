@@ -9,9 +9,9 @@ import { getRedis } from "@/lib/shared-state/redis";
 import {
   installIdempotency, memoryIdempotencyStore,
   type ClaimOutcome, type IdempotencyRecord, type IdempotencyStore,
-} from "@navwebmcp/server";
+} from "./port";
 
-export * from "@navwebmcp/server";
+export * from "./port";
 
 function redisKey(scope: string): string {
   // Read at call time (not module load) so tests can namespace by VERCEL_ENV.

@@ -38,7 +38,7 @@ describe('the catalog', () => {
   })
 
   it("the skill's version is the protocol version", async () => {
-    const { PROTOCOL_VERSION } = await import('@navwebmcp/server')
+    const { PROTOCOL_VERSION } = await import('@/lib/protocol')
     expect(SKILL_FILES['navwebmcp-agent/SKILL.md']).toMatch(new RegExp(`^---\\nname: navwebmcp-agent\\nversion: ${PROTOCOL_VERSION.replace(/\./g, '\\.')}\\n`))
   })
 })

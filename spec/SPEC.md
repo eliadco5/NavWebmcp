@@ -9,7 +9,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 ## 1. Conventions
 
 - **1.1** The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as in RFC 2119 and RFC 8174, when in capitals.
-- **1.2** A **server** exposes one registry of **operations**. An operation has a name, an input schema, an output schema, a `permission` (`read` or `write`) and the `roles` that may call it. Role names are the server's own: any non-empty string, and the schemas in `spec/schemas/` accept any. Roles are ranked, and a higher role may call what a lower one may.
+- **1.2** A **server** exposes one registry of **operations**. An operation has a name, an input schema, an output schema, a `permission` (`read` or `write`) and the `roles` that may call it.
 - **1.3** The **always-on operations** are the twelve in § 4. Every other operation is a **business operation**.
 - **1.4** A **surface** is a way to reach the registry: MCP Streamable HTTP (§ 3), and optionally the in-page WebMCP `document.modelContext` (§ 13).
 - **1.5** **Conformance.** A server conforms to this version when it meets every MUST in §§ 2–10 for the features it implements. §§ 3–8 are required of every server; §§ 9–12 apply to the optional features each one names, and a server that implements one of them MUST implement it as written. The conformance kit fails a server on a broken MUST and warns on a broken SHOULD.

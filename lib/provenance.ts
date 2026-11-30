@@ -8,7 +8,7 @@
 // record, and the two point at each other.
 //
 // Client-safe (no Node imports): the UI renders these.
-import type { ActorType, Channel, OperationContext } from "@navwebmcp/server";
+import type { ActorType, Channel, OperationContext } from "@/lib/operations/types";
 import type { Role } from "@/lib/auth";
 
 export interface Provenance {

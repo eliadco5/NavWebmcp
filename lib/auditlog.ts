@@ -1,8 +1,7 @@
 import type { Role } from "@/lib/auth";
-import {
-  installCallLog,
-  type ActorAssurance, type ActorType, type AgentIdentity, type CallRecord, type Channel,
-} from "@navwebmcp/server";
+import type {
+  Actor, ActorAssurance, ActorType, AgentIdentity, CallMeta, Channel,
+} from "@/lib/operations/types";
 
 export interface AuditEntry {
   id: string;
@@ -49,7 +48,16 @@ export function scopeFeed(entries: AuditEntry[], viewer: { id: string; role: Rol
   );
 }
 
-export type { CallRecord };
+export interface CallRecord {
+  operation: string;
+  input: Record<string, unknown>;
+  success: boolean;
+  output?: unknown;
+  actor: Actor;
+  meta: CallMeta;
+  errorCode?: string;
+  durationMs?: number;
+}
 
 class AuditLog {
   private entries: AuditEntry[] = [];
@@ -128,6 +136,3 @@ declare global {
 
 export const auditLog: AuditLog =
   globalThis.__auditLog ?? (globalThis.__auditLog = new AuditLog());
-
-// Every call execute() runs lands in this feed (GET /api/audit).
-installCallLog((c) => { auditLog.recordCall(c); });

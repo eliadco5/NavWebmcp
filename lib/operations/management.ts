@@ -6,12 +6,12 @@
 // The handlers reach the server-side service through lib/management/port.ts
 // (this file is bundled into the browser along with the rest of the registry).
 import { z } from "zod";
-import { defineOperation } from "@navwebmcp/server";
-import { ok, fail } from "@navwebmcp/server";
+import { defineOperation } from "./types";
+import { ok, fail } from "@/lib/result";
 import { management } from "@/lib/management/port";
 import { AuditQueryShape, UsageQueryShape } from "@/lib/management/queries";
 import { Id, Confirm } from "./schemas";
-import type { OperationContext } from "@navwebmcp/server";
+import type { OperationContext } from "./types";
 
 function svc() {
   return management();

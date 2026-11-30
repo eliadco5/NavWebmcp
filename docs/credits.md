@@ -462,7 +462,7 @@ the server pacing the agent without the agent needing to understand why.
 The agent doesn't need to know this protocol. The server tells it what to do inside the
 results it already reads.
 
-The protocol-level `Result` envelope (`packages/server/src/result.ts`), which every surface returns, gains
+The protocol-level `Result` envelope (`lib/result.ts`), which every surface returns, gains
 one optional field:
 
 ```jsonc
@@ -733,7 +733,7 @@ A slow upload therefore never holds the instance.
 | `lib/credits/index.ts` | Admission (including the hold), settlement, `peek` for `getContext`; installs the port |
 | `lib/credits/admin.ts` | Ledger listing and per-caller overrides for the management layer |
 | `lib/credits/port.ts` | The browser-safe interface `execute()` calls through |
-| `packages/server/src/execute.ts` | The hook: credits stage, fan-out caps, deadline |
+| `lib/operations/execute.ts` | The hook: credits stage, fan-out caps, deadline |
 | `lib/adapters/mcp.ts`, `app/api/call/route.ts` | How MCP and HTTP carry the credit state |
 | `lib/http-limits.ts`, `lib/login-throttle.ts` | Body caps, sign-in throttle |
 | `lib/credits/gate.ts` | The request gate: requests in progress per caller, held until the response body is sent |

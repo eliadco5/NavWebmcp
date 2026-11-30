@@ -1,7 +1,7 @@
 import { stamp } from "@/lib/provenance";
 import { z } from "zod";
-import { defineOperation } from "@navwebmcp/server";
-import { ok } from "@navwebmcp/server";
+import { defineOperation } from "./types";
+import { ok } from "@/lib/result";
 import { crmCommunications, type CommunicationEntry } from "@/lib/seed";
 import { Id, ShortText, LongText, CommunicationSchema } from "./schemas";
 

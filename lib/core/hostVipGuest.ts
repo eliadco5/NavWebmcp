@@ -1,5 +1,5 @@
-import { ok, fail } from "@navwebmcp/server";
-import type { Result } from "@navwebmcp/server";
+import { ok, fail } from "@/lib/result";
+import type { Result } from "@/lib/result";
 import type { GuestPreferences, LoyaltyAccount } from "@/lib/seed";
 
 export type { GuestPreferences, LoyaltyAccount };

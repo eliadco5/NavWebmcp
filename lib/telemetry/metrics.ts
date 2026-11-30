@@ -11,7 +11,7 @@
 // Like the other management stores it is separate from lib/shared-state's
 // 24h demo snapshot, and falls back to in-process memory without REDIS_URL.
 import { getRedis } from "@/lib/shared-state/redis";
-import type { CallObservation } from "@navwebmcp/server";
+import type { CallObservation } from "./port";
 
 const NAMESPACE = process.env.VERCEL_ENV ?? "dev";
 const PREFIX = `webmcp:metrics:${NAMESPACE}`;

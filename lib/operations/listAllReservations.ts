@@ -1,6 +1,6 @@
-import { defineOperation } from "@navwebmcp/server";
+import { defineOperation } from "./types";
 import { store } from "@/lib/store";
-import { ok } from "@navwebmcp/server";
+import { ok } from "@/lib/result";
 import { z } from "zod";
 import { IsoDate, ReservationSchema, ReservationStatus } from "./schemas";
 

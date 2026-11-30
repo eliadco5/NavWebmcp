@@ -3,7 +3,7 @@
 // every sign-in, so it holds the groups the IdP sent most recently.
 import crypto from "node:crypto";
 import { getRecord, putRecord } from "@/lib/management/records";
-import type { IdpProtocol } from "@navwebmcp/server";
+import type { IdpProtocol } from "./types";
 
 export interface IdpUser {
   /** "idp_" + a hash of issuer and subject: stable, no dots (it lives inside signed payloads). */

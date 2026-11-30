@@ -7,13 +7,13 @@
 import { ProtocolError, type McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Role } from "@/lib/auth";
-import type { TokenScope } from "@navwebmcp/server";
-import type { Principal } from "@navwebmcp/server";
+import type { TokenScope } from "@/lib/scope";
+import type { Principal } from "@/lib/access/types";
 import { idpOf } from "@/lib/audit";
-import { credits as creditsPort } from "@navwebmcp/server";
+import { credits as creditsPort } from "@/lib/credits/port";
 import { bytesOf } from "@/lib/credits/policy";
-import { requestMeta } from "@navwebmcp/server";
-import type { Actor } from "@navwebmcp/server";
+import { requestMeta } from "@/lib/operations/execute";
+import type { Actor } from "@/lib/operations/types";
 import { EVENTS_ERRORS, EVENTS_EXTENSION_ID, EventsError, listEventTypes, pollEvents, type Viewer } from "@/lib/events/poll";
 // Installs the server event log (Redis when configured) and the write hooks.
 import "@/lib/events";

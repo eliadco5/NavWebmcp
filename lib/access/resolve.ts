@@ -8,14 +8,14 @@
 // access removed in the organisation takes effect within the cache time, not
 // when a token expires. Built-in users pass through unchanged.
 import type { User } from "@/lib/auth";
-import { registry } from "@navwebmcp/server";
+import { registry } from "@/lib/operations/registry";
 import { auditAuth } from "@/lib/audit";
 import { listClients, listSessions, revokeRecord } from "@/lib/management/sessions";
 import { permissionMap, permissionsSource, roleMap } from "./config";
 import { getIdpUser, isIdpUserId, type IdpUser } from "./idp-users";
 import { PlatformUnavailable, askPlatform } from "./platform";
 import { accessFromGroups, type ResolvedAccess } from "./policy";
-import type { Principal } from "@navwebmcp/server";
+import type { Principal } from "./types";
 
 export type ResolveFailure = "NO_ACCESS" | "DEPROVISIONED" | "UNAVAILABLE";
 

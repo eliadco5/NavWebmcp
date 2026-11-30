@@ -12,7 +12,7 @@
 // request and runs after the response (next/server after()), so it adds no
 // latency to the call and a collector outage loses telemetry, never data.
 import crypto from "node:crypto";
-import type { CallObservation } from "@navwebmcp/server";
+import type { CallObservation } from "./port";
 import { LATENCY_BUCKETS_MS, dimensionsOf } from "./metrics";
 
 const TIMEOUT_MS = 3000;

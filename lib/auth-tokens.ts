@@ -8,7 +8,7 @@
 import crypto from "node:crypto";
 import { SESSION_COOKIE, AGENT_TOKEN_PREFIX } from "@/lib/constants";
 import { getUserById, type User, type Role } from "@/lib/auth";
-import { TOKEN_TTL_S, TokenScopeSchema, normaliseScope, type TokenScope } from "@navwebmcp/server";
+import { TOKEN_TTL_S, TokenScopeSchema, normaliseScope, type TokenScope } from "@/lib/scope";
 
 // The canonical resource URI this server is the audience for (RFC 8707).
 // Must match the URL callers use to reach the MCP endpoint.

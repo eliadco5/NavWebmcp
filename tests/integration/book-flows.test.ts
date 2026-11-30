@@ -1,7 +1,7 @@
 // @vitest-environment node
 // End-to-end flows comparing book() orchestration across surfaces
 import { describe, it, expect, beforeEach } from 'vitest'
-import { customerCtx, adminCtx, supportCtx, alwaysOnOp } from '@/tests/helpers'
+import { customerCtx, adminCtx, supportCtx } from '@/tests/helpers'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let bookOp: any
@@ -63,7 +63,7 @@ beforeEach(async () => {
   await import('@/lib/operations/index')
   const mods = await Promise.all([
     import('@/lib/operations/book-op'),
-    alwaysOnOp('invoke'),
+    import('@/lib/operations/invoke'),
     import('@/lib/operations/searchAvailability'),
     import('@/lib/operations/createReservation'),
     import('@/lib/operations/getReservation'),
@@ -161,7 +161,7 @@ describe('Flow A — bookOp vs 3-call equivalence', () => {
 
 describe('Flow B — bookOrchestration shares logic with bookOp', () => {
   it('bookOrchestration with makeDispatch(ctx) produces the same result as bookOp.handler', async () => {
-    const { makeDispatch } = await import('@navwebmcp/server')
+    const { makeDispatch } = await import('@/lib/operations/dispatch')
     const slots = await pickTwoSlots(2)
     expect(slots).not.toBeNull()
     const [s1, s2] = slots!

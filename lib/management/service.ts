@@ -5,7 +5,7 @@
 // Server-only. Importing it installs it into ./port.ts for the operations.
 import { auditAdmin, queryAudit, verifyAuditChain } from "@/lib/audit";
 import { getUsageSummary } from "@/lib/telemetry";
-import type { Actor } from "@navwebmcp/server";
+import type { Actor } from "@/lib/operations/types";
 import { revokeRecord, getClient, getEnd, getSession, listClients, listSessions } from "./sessions";
 import { installManagement, type ManagementPort, type RevokeInfo, type RevokeResult } from "./port";
 import { listCreditLedgers, principalFor, setCreditPolicy } from "@/lib/credits/admin";

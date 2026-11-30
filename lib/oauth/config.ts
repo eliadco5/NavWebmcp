@@ -6,7 +6,7 @@
 // access token plus, optionally, a rotating refresh token. Pasted tokens from
 // the Agent tab keep working alongside.
 import { MCP_RESOURCE } from "@/lib/auth-tokens";
-import { TOKEN_TTL_S } from "@navwebmcp/server";
+import { TOKEN_TTL_S } from "@/lib/scope";
 
 function int(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name];

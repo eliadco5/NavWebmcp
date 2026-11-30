@@ -1,5 +1,5 @@
-import { defineOperation } from "@navwebmcp/server";
-import { ok } from "@navwebmcp/server";
+import { defineOperation } from "./types";
+import { ok } from "@/lib/result";
 import { tasksStore } from "@/lib/seed";
 import { z } from "zod";
 import { TaskSchema } from "./schemas";

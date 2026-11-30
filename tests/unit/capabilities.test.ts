@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import type { Operation } from "@navwebmcp/server";
+import type { Operation } from "@/lib/operations/types";
 
 // Dynamic imports used because setup.ts resets modules before each test.
 
 describe("computeCapabilityHash", () => {
   it("returns an 8-character hex string for an empty op list", async () => {
-    const { computeCapabilityHash } = await import("@navwebmcp/server");
+    const { computeCapabilityHash } = await import("@/lib/capabilities");
     const v = computeCapabilityHash([]);
     expect(typeof v).toBe("string");
     expect(v).toMatch(/^[0-9a-f]{8}$/);
@@ -13,7 +13,7 @@ describe("computeCapabilityHash", () => {
 
   it("is stable: same ops → same hash", async () => {
     await import("@/lib/operations/index");
-    const { computeCapabilityHash } = await import("@navwebmcp/server");
+    const { computeCapabilityHash } = await import("@/lib/capabilities");
     const { registry } = await import("@/lib/operations/index");
     const v1 = computeCapabilityHash(registry);
     const v2 = computeCapabilityHash(registry);
@@ -22,7 +22,7 @@ describe("computeCapabilityHash", () => {
 
   it("changes when ops differ (adding one op changes the hash)", async () => {
     await import("@/lib/operations/index");
-    const { computeCapabilityHash } = await import("@navwebmcp/server");
+    const { computeCapabilityHash } = await import("@/lib/capabilities");
     const { registry } = await import("@/lib/operations/index");
     const before = computeCapabilityHash(registry);
 
@@ -43,14 +43,14 @@ describe("computeCapabilityHash", () => {
 
   it("different op order → same hash (sorted internally)", async () => {
     await import("@/lib/operations/index");
-    const { computeCapabilityHash } = await import("@navwebmcp/server");
+    const { computeCapabilityHash } = await import("@/lib/capabilities");
     const { registry } = await import("@/lib/operations/index");
     const reversed = [...registry].reverse();
     expect(computeCapabilityHash(registry)).toBe(computeCapabilityHash(reversed));
   });
 
   it("returns a different hash for two different op arrays", async () => {
-    const { computeCapabilityHash } = await import("@navwebmcp/server");
+    const { computeCapabilityHash } = await import("@/lib/capabilities");
     const op1: Operation = {
       name: "opA",
       title: "A",
@@ -75,7 +75,7 @@ describe("computeCapabilityHash", () => {
   });
 
   it("changing only an op's output schema changes the hash", async () => {
-    const { computeCapabilityHash } = await import("@navwebmcp/server");
+    const { computeCapabilityHash } = await import("@/lib/capabilities");
     const { z } = await import("zod");
     const base: Operation = {
       name: "opC",
@@ -93,7 +93,7 @@ describe("computeCapabilityHash", () => {
 
   // Same key names, different contract: the old key-name-only fingerprint missed all of these.
   it("changing a field's type, required-ness, enum values or confirmation flag changes the hash", async () => {
-    const { computeCapabilityHash } = await import("@navwebmcp/server");
+    const { computeCapabilityHash } = await import("@/lib/capabilities");
     const { z } = await import("zod");
     const base: Operation = {
       name: "opD",
@@ -117,7 +117,7 @@ describe("computeCapabilityHash", () => {
   });
 
   it("key order inside a schema does not change the hash", async () => {
-    const { computeCapabilityHash } = await import("@navwebmcp/server");
+    const { computeCapabilityHash } = await import("@/lib/capabilities");
     const { z } = await import("zod");
     const mk = (shape: Record<string, import("zod").ZodTypeAny>): Operation => ({
       name: "opE", title: "E", description: "e", inputSchema: shape, outputSchema: {},
@@ -131,7 +131,7 @@ describe("computeCapabilityHash", () => {
 describe("visibleOps", () => {
   it("customer does not see admin-only ops (listAllReservations, cancelAnyReservation, getDailyRevenueSummary)", async () => {
     await import("@/lib/operations/index");
-    const { visibleOps } = await import("@navwebmcp/server");
+    const { visibleOps } = await import("@/lib/capabilities");
     const { registry } = await import("@/lib/operations/index");
     const ops = visibleOps("customer", registry);
     const names = ops.map((o) => o.name);
@@ -142,7 +142,7 @@ describe("visibleOps", () => {
 
   it("admin sees all ops", async () => {
     await import("@/lib/operations/index");
-    const { visibleOps } = await import("@navwebmcp/server");
+    const { visibleOps } = await import("@/lib/capabilities");
     const { registry } = await import("@/lib/operations/index");
     const adminOps = visibleOps("admin", registry);
     const names = adminOps.map((o) => o.name);
@@ -157,7 +157,7 @@ describe("visibleOps", () => {
 
   it("support does not see admin-only finance ops (getDailyRevenueSummary)", async () => {
     await import("@/lib/operations/index");
-    const { visibleOps } = await import("@navwebmcp/server");
+    const { visibleOps } = await import("@/lib/capabilities");
     const { registry } = await import("@/lib/operations/index");
     const ops = visibleOps("support", registry);
     const names = ops.map((o) => o.name);
@@ -167,7 +167,7 @@ describe("visibleOps", () => {
 
   it("support includes support-accessible ops like listAllReservations", async () => {
     await import("@/lib/operations/index");
-    const { visibleOps } = await import("@navwebmcp/server");
+    const { visibleOps } = await import("@/lib/capabilities");
     const { registry } = await import("@/lib/operations/index");
     const ops = visibleOps("support", registry);
     const names = ops.map((o) => o.name);
@@ -177,7 +177,7 @@ describe("visibleOps", () => {
 
   it("customer sees booking ops that allow customer role", async () => {
     await import("@/lib/operations/index");
-    const { visibleOps } = await import("@navwebmcp/server");
+    const { visibleOps } = await import("@/lib/capabilities");
     const { registry } = await import("@/lib/operations/index");
     const ops = visibleOps("customer", registry);
     const names = ops.map((o) => o.name);
@@ -190,8 +190,8 @@ describe("visibleOps", () => {
 describe("capabilityManifest", () => {
   it("returns {protocolVersion, capabilityHash, count, tools} shape for admin", async () => {
     await import("@/lib/operations/index");
-    const { capabilityManifest } = await import("@navwebmcp/server");
-    const { PROTOCOL_VERSION } = await import("@navwebmcp/server");
+    const { capabilityManifest } = await import("@/lib/capabilities");
+    const { PROTOCOL_VERSION } = await import("@/lib/protocol");
     const { registry } = await import("@/lib/operations/index");
     const manifest = capabilityManifest("admin", registry);
     expect(manifest.protocolVersion).toBe(PROTOCOL_VERSION);
@@ -203,7 +203,7 @@ describe("capabilityManifest", () => {
 
   it("each tool has {name, title, permission, roles, requiresConfirmation}", async () => {
     await import("@/lib/operations/index");
-    const { capabilityManifest } = await import("@navwebmcp/server");
+    const { capabilityManifest } = await import("@/lib/capabilities");
     const { registry } = await import("@/lib/operations/index");
     const manifest = capabilityManifest("admin", registry);
     for (const tool of manifest.tools) {
@@ -217,7 +217,7 @@ describe("capabilityManifest", () => {
 
   it("customer manifest has fewer tools than admin manifest", async () => {
     await import("@/lib/operations/index");
-    const { capabilityManifest } = await import("@navwebmcp/server");
+    const { capabilityManifest } = await import("@/lib/capabilities");
     const { registry } = await import("@/lib/operations/index");
     const adminManifest = capabilityManifest("admin", registry);
     const customerManifest = capabilityManifest("customer", registry);
@@ -227,7 +227,7 @@ describe("capabilityManifest", () => {
 
   it("count matches tools array length", async () => {
     await import("@/lib/operations/index");
-    const { capabilityManifest } = await import("@navwebmcp/server");
+    const { capabilityManifest } = await import("@/lib/capabilities");
     const { registry } = await import("@/lib/operations/index");
     const manifest = capabilityManifest("support", registry);
     expect(manifest.count).toBe(manifest.tools.length);
@@ -235,7 +235,7 @@ describe("capabilityManifest", () => {
 
   it("requiresConfirmation defaults to false for ops without it set", async () => {
     await import("@/lib/operations/index");
-    const { capabilityManifest } = await import("@navwebmcp/server");
+    const { capabilityManifest } = await import("@/lib/capabilities");
     const { registry } = await import("@/lib/operations/index");
     const manifest = capabilityManifest("customer", registry);
     // createReservation does NOT have requiresConfirmation set
@@ -246,7 +246,7 @@ describe("capabilityManifest", () => {
 
   it("requiresConfirmation is true for ops that set it", async () => {
     await import("@/lib/operations/index");
-    const { capabilityManifest } = await import("@navwebmcp/server");
+    const { capabilityManifest } = await import("@/lib/capabilities");
     const { registry } = await import("@/lib/operations/index");
     const manifest = capabilityManifest("admin", registry);
     const issueRefund = manifest.tools.find((t) => t.name === "issueRefund");
@@ -259,7 +259,7 @@ describe("capabilityManifest", () => {
 
   it("capabilityHash in manifest is an 8-char hex string", async () => {
     await import("@/lib/operations/index");
-    const { capabilityManifest } = await import("@navwebmcp/server");
+    const { capabilityManifest } = await import("@/lib/capabilities");
     const { registry } = await import("@/lib/operations/index");
     const manifest = capabilityManifest("admin", registry);
     expect(manifest.capabilityHash).toMatch(/^[0-9a-f]{8}$/);
@@ -267,7 +267,7 @@ describe("capabilityManifest", () => {
 
   it("admin and customer differ on capabilityHash but agree on protocolVersion", async () => {
     await import("@/lib/operations/index");
-    const { capabilityManifest } = await import("@navwebmcp/server");
+    const { capabilityManifest } = await import("@/lib/capabilities");
     const { registry } = await import("@/lib/operations/index");
     const adminM = capabilityManifest("admin", registry);
     const customerM = capabilityManifest("customer", registry);

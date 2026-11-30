@@ -43,8 +43,12 @@
     },
     "role": {
       "type": "string",
-      "description": "The caller's role; it decides which operations are visible",
-      "minLength": 1
+      "enum": [
+        "customer",
+        "support",
+        "admin"
+      ],
+      "description": "The caller's role; it decides which operations are visible"
     },
     "now": {
       "type": "string",

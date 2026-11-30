@@ -5,7 +5,7 @@
 // operations they call do.
 import { store, type Reservation } from "@/lib/store";
 import { tasksStore, type Task } from "@/lib/seed";
-import type { EventDraft, EventSource } from "@navwebmcp/server";
+import type { EventDraft, EventSource } from "./port";
 
 function created(r: Reservation): EventDraft {
   return {
