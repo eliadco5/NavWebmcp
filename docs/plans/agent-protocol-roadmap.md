@@ -95,7 +95,9 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 9–10c | — | Shipped (PR #42) | `@navwebmcp/bug-reporter` (browser and server parts) | The bug reporter in any web app |
 | 9–10d, 9–10e | — | Dropped (2026-11-30) | Feature intros, UI components, `@navwebmcp/server`, audit, credits, telemetry as packages | — (they stay app code) |
 | 3.0.0 | 3.0.0 | Shipped (PR #47) | The breaking defaults parked in 2.x: free text wrapped as `{ untrusted }`, confirmation tokens required | Safe by default, without opting in |
-| 3.x A | 3.1.0 | This PR | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
+| 3.x A | 3.1.0 | Shipped (PR #48) | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
+| 3.x A2-1 | — (no protocol change) | | Zod 4 everywhere | One Zod in the app and the SDKs; unblocks the Apps SDK |
+| 3.x A2-2 | 3.2.0 | | The full MCP Apps SDK, views built from the site's components | Views look like the site, and get fullscreen, links, follow-up messages and streaming input |
 | 3.x B | 3.x | | Events: push and webhook delivery | Hosts that don't poll (ChatGPT, OpenCode) receive our events |
 | 3.x C | 3.x | | OAuth Client Credentials | Background services connect without a person signing in |
 | 3.x D | 3.x | | Tasks: long-running calls | Work longer than the 15-second deadline, and approvals that wait |
@@ -710,9 +712,10 @@ Nothing renders inside the conversation; the agent describes results in text.
   operation's result (figures, a table or a chart) for the read operations that suit one.
 - **No `@modelcontextprotocol/ext-apps` dependency on the server:** it needs Zod 4 and this
   app is on Zod 3. The `_meta.ui` fields and the `ui://` resources are plain MCP, and the views
-  speak the postMessage dialect themselves.
+  speak the postMessage dialect themselves. *Superseded by 3.x A2 (2026-11-30): move to
+  Zod 4, then adopt the SDK.*
 
-**As built in 3.1.0 (this PR):**
+**As built in 3.1.0 (PR #48):**
 - `lib/apps/`: host detection (`hosts.ts`; the 2026-07-28 envelope per request, a 2025
   `initialize` remembered per token in shared state), the tool `_meta` and `show_dashboard`
   (`register.ts`), and three views in plain JavaScript (`views/`, compiled by
@@ -729,6 +732,81 @@ Nothing renders inside the conversation; the agent describes results in text.
 **Tests:** each view's resource is served and matches its tool; a call from a view is
 audited like any other; a scoped token's view can't reach past the scope. Manual check in
 Claude Desktop.
+
+### 3.x A2: Zod 4 and the full MCP Apps SDK
+
+**Today:** the app is on Zod 3 (`zod` 3.25, plus `zod-to-json-schema`), while
+`@modelcontextprotocol/server` 2.4 and `mcp-handler` 2.4 already depend on Zod 4, so two
+Zods ship side by side. `@modelcontextprotocol/ext-apps` (2.0.4) needs Zod 4 as a peer, so
+3.1.0's views use a hand-written runtime (`lib/apps/views/runtime.js`), their own CSS, and
+none of the site's components. They render inline only.
+
+**Decided (2026-11-30):** move the app to Zod 4, then adopt the full Apps SDK on the server
+and in the views. Two PRs, in this order: the migration changes no behaviour, so it's
+reviewed on its own.
+
+#### A2-1: Zod 4 (no protocol change)
+
+- **Dependency:** `zod` ^4 (matching the SDKs' range, so npm dedupes to one copy); drop
+  `zod-to-json-schema`.
+- **`lib/schema.ts`:** `toJsonSchema` uses Zod 4's built-in `z.toJSONSchema`, with options
+  that keep today's output: draft-07, no `$ref` (repeated sub-schemas inlined), input-side
+  schemas. `inputObject` becomes `z.strictObject`, `outputObject(open)` becomes
+  `z.looseObject`.
+- **Zod internals:** two files read Zod 3's private `_def`:
+  - `lib/untrusted.ts` marks free-text fields on `_def` and walks schemas by `typeName`
+    (`ZodEffects` and others). In Zod 4 the marker moves to schema metadata (a registry or
+    `.meta()`), and the walk uses `_zod.def` / `def.type`. `ZodEffects` no longer exists:
+    refinements stay on the schema, transforms become pipes.
+  - `lib/operations/paging.ts` checks `instanceof z.ZodArray` / `ZodObject`; still works
+    but gets re-checked.
+- **API changes across the operations** (about 100 files import Zod): `z.record` needs a key
+  schema, `message` becomes `error` in custom errors, `ZodError.errors` becomes `.issues`,
+  and the default error messages change wording. `INVALID_INPUT` keeps `details[].path`;
+  the messages are allowed to change, and the tests that match them are updated.
+- **The wire must not change:** before the migration, snapshot every published schema
+  (`tools/list`, `describe_tool`, `getCapabilities`, WebMCP) and the `capabilityHash` per
+  role. After it, the snapshots must match. Any unavoidable difference is listed in the PR,
+  the hash changes once, and `spec/schemas` and the conformance kit are updated with it.
+- **Browser bundle:** `lib/agentbridge.ts` runs in the browser and imports the schemas;
+  compare its size before and after (Zod 4 should be smaller).
+
+**Tests:** the full suite, the schema snapshots, `npm run conformance`, e2e over both MCP
+eras, `bench.mjs` (schema conversion runs on every `tools/list`).
+
+#### A2-2: The full MCP Apps SDK (3.2.0)
+
+- **Server:** register the views and the tools that open them with the SDK's server helpers
+  (`@modelcontextprotocol/ext-apps/server`) instead of the hand-written `_meta` in
+  `lib/apps/register.ts`. Keep our own host detection (`lib/apps/hosts.ts`) unless the SDK
+  covers a 2025-era `initialize` remembered per token; keep `show_dashboard`.
+- **Views:** rebuilt on the SDK's `App` (`@modelcontextprotocol/ext-apps`, or its React
+  bindings) instead of `runtime.js`, in React with the site's own components (`components/ui`,
+  Tailwind), so a view looks like the site. The host's theme variables map onto the site's
+  CSS tokens, with the site's light and dark themes as the fallback.
+- **Build:** `npm run gen:apps` becomes a Vite build that inlines each view into one HTML
+  document (single-file), still served as a `ui://` resource with no `csp` domains and no
+  external requests. The drift check stays. **Budget:** each view's document stays under
+  an agreed size (measure it in the PR; React plus the components is the main cost).
+- **New capabilities**, now that the SDK handles the protocol:
+  - **Display modes:** the dashboard and reports can go fullscreen where the host allows it.
+  - **Streaming input:** the view shows a skeleton from the partial tool input while the
+    model is still writing it.
+  - **Links:** "Open in NavWebMcp" opens the matching page of the site (the host asks the user).
+  - **Follow-ups:** after a booking, the view can send a message into the conversation
+    ("Booked res_… for Friday"), besides updating the model context as today.
+  - **A generic confirmation view:** any operation's `CONFIRMATION_REQUIRED` preview shown
+    as a card the user approves in the chat, beyond cancelling a reservation.
+  - Re-read the SDK's API and the spec at the start of the day: names and the host features
+    each one needs change between releases.
+- **Security model unchanged:** every click is still a `tools/call` through the host and
+  `execute()`. React escapes text; a lint rule bans `dangerouslySetInnerHTML` in views.
+- **The test host:** move the AppBridge harness and its Playwright driver into the repo
+  (`tests/apps-host/`), so the views are checked in CI over both MCP eras, light and dark.
+
+**Tests:** the 3.1.0 apps tests unchanged (listing, scope, resources, audit, confirmation,
+dashboard); the harness checks for each new capability; the size budget; a manual check in
+Claude Desktop and claude.ai.
 
 ### 3.x B: Events push and webhook delivery
 
@@ -825,8 +903,9 @@ extension blocks as before; cancel, TTL expiry, and a restarted instance still s
 9. **Where an IdP user's permissions come from:** answered. A server setting
    (`IDP_PERMISSIONS_SOURCE`); the default is claims in the IdP token. Platforms without
    an IdP keep the built-in users (`AUTH_MODE=local`, the default).
-10. **3.x order:** planned A (MCP Apps, the only one Claude's hosts support), then B
-    (events that ChatGPT and OpenCode can receive), then C, then D. Change it?
+10. **3.x order:** planned A (MCP Apps, the only one Claude's hosts support), then A2 (Zod 4
+    and the full Apps SDK), then B (events that ChatGPT and OpenCode can receive), then C,
+    then D. Change it?
 11. **Webhook delivery queue (3.x B):** which queue on Vercel (Vercel Queues, a Redis list
     drained by a cron, an external service)?
 12. **npm scope and registry:** for now, neither: workspace only, and other developers get
