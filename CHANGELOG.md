@@ -1,14 +1,14 @@
 # Protocol changelog
 
-Versions the **NavWebMcp wire protocol** (`PROTOCOL_VERSION` in `lib/protocol.ts`).
+Versions the **NavWebMcp wire protocol** (`PROTOCOL_VERSION` in `packages/server/src/protocol.ts`).
 Not the app version (`package.json`) — the two are deliberately independent.
 
 ## When to bump
 
-The protocol surface is: the capability manifest shape (`lib/capabilities.ts`), the
+The protocol surface is: the capability manifest shape (`packages/server/src/capabilities.ts`), the
 always-on meta-op names and input schemas (including the `ui_*` ops), the UI component
-kinds and contract (`lib/ui-components/contract.ts`), the `Result` envelope
-(`lib/result.ts`), and the error-code vocabulary.
+kinds and contract (`packages/server/src/ui/contract.ts`), the `Result` envelope
+(`packages/server/src/result.ts`), and the error-code vocabulary.
 
 | Bump | Trigger |
 |---|---|
@@ -26,6 +26,13 @@ Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 ## 2.14.0
 
 The specification, part 1 of Days 9–10. Additive: one new optional output field.
+
+- **Spec correction (Days 9–10e, no wire change):** role names are the server's own. The
+  JSON Schemas of `getContext`, `getCapabilities` and `describe_tool` had published this
+  implementation's three (`customer`, `support`, `admin`) as an enum, so a server with
+  other role names failed `cap.schema`, `ctx.schema` and `describe.schema`. They now
+  accept any non-empty name, and § 1.2 says so. No version bump: no server's output
+  changes, and a server that passed before still passes.
 
 - **`spec/SPEC.md`**, the normative definition of the protocol: numbered MUST / SHOULD
   rules (versioning, transport and auth, the twelve always-on operations, discovery,

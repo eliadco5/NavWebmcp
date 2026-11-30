@@ -1,0 +1,559 @@
+import { fail, invalidInput } from "./result.js";
+import { inputObject, checkOutput } from "./schema.js";
+import type { Result } from "./result.js";
+import { logCall } from "./ports/call-log.js";
+import { auditRecorder } from "./ports/audit.js";
+import { telemetryObserver } from "./ports/telemetry.js";
+import { credits as creditsPort, type CallOutcome } from "./ports/credits.js";
+import { bytesOf } from "./credits-cost.js";
+import type { CreditInfo } from "./result.js";
+import { getOpByName, invalidateOpCache, registry } from "./registry.js";
+import { applyPage, checkFields, openCursor, takePageRequest, type OpenedCursor, type PageRequest } from "./paging.js";
+import { acceptsDryRun, type Actor, type CallMeta, type Channel, type Operation, type OperationContext } from "./types.js";
+import type { ActionPreview, ConfirmationInfo } from "./result.js";
+import {
+  CONFIRMATION_TOKEN_FIELD, DRY_RUN_FIELD, checkConfirmationToken, confirmationTokenRequired, mintConfirmationToken,
+  redeemConfirmationToken,
+  type ApprovedBy, type ConfirmationBinding,
+} from "./ports/confirmation.js";
+import {
+  IDEMPOTENCY_KEY_FIELD, canonicalArgs, idempotencyPendingTtlMs, idempotencyStore, idempotencyTtlMs,
+  isIdempotentOp, scopeKey, sha256Hex, type IdempotencyRecord,
+} from "./ports/idempotency.js";
+import { captureEvents } from "./ports/events.js";
+import { accessOf, canAccess, principalRefusal, scopeRefusal, type Access } from "./scope.js";
+import { REASON_FIELD, hasInjectedReason, reasonOf } from "./reason.js";
+import { CALL_WINDOW_MS, callCounter, callWindow } from "./ports/call-limit.js";
+
+/**
+ * The single execution path for every operation call, whatever surface it came
+ * through: POST /api/call (UI clicks and the in-page WebMCP agent), MCP tool
+ * calls, and nested calls made by invoke and the composites. It does lookup →
+ * RBAC → input validation → handler → output check, and records exactly one
+ * audit entry per call — denials and validation failures included — carrying
+ * who acted (human / agent / system), on whose behalf, through which channel,
+ * and how the call relates to the request that caused it.
+ */
+
+// Since protocol 2.0.0 every surface uses the same error codes (UNKNOWN_TOOL,
+// INVALID_INPUT). Before, /api/call and MCP said NOT_FOUND / INVALID_INPUT while
+// invoke and composites said UNKNOWN_TOOL / INVALID_ARGS for the same conditions.
+
+export { getOpByName, invalidateOpCache };
+
+/** Actor for a context nobody labelled — tests, scripts, the benchmarks. */
+function defaultActor(ctx: OperationContext): Actor {
+  return { type: "system", userId: ctx.userId, role: ctx.role, assurance: "asserted" };
+}
+
+/** Build the request-level meta a surface attaches to its context. */
+export function requestMeta(channel: Channel, headers?: Headers): CallMeta {
+  const forwarded = headers?.get("x-forwarded-for");
+  return {
+    requestId: headers?.get("x-request-id") || crypto.randomUUID(),
+    channel,
+    ip: forwarded ? forwarded.split(",")[0].trim() : headers?.get("x-real-ip") ?? undefined,
+    userAgent: headers?.get("user-agent") ?? undefined,
+  };
+}
+
+function editDistance(a: string, b: string): number {
+  const prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let diag = prev[0];
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const up = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = up;
+    }
+  }
+  return prev[b.length];
+}
+
+/** Up to 3 operation names the caller can see that look like `name`:
+ *  case-insensitive substring matches first, then small edit distances. Never
+ *  names an op the caller's role or token scope excludes, so it can't leak
+ *  what exists. */
+export function suggestOpNames(name: string, access: Access): string[] {
+  const needle = name.toLowerCase();
+  if (!needle) return [];
+  const scored: { name: string; score: number }[] = [];
+  for (const op of registry) {
+    if (!canAccess(access, op)) continue;
+    const hay = op.name.toLowerCase();
+    const substring = hay.includes(needle) || needle.includes(hay);
+    const dist = editDistance(needle, hay);
+    if (substring || dist <= Math.max(2, Math.floor(needle.length / 3))) {
+      scored.push({ name: op.name, score: substring ? -1 : dist });
+    }
+  }
+  return scored.sort((a, b) => a.score - b.score || a.name.localeCompare(b.name)).slice(0, 3).map((s) => s.name);
+}
+
+/** Give every failure the full ProtocolError shape (retryable, default hint) and
+ *  the ids that find it in the audit trail. Handlers build errors with fail(),
+ *  but a hand-written literal may lack fields. An id already present wins: it is
+ *  a nested call's (invoke relaying a failed op), which points at the specific call. */
+function normaliseFailure(result: Result<unknown>, meta: CallMeta): Result<unknown> {
+  if (result.success) return result;
+  const { code, message, ...extra } = result.error;
+  const normalised = fail(code, message, {
+    ...extra,
+    requestId: extra.requestId ?? meta.requestId,
+    callId: extra.callId ?? meta.callId,
+  });
+  return result.credits ? { ...normalised, credits: result.credits } : normalised;
+}
+
+/** Where a call stopped. Lets a surface map gate failures to its own status
+ *  codes (HTTP 404/403/429) without confusing them with a handler's own errors. */
+export type ExecuteStage =
+  | "credits" | "fanout" | "lookup" | "rbac" | "scope" | "rate" | "input" | "idempotency" | "confirmation" | "handler";
+
+/** Fan-out limits for one request (invoke batches, composites, invoke inside invoke). */
+export const FANOUT = {
+  /** Deepest nesting allowed: invoke(0) → invoke(1) → book(2) → createReservation(3). */
+  maxDepth: 3,
+  /** Most operations one top-level call may run underneath it. */
+  maxNested: 200,
+};
+
+/** Default handler deadline (ms); OP_DEADLINE_MS overrides, op.deadlineMs per op. */
+function defaultDeadlineMs(): number {
+  const n = Number(typeof process !== "undefined" ? process.env?.OP_DEADLINE_MS : undefined);
+  return Number.isFinite(n) && n > 0 ? n : 15_000;
+}
+
+class DeadlineExceeded extends Error {}
+
+function withDeadline<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new DeadlineExceeded()), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
+
+export interface ExecuteDetail {
+  result: Result<unknown>;
+  stage: ExecuteStage;
+  /** Credit state after a metered top-level call — always, for surfaces that
+   *  carry it out of band (MCP _meta, HTTP headers). The Result itself only
+   *  carries it when there's a hint. */
+  credits?: CreditInfo;
+}
+
+export async function execute(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: OperationContext
+): Promise<Result<unknown>> {
+  return (await executeDetailed(name, args, ctx)).result;
+}
+
+export async function executeDetailed(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: OperationContext
+): Promise<ExecuteDetail> {
+  const started = performance.now();
+  const startedAt = Date.now();
+  const actor = ctx.actor ?? defaultActor(ctx);
+  const parentMeta = ctx.meta ?? requestMeta("internal");
+  // A context that already has a callId is the parent's: we're nested.
+  const nested = parentMeta.callId !== undefined;
+  const meta: CallMeta = {
+    ...parentMeta,
+    callId: crypto.randomUUID(),
+    parentCallId: parentMeta.callId,
+    depth: nested ? (parentMeta.depth ?? 0) + 1 : 0,
+    // One counter object per top-level call, shared by everything under it.
+    fanout: nested ? parentMeta.fanout ?? { count: 0 } : { count: 0 },
+    // Per call, never inherited from the parent (set below for keyed writes).
+    idempotencyKey: undefined,
+    idempotencyReplayed: undefined,
+    childKeySeq: new Map(),
+    approvedBy: undefined,
+    dryRun: undefined,
+    reason: undefined,
+  };
+  const callCtx: OperationContext = { ...ctx, actor, meta };
+
+  const op = getOpByName().get(name);
+  let settleCredits: ((o: CallOutcome) => Promise<(CreditInfo & { hinted: boolean }) | null>) | undefined;
+
+  const finish = async (stage: ExecuteStage, raw: Result<unknown>, creditsOut?: CreditInfo) => {
+    const result0 = normaliseFailure(raw, meta);
+    let result = result0;
+    let credits = creditsOut;
+    if (settleCredits) {
+      const info = await settleCredits({
+        durationMs: performance.now() - started,
+        responseBytes: bytesOf(result0),
+        nestedOps: meta.fanout?.count ?? 0,
+        replayed: meta.idempotencyReplayed === true,
+      });
+      if (info) {
+        const { hinted, ...rest } = info;
+        credits = rest;
+        // Piggyback only when the caller should change what it's doing.
+        if (hinted) result = { ...result0, credits: rest };
+      }
+    }    const call = {
+      operation: name,
+      input: args,
+      success: result.success,
+      output: result.success ? result.data : result.error,
+      actor,
+      meta,
+      errorCode: result.success ? undefined : result.error.code,
+      durationMs: Math.round((performance.now() - started) * 100) / 100,
+    };
+    // Activity feed (the host's, if installed: ports/call-log.ts).
+    logCall(call);
+    // Audit trail (ports/audit.ts). Awaited so the event is stored before the
+    // caller sees the result; the recorder never throws.
+    // Usage metrics + OTLP alongside it; best-effort, also never throws.
+    await Promise.all([
+      auditRecorder()?.({ ...call, op }),
+      telemetryObserver()?.({ ...call, permission: op?.permission, startedAt, credits: credits?.charged }),
+    ]);
+    return { result, stage, credits };
+  };
+
+  // Fan-out cap: one request can't grow without bound through invoke batches
+  // nested inside invoke batches. Checked before anything else for nested calls.
+  if (nested) {
+    const fanout = meta.fanout!;
+    fanout.count += 1;
+    if ((meta.depth ?? 0) > FANOUT.maxDepth) {
+      return finish("fanout", fail("FANOUT_LIMIT", `Calls may nest at most ${FANOUT.maxDepth} levels deep; '${name}' was not run. Flatten the request into one invoke batch.`));
+    }
+    if (fanout.count > FANOUT.maxNested) {
+      return finish("fanout", fail("FANOUT_LIMIT", `One request may run at most ${FANOUT.maxNested} operations; '${name}' was not run. Split the work into several requests.`));
+    }
+  }
+
+  // Credits: only the top-level call pays, before anything runs, so a
+  // composite can never run out halfway through its writes.
+  const meter = nested ? undefined : creditsPort();
+  if (meter) {
+    const admission = await meter.admit({ operation: name, op, args, actor, meta });
+    if (!admission.admitted) {
+      const c = admission.credits;
+      return finish("credits", { ...fail("INSUFFICIENT_CREDITS", c.hint ?? "Out of credits; retry later."), credits: c }, c);
+    }
+    settleCredits = admission.finish;
+  }
+
+  // Everything after admission is inside the try, so whatever throws, finish()
+  // runs and the credits reserved above are always settled.
+  const deadlineMs = op?.deadlineMs ?? defaultDeadlineMs();
+  // This call's idempotency claim, while it is open.
+  let idem: { scope: string; token: string } | undefined;
+  try {
+    if (!op) {
+      return finish("lookup", fail("UNKNOWN_TOOL", `No operation named '${name}'.`, { suggestions: suggestOpNames(name, accessOf({ ...ctx, role: actor.role })) }));
+    }
+    // RBAC: the role, plus the principal's per-operation grants and denies (2.11.0).
+    const denied = principalRefusal(accessOf({ ...ctx, role: actor.role, scope: undefined }), op);
+    if (denied) {
+      return finish("rbac", fail("FORBIDDEN", denied));
+    }
+    // 2.10.0: the agent token's scope, after the role (it can only narrow it).
+    // Nested calls inherit ctx.scope, so invoke and composites are held to it too.
+    const outOfScope = scopeRefusal(ctx.scope, op);
+    if (outOfScope) {
+      return finish("scope", fail("FORBIDDEN", outOfScope.message, {
+        details: [outOfScope],
+        hint: "This agent token doesn't allow it. Don't retry; tell the user, who can connect a token whose scope does.",
+      }));
+    }
+    const maxPerHour = ctx.scope?.limits?.maxCallsPerHour;
+    if (maxPerHour !== undefined && !nested) {
+      const w = callWindow(Date.now());
+      const count = await callCounter().hit(`c:${actor.agent?.clientId ?? actor.userId}`, w.start, CALL_WINDOW_MS);
+      if (count > maxPerHour) {
+        const mins = Math.max(1, Math.ceil(w.resetMs / 60_000));
+        return finish("rate", fail("RATE_LIMITED", `This agent token allows ${maxPerHour} calls per hour; the limit resets in ${mins} min.`, {
+          details: [{ path: "scope.limits.maxCallsPerHour", message: `At most ${maxPerHour} calls per clock hour.` }],
+          hint: `Wait ${mins} min, then retry. Batch work with invoke({ calls }) to make fewer calls.`,
+        }));
+      }
+    }
+    const parsed = inputObject(op.inputSchema).safeParse(args);
+    if (!parsed.success) {
+      const bad = invalidInput(parsed.error.issues);
+      bad.error.hint = `Call describe_tool({ name: "${name}" }) for the exact input schema, fix the fields in details, then retry once.`;
+      return finish("input", bad);
+    }
+    let data = parsed.data as Record<string, unknown>;
+
+    // 2.6.0 control fields: they steer execute() and never reach the handler.
+    const dryRun = acceptsDryRun(op) && data[DRY_RUN_FIELD] === true;
+    const presentedToken = op.requiresConfirmation ? data[CONFIRMATION_TOKEN_FIELD] : undefined;
+    if (DRY_RUN_FIELD in data || CONFIRMATION_TOKEN_FIELD in data) {
+      data = { ...data };
+      delete data[DRY_RUN_FIELD];
+      delete data[CONFIRMATION_TOKEN_FIELD];
+    }
+    // 2.10.0 audit reason: recorded for the call; the injected field never
+    // reaches the handler (an op's own `reason` input does). A write inside a
+    // composite without its own reason is recorded with the composite's.
+    meta.reason = acceptsDryRun(op) ? reasonOf(data) ?? (nested ? parentMeta.reason : undefined) : undefined;
+    if (hasInjectedReason(op) && REASON_FIELD in data) {
+      data = { ...data };
+      delete data[REASON_FIELD];
+    }
+    // 2.7.0 paging fields: the handler returns the full list, paged below.
+    let page: PageRequest | undefined;
+    let opened: OpenedCursor | undefined;
+    const cursorBinding = () => ({ userId: actor.userId, clientId: actor.agent?.clientId ?? "", operation: op.name, args: data });
+    if (op.listInfo) {
+      ({ args: data, page } = takePageRequest(data));
+      // Checked before the handler runs: a bad cursor or field name costs nothing.
+      const badFields = checkFields(op.listInfo, page.fields);
+      if (badFields) return finish("input", badFields);
+      if (page.cursor !== undefined) {
+        const c = await openCursor(page.cursor, cursorBinding());
+        if ("success" in c) return finish("input", c);
+        opened = c;
+      }
+    }
+
+    // dryRun: the gates above ran, credits were admitted at read cost; now the
+    // preview, never the handler, and no idempotency claim.
+    if (dryRun) {
+      meta.dryRun = true;
+      const args = { ...data };
+      delete args[IDEMPOTENCY_KEY_FIELD];
+      const preview = await withDeadline(previewOf(op, args, callCtx), deadlineMs);
+      if (!preview.success) return finish("handler", preview);
+      const confirmation = op.requiresConfirmation ? await mintFor(op.name, args, actor) : undefined;
+      return finish("handler", { success: true, data: { dryRun: true, preview: preview.data, ...(confirmation && { confirmation }) } });
+    }
+
+    // Idempotency (2.1.0): a keyed write runs at most once per (user, op, key).
+    if (isIdempotentOp(op)) {
+      const own = data[IDEMPOTENCY_KEY_FIELD];
+      if (own !== undefined) {
+        data = { ...data };
+        delete data[IDEMPOTENCY_KEY_FIELD];
+      }
+      // Computed before any await, so sibling calls get their ordinals in call order.
+      const key = typeof own === "string" ? own : derivedChildKey(parentMeta, name, nested);
+      if (key !== undefined) {
+        meta.idempotencyKey = key;
+        const scope = await scopeKey(actor.userId, name, key);
+        const argsHash = await sha256Hex(canonicalArgs(data));
+        const claim = await idempotencyStore().claim(scope, argsHash, idempotencyPendingTtlMs());
+        if (!claim.claimed) return finish("idempotency", answerFromRecord(claim.record, argsHash, name, key, meta));
+        idem = { scope, token: claim.token };
+      }
+    }
+
+    // Confirmation (2.6.0). After the idempotency claim, so a keyed retry of a
+    // call that already ran replays without asking again (nothing runs twice).
+    if (op.requiresConfirmation) {
+      const gate = await confirmationGate(op, data, presentedToken, actor, meta, callCtx, deadlineMs);
+      if (!gate.approved) {
+        if (idem) {
+          await settleIdempotency(idem, null);
+          idem = undefined;
+        }
+        return finish("confirmation", gate.result);
+      }
+      meta.approvedBy = gate.approvedBy;
+      // The handler's own `confirm` check stays as a second guard; satisfy it.
+      if ("confirm" in op.inputSchema) data = { ...data, confirm: true };
+    }
+
+    // 2.9.0 events: what a write emits once it succeeded (the installed event sources).
+    const emit = op.permission === "write" ? captureEvents(op.name, data, callCtx) : undefined;
+    const run = op.handler(data, callCtx) as Promise<Result<unknown>>;
+    let result: Result<unknown>;
+    try {
+      result = await withDeadline(run, deadlineMs);
+    } catch (err) {
+      if (err instanceof DeadlineExceeded && idem) {
+        // The write may still land. Keep the key pending until the handler
+        // really finishes, then store its outcome: a retry with the same key
+        // gets IDEMPOTENCY_IN_PROGRESS meanwhile and the real result after.
+        const claimed = idem;
+        idem = undefined;
+        void run.then((r) => settleIdempotency(claimed, r), () => settleIdempotency(claimed, null));
+      }
+      throw err;
+    }
+    if (result.success) checkOutput(op.name, op.listInfo?.strictOutput ?? op.outputSchema, result.data, op.openOutput);
+    if (result.success && emit) await emit(result.data);
+    if (idem) {
+      await settleIdempotency(idem, result);
+      idem = undefined;
+    }
+    if (result.success && op.listInfo && page) {
+      result = await applyPage(op.listInfo, result.data as Record<string, unknown>, page, cursorBinding(), opened);
+      if (!result.success) return finish("input", result);
+    }
+    return finish("handler", result);
+  } catch (err) {
+    if (idem) await settleIdempotency(idem, null);
+    const keyed = meta.idempotencyKey !== undefined;
+    if (err instanceof DeadlineExceeded) {
+      // The handler may still finish in the background; the caller is told it
+      // didn't complete in time, and the time is charged either way.
+      return finish("handler", keyed
+        ? fail("HANDLER_TIMEOUT", `'${name}' did not finish within ${Math.round(deadlineMs / 1000)} s and may still finish. Its outcome is kept under your idempotencyKey.`, {
+            retryable: true,
+            hint: "Resend the same call with the same idempotencyKey in a few seconds: you get its outcome, and it never writes twice.",
+          })
+        : fail("HANDLER_TIMEOUT", `'${name}' did not finish within ${Math.round(deadlineMs / 1000)} s. Check whether it took effect before retrying.`));
+    }
+    return finish("handler", keyed
+      ? fail("HANDLER_ERROR", String(err), { hint: "Unexpected server failure; nothing was stored under your idempotencyKey. Retry once with the same key and arguments." })
+      : fail("HANDLER_ERROR", String(err)));
+  }
+}
+
+/** A nested write under a keyed call gets a key derived from its parent's, so a
+ *  retried composite (book → createReservation) is idempotent end to end. The
+ *  ordinal tells apart two writes of the same op inside one parent call. */
+function derivedChildKey(parentMeta: CallMeta, name: string, nested: boolean): string | undefined {
+  if (!nested || parentMeta.idempotencyKey === undefined || !parentMeta.childKeySeq) return undefined;
+  const n = (parentMeta.childKeySeq.get(name) ?? 0) + 1;
+  parentMeta.childKeySeq.set(name, n);
+  return `${parentMeta.idempotencyKey}/${name}#${n}`;
+}
+
+/** The key is already taken: replay, conflict, or still running. */
+function answerFromRecord(
+  record: IdempotencyRecord,
+  argsHash: string,
+  name: string,
+  key: string,
+  meta: CallMeta
+): Result<unknown> {
+  if (record.argsHash !== argsHash) {
+    return fail("IDEMPOTENCY_CONFLICT", `idempotencyKey '${key}' was already used for '${name}' with different arguments; nothing was run.`, {
+      details: [{ path: IDEMPOTENCY_KEY_FIELD, message: "Already used with different arguments" }],
+    });
+  }
+  if (record.state !== "done" || !record.result) {
+    return fail("IDEMPOTENCY_IN_PROGRESS", `A call to '${name}' with idempotencyKey '${key}' is still running; nothing new was run.`);
+  }
+  meta.idempotencyReplayed = true;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { credits: _c, idempotency: _i, ...stored } = record.result as Result<unknown> & { idempotency?: unknown };
+  return { ...stored, idempotency: { key, replayed: true } } as Result<unknown>;
+}
+
+/** Store a success under the claim; release it on anything else, so a retry
+ *  (after fixing the input, say) runs again. Never throws. */
+async function settleIdempotency(claim: { scope: string; token: string }, result: Result<unknown> | null): Promise<void> {
+  try {
+    const store = idempotencyStore();
+    if (result?.success) {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { credits: _c, ...stored } = result;
+      await store.complete(claim.scope, claim.token, stored, idempotencyTtlMs());
+    } else {
+      await store.release(claim.scope, claim.token);
+    }
+  } catch (err) {
+    console.warn("[idempotency] could not settle a claim:", err);
+  }
+}
+
+// ── Confirmation and previews (NavWebMcp 2.6.0) ──────────────────────────────
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyOp = Operation<any, any>;
+
+/** The arguments a token is bound to: everything but `confirm` itself (and the
+ *  control fields, already stripped), so confirm: true vs a token is the same call. */
+async function bindingFor(operation: string, args: Record<string, unknown>, actor: Actor): Promise<ConfirmationBinding> {
+  const bound = { ...args };
+  delete bound.confirm;
+  delete bound[IDEMPOTENCY_KEY_FIELD];
+  return {
+    userId: actor.userId,
+    clientId: actor.agent?.clientId ?? "",
+    operation,
+    argsHash: await sha256Hex(canonicalArgs(bound)),
+  };
+}
+
+async function mintFor(operation: string, args: Record<string, unknown>, actor: Actor) {
+  return mintConfirmationToken(await bindingFor(operation, args, actor));
+}
+
+/** The op's own preview, or a generic one naming the arguments. */
+async function previewOf(op: AnyOp, args: Record<string, unknown>, ctx: OperationContext): Promise<Result<ActionPreview>> {
+  if (op.preview) return op.preview(args, ctx);
+  const shown = { ...args };
+  delete shown.confirm;
+  const list = Object.entries(shown).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join(", ");
+  return { success: true, data: { summary: `${op.title}${list ? ` (${list})` : ""}.`, data: { operation: op.name, arguments: shown } } };
+}
+
+type Gate =
+  | { approved: true; approvedBy: ApprovedBy }
+  | { approved: false; result: Result<unknown> };
+
+/**
+ * Decide whether a destructive call may run, in this order:
+ *   1. a token the user approved through MCP elicitation (meta.elicitedTokens)
+ *   2. a confirmationToken passed with the call: valid → run; anything else →
+ *      CONFIRMATION_STALE with a fresh preview and token
+ *   3. confirm: true: a person in the UI always; anyone else unless
+ *      REQUIRE_CONFIRMATION_TOKEN=true
+ *   4. otherwise CONFIRMATION_REQUIRED with the preview and a token
+ * If the preview itself fails (NOT_FOUND, say), that failure is the answer.
+ */
+async function confirmationGate(
+  op: AnyOp,
+  data: Record<string, unknown>,
+  presentedToken: unknown,
+  actor: Actor,
+  meta: CallMeta,
+  ctx: OperationContext,
+  deadlineMs: number
+): Promise<Gate> {
+  const binding = await bindingFor(op.name, data, actor);
+
+  const elicited = meta.elicitation;
+  for (const t of elicited?.tokens ?? []) {
+    if (elicited!.approved) {
+      if ((await redeemConfirmationToken(t, binding)) === "ok") return { approved: true, approvedBy: "user-elicitation" };
+    } else if ((await checkConfirmationToken(t, binding)) === "ok") {
+      return { approved: false, result: fail("CONFIRMATION_DENIED", `The user declined: nothing was done (${op.name}).`) };
+    }
+  }
+
+  const ask = async (code: "CONFIRMATION_REQUIRED" | "CONFIRMATION_STALE", why: string): Promise<Gate> => {
+    const preview = await withDeadline(previewOf(op, data, ctx), deadlineMs);
+    if (!preview.success) return { approved: false, result: preview };
+    const confirmation: ConfirmationInfo = { preview: preview.data, ...(await mintConfirmationToken(binding)) };
+    return { approved: false, result: fail(code, `${why} ${preview.data.summary}`, { confirmation }) };
+  };
+
+  if (typeof presentedToken === "string") {
+    const check = await redeemConfirmationToken(presentedToken, binding);
+    if (check === "ok") return { approved: true, approvedBy: "confirmation-token" };
+    const why = {
+      mismatch: "The arguments changed since this token was issued.",
+      expired: "This confirmationToken has expired.",
+      used: "This confirmationToken was already used.",
+      invalid: "This confirmationToken is not valid for this call.",
+    }[check];
+    return ask("CONFIRMATION_STALE", `${why} Nothing was done. Needs approval again:`);
+  }
+
+  if (data.confirm === true) {
+    if (actor.type === "human") return { approved: true, approvedBy: "human" };
+    if (!confirmationTokenRequired()) return { approved: true, approvedBy: "asserted" };
+    return ask("CONFIRMATION_REQUIRED", "This server requires a confirmationToken; confirm: true alone is not accepted. Needs approval:");
+  }
+  return ask("CONFIRMATION_REQUIRED", "Nothing was done yet. Needs the user's approval:");
+}

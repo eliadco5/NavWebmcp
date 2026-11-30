@@ -18,7 +18,7 @@ let client: Client
 async function connect(loaded: string[] = []) {
   await import('@/lib/operations/index')
   const { registerMcpTools, withMcpAuthRole } = await import('@/lib/adapters/mcp')
-  const { addLoaded } = await import('@/lib/loadedTools')
+  const { addLoaded } = await import('@navwebmcp/server')
   if (loaded.length) addLoaded('tok_cost', loaded)
   const server = new McpServer({ name: 't', version: '0' })
   await withMcpAuthRole(async () => { registerMcpTools(server); return new Response() }, () => 'admin', () => 'tok_cost')(new Request('http://x/api/mcp'))

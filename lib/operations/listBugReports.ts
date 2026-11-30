@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { defineOperation } from "./types";
-import { ok } from "@/lib/result";
+import { defineOperation } from "@navwebmcp/server";
+import { ok } from "@navwebmcp/server";
 import { bugReports } from "@/lib/bugreports";
 import { BugCategory, BugStatus } from "@navwebmcp/bug-reporter/schema";
 

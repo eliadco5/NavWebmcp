@@ -5,9 +5,6 @@ import type {
   Payment, Adjustment, Task, TableStatusRecord, ScheduleItem, InspectionRecord,
 } from "@/lib/seed";
 import type { ShiftNote } from "@/lib/seed/frontoffice";
-import type { ModuleNode, FnSummary, ExploreNode } from "@/lib/modules";
-import type { CapabilityManifestTool } from "@/lib/capabilities";
-import { CREDIT_COST_DESCRIPTION } from "@/lib/credits/policy";
 import { UntrustedText } from "@navwebmcp/untrusted";
 
 // ── Input field helpers ───────────────────────────────────────────────────────
@@ -18,7 +15,7 @@ export const IsoDate = () => z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Must be YY
 export const TimeHHMM = () => z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Must be HH:MM (24-hour)");
 /** No prefix pattern: callers rely on NOT_FOUND (not INVALID_INPUT) for unknown ids. */
 export const Id = () => z.string().min(1).max(64);
-export const ShortText = (max = 200) => z.string().max(max);
+export { ShortText } from "@navwebmcp/server";
 export const LongText = () => z.string().max(2000);
 export const Money = () => z.number().positive().max(100_000);
 /** The `confirm` field of a requiresConfirmation op (optional since 2.6.0:
@@ -216,77 +213,11 @@ export const CheckinSchema = z.object({
   seatedAt: z.string(),
 });
 
-// ── Meta / navigation schemas ─────────────────────────────────────────────────
+// ── Roles ─────────────────────────────────────────────────────────────────────
+// The navigation and meta schemas (explore, search, describe_tool,
+// getCapabilities) live in @navwebmcp/server.
 
 export const RoleSchema = z.enum(["customer", "support", "admin"]);
-export const PermissionSchema = z.enum(["read", "write"]);
-
-export const ModuleNodeSchema = z.object({
-  path: z.string().describe("Dot-path of the module, e.g. reservation.booking"),
-  title: z.string(),
-  description: z.string(),
-});
-
-export const FnSummarySchema = z.object({
-  name: z.string(),
-  title: z.string(),
-  description: z.string(),
-  permission: PermissionSchema,
-  parallelSafe: z.boolean(),
-  requiresConfirmation: z.boolean().optional(),
-  credits: z.number().describe(CREDIT_COST_DESCRIPTION),
-});
-
-export const ExploreNodeSchema = z.object({
-  path: z.string(),
-  title: z.string(),
-  description: z.string(),
-  submodules: z.array(ModuleNodeSchema),
-  functions: z.array(FnSummarySchema),
-});
-
-export const SearchFnSchema = FnSummarySchema.extend({
-  module: z.string(),
-  path: z.string().describe("Synthesized module/path/functionName"),
-  score: z.number().optional().describe("With query: relevance, higher is better"),
-  matchedOn: z.array(z.enum(["name", "title", "tags", "description", "module"])).optional()
-    .describe("With query: the fields the words matched"),
-});
-
-export const CapabilityToolSchema = z.object({
-  name: z.string(),
-  title: z.string(),
-  permission: PermissionSchema,
-  roles: z.array(RoleSchema),
-  requiresConfirmation: z.boolean(),
-  idempotent: z.literal(true).optional().describe("Present on writes that accept idempotencyKey: retrying with the same key never writes twice"),
-  credits: z.number().describe(CREDIT_COST_DESCRIPTION),
-});
-
-/** One entry of describe_tool's output. Errors are reported inline. */
-export const DescribedToolSchema = z.object({
-  name: z.string(),
-  title: z.string().optional(),
-  description: z.string().optional(),
-  permission: PermissionSchema.optional(),
-  roles: z.array(RoleSchema).optional(),
-  module: z.string().optional(),
-  requiresConfirmation: z.boolean().optional(),
-  parallelSafe: z.boolean().optional(),
-  idempotent: z.literal(true).optional().describe("Present on writes that accept idempotencyKey: retrying with the same key never writes twice"),
-  credits: z.number().optional().describe(CREDIT_COST_DESCRIPTION),
-  inputSchema: z.record(z.unknown()).optional().describe("JSON Schema of the function's input"),
-  outputSchema: z.record(z.unknown()).optional().describe("JSON Schema of the function's success data"),
-  sideEffects: z.string().optional().describe("What it changes"),
-  preconditions: z.string().optional().describe("Needed first"),
-  nextSteps: z.array(z.string()).optional().describe("'operation: what to pass'"),
-  compensatedBy: z.string().optional().describe("Undo operation"),
-  examples: z.array(z.object({ input: z.record(z.unknown()), output: z.unknown() })).optional()
-    .describe("With examples: true"),
-  error: z.enum(["UNKNOWN_TOOL", "FORBIDDEN"]).optional(),
-  message: z.string().optional(),
-  suggestions: z.array(z.string()).optional().describe("Did-you-mean names, for UNKNOWN_TOOL"),
-});
 
 // ── Compile-time drift guard: each schema must match its existing type ────────
 
@@ -306,8 +237,4 @@ export type SchemaTypeChecks = [
   Assert<Same<z.infer<typeof TableCleaningSchema>, TableStatusRecord>>,
   Assert<Same<z.infer<typeof ScheduleItemSchema>, ScheduleItem>>,
   Assert<Same<z.infer<typeof InspectionSchema>, InspectionRecord>>,
-  Assert<Same<z.infer<typeof ModuleNodeSchema>, ModuleNode>>,
-  Assert<Same<z.infer<typeof FnSummarySchema>, FnSummary>>,
-  Assert<Same<z.infer<typeof ExploreNodeSchema>, ExploreNode>>,
-  Assert<Same<z.infer<typeof CapabilityToolSchema>, CapabilityManifestTool>>,
 ];

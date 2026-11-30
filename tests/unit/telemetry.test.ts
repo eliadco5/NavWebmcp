@@ -3,7 +3,7 @@
 // against the PRD target, adoption counts, and the trace shape of a composite.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { customerCtx } from '@/tests/helpers'
-import type { CallObservation } from '@/lib/telemetry/port'
+import type { CallObservation } from '@navwebmcp/server'
 
 const { jar } = vi.hoisted(() => ({ jar: new Map<string, string>() }))
 vi.mock('next/headers', () => ({
@@ -118,7 +118,7 @@ describe('wired into execute()', () => {
   it('an unlabelled in-process call is still counted (as system)', async () => {
     await import('@/lib/operations/index')
     await import('@/lib/telemetry')
-    const { execute } = await import('@/lib/operations/execute')
+    const { execute } = await import('@navwebmcp/server')
     await execute('getWaitTime', {}, customerCtx)
     const { getUsageSummary } = await import('@/lib/telemetry')
     expect((await getUsageSummary({ includeConnections: false })).byActorType.system.calls).toBe(1)

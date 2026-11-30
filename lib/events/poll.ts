@@ -10,14 +10,14 @@
 // `truncated: true` and resumes from the oldest point it can serve.
 import { z } from "zod";
 import { roleSatisfies, type Role } from "@/lib/auth";
-import { confirmationPort } from "@/lib/confirmation/port";
-import { canonicalArgs, sha256Hex } from "@/lib/idempotency/port";
-import { inputObject, toJsonSchema } from "@/lib/schema";
+import { confirmationPort } from "@navwebmcp/server";
+import { canonicalArgs, sha256Hex } from "@navwebmcp/server";
+import { inputObject, toJsonSchema } from "@navwebmcp/server";
 import { wrappedSchema, wrapUntrusted } from "@navwebmcp/untrusted";
-import { comparePos, eventLog, eventsRetentionMs, posMs, type LogPosition } from "./port";
+import { comparePos, eventLog, eventsRetentionMs, posMs, type LogPosition } from "@navwebmcp/server";
 import { EVENT_TYPES, EVENT_TYPE_BY_NAME, type EventType } from "./types";
-import { reachesModules, roleOf, type Access, type TokenScope } from "@/lib/scope";
-import { registry } from "@/lib/operations/registry";
+import { reachesModules, roleOf, type Access, type TokenScope } from "@navwebmcp/server";
+import { registry } from "@navwebmcp/server";
 
 export const EVENTS_EXTENSION_ID = "io.modelcontextprotocol/events";
 

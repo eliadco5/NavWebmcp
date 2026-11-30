@@ -9,8 +9,8 @@ import crypto from 'node:crypto'
 import { NextRequest } from 'next/server'
 import { customerCtx, supportCtx } from '@/tests/helpers'
 import { OIDC_CLIENT, OIDC_ISSUER, SAML_IDP_CERT, SAML_IDP_ISSUER, mockOidcProvider, signedSamlResponse } from '@/tests/idp-helpers'
-import type { OperationContext } from '@/lib/operations/types'
-import type { Principal } from '@/lib/access/types'
+import type { OperationContext } from '@navwebmcp/server'
+import type { Principal } from '@navwebmcp/server'
 
 const { jar } = vi.hoisted(() => ({ jar: new Map<string, string>() }))
 vi.mock('next/headers', () => ({
@@ -48,7 +48,7 @@ afterEach(() => {
 })
 
 async function exec() {
-  return (await import('@/lib/operations/execute')).execute
+  return (await import('@navwebmcp/server')).execute
 }
 
 function principal(role: Principal['role'], extra: Partial<Principal> = {}): Principal {
@@ -345,7 +345,7 @@ describe('SAML sign-in through the routes', () => {
 describe('audit', () => {
   it('records the IdP issuer, subject, groups and grants on every call', async () => {
     const { auditOperation, queryAudit } = await import('@/lib/audit')
-    ;(await import('@/lib/audit/port')).installAuditRecorder(auditOperation)
+    ;(await import('@navwebmcp/server')).installAuditRecorder(auditOperation)
     const { humanActor } = await import('@/lib/audit')
     const p = principal('support', { grants: ['listPayments'], idp: { protocol: 'oidc', issuer: OIDC_ISSUER, subject: 'aud-1', groups: ['hotel-front-desk', 'finance-readers'] } })
     const user = { id: 'idp_aud1', role: 'support' as const, principal: p }
@@ -361,7 +361,7 @@ describe('over MCP (SDK, in-memory transport)', () => {
     const { McpServer, InMemoryTransport } = await import('@modelcontextprotocol/server')
     const { Client } = await import('@modelcontextprotocol/client')
     const { registerMcpTools, withMcpAuthRole } = await import('@/lib/adapters/mcp')
-    const { addLoaded } = await import('@/lib/loadedTools')
+    const { addLoaded } = await import('@navwebmcp/server')
     const TOKEN = 'tok_idp_mcp'
     const p = principal('support', { grants: ['listPayments'], denies: ['listAllReservations'] })
     addLoaded(TOKEN, ['listPayments', 'listAllReservations', 'searchAvailability'])

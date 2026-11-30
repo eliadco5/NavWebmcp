@@ -92,9 +92,10 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 8b-3 | 2.13.0 | Shipped (PR #39) | Enterprise-Managed Authorization (ID-JAG) | IT decides in the IdP which agents may connect; no per-user consent |
 | 9–10a | 2.14.0 | Shipped (PR #40) | `SPEC.md`, JSON Schemas, the conformance kit | The protocol is written down and any server can be checked against it |
 | 9–10b | — | Shipped (PR #41) | npm workspace pipeline and the three uncoupled packages | Polyfill, untrusted text and search usable in any app |
-| 9–10c | — | This PR | `@navwebmcp/bug-reporter` (browser and server parts) | The bug reporter in any web app |
-| 9–10d | — | | Feature intros and agent-operable UI components | Tours and agent-operable UI in any app |
-| 9–10e | — | | `@navwebmcp/server`, then audit, credits, telemetry | NavWebMcp itself usable outside this repo |
+| 9–10c | — | Shipped (PR #42) | `@navwebmcp/bug-reporter` (browser and server parts) | The bug reporter in any web app |
+| 9–10d | — | Dropped | ~~Feature intros and agent-operable UI components~~ | They stay in the app (decided 2026-11-30) |
+| 9–10e | — | This PR | `@navwebmcp/server` | NavWebMcp itself usable outside this repo |
+| 9–10f | — | | Audit, credits and telemetry as packages, or kept in the app | To be decided once 9–10e has landed |
 | 3.x A | 3.x | | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
 | 3.x B | 3.x | | Events: push and webhook delivery | Hosts that don't poll (ChatGPT, OpenCode) receive our events |
 | 3.x C | 3.x | | OAuth Client Credentials | Background services connect without a person signing in |
@@ -600,7 +601,8 @@ a removed permission takes to stop an agent, against the cache setting.
 
 **Split into five PRs** (agreed 2026-11-30): spec first, then packages. (a) 2.14.0: `SPEC.md`,
 the JSON Schemas and the conformance kit. (b) The workspace pipeline and the three uncoupled
-packages. (c) The bug reporter. (d) Intros and UI components. (e) `@navwebmcp/server`, then
+packages. (c) The bug reporter. (d) ~~Intros and UI components~~: dropped (decided 2026-11-30);
+they stay in the app. (e) `@navwebmcp/server`, then
 audit, credits and telemetry. Packages don't bump the protocol. Publishing: **workspace only
 for now** (decided 2026-11-30); the packages stay publish-ready, and npmjs.com can be added
 without code changes.
@@ -635,7 +637,7 @@ without code changes.
 - Checked: the three packed tarballs installed into an empty Next.js 15 app, server
   rendering (search, untrusted) and a client component (the polyfill) in a real browser.
 
-**As built in 9–10c (this PR):**
+**As built in 9–10c (shipped, PR #42):**
 - `@navwebmcp/bug-reporter` (browser): the capture, inspector, scenario recorder, rrweb
   replay, video, screenshot and the React UI. Entry points: `.` (capture and helpers),
   `./react` (`<BugReporter>` and the dialog), `./player` (the replay player, which imports
@@ -661,6 +663,33 @@ without code changes.
 - Checked: both packed tarballs installed into an empty Next.js 15 app, with the server
   half mounted from its README; in a real browser, an element report and a recorded
   scenario reached the in-memory store with provenance, logs, screenshots and the replay.
+
+**As built in 9–10e (this PR):** `@navwebmcp/server` alone (decided 2026-11-30); audit,
+credits and telemetry are 9–10f, still undecided.
+- In the package: the result and error types, the schema helpers, `defineOperation` and
+  the operation types, the registry (`registerOperations`), `execute()` with paging,
+  `$ref` and fan-out, roles and token scope, the capability manifest and hash, the module
+  tree, the twelve always-on operations (`alwaysOnOperations()`), and every port execute()
+  reaches (idempotency, confirmation, call limit, credits, audit, telemetry, events, UI
+  relay, plus a new call-log port for the activity feed). Entry points: `.` (client-safe),
+  `./mcp` (`registerMcpTools`, `withMcpAuthRole`; Node) and `./webmcp` (`AgentBridge`).
+- What used to couple to the app is now configuration or a hook: `configure({ roles,
+  platform, modules, guides, examples, locale, timezone, user })` feeds the always-on
+  operations; roles are a ladder (default customer < support < admin) and a host narrows
+  the `Role` type by augmenting `NavWebMcpRegister`; `registerMcpTools(server, { afterCall,
+  onClient })` replaced the shared-state flush and the agent-software note; the activity
+  feed is `installCallLog()`, the bridge's is `onCall`.
+- Stays in the app: its operations, guides and examples, the module tree, the Redis stores
+  behind the ports, credit policy and ledgers, the audit store, telemetry, sign-in, the
+  `/api/call` route, and the MCP Events and Skills extensions.
+- `npm run build:packages` now builds in dependency order (scripts/build-packages.mjs).
+- Spec correction found by the empty-app check: the JSON Schemas had this app's three role
+  names as an enum, so a server with its own roles failed three conformance checks. They
+  now accept any role name (§ 1.2), with no version bump (CHANGELOG, 2.14.0).
+- Checked: the packed tarballs installed into an empty Next.js 15 app with its own roles
+  (viewer, owner), wired from the README; the conformance kit passes 34/34 on both MCP
+  eras, and in a real browser the bridge registers the operations and in-page calls run
+  through execute().
 
 - **`SPEC.md`:** numbered MUST/SHOULD rules extracted from the PRD, README, changelog and
   skill, plus JSON Schemas for the 12 always-on operations, the `Result` envelope, the
@@ -703,9 +732,10 @@ without code changes.
 
   **Order:** the three with no coupling first, to set up the workspace, build and publish
   pipeline. Then the bug reporter, split in two: a browser part (capture and the React UI)
-  and a server part (the route handler and sinks). Then intros and UI components. Audit,
-  credits and telemetry come last, once `@navwebmcp/server` defines the operation and actor
-  types they depend on.
+  and a server part (the route handler and sinks). Intros and UI components are not
+  packaged (dropped 2026-11-30). Then `@navwebmcp/server` on its own (9–10e). Audit,
+  credits and telemetry come last, if at all (9–10f), now that `@navwebmcp/server`
+  defines the operation and actor types they depend on.
 
   **Done when:** each package installs into an empty Next.js app and works from its
   README; this repo's tests, e2e and bench pass unchanged on the packaged code; and

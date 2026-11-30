@@ -9,7 +9,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import { McpServer, InMemoryTransport } from '@modelcontextprotocol/server'
 import { Client } from '@modelcontextprotocol/client'
 import { adminCtx, customerCtx } from '@/tests/helpers'
-import type { Actor, OperationContext } from '@/lib/operations/types'
+import type { Actor, OperationContext } from '@navwebmcp/server'
 
 beforeAll(async () => {
   await import('@/lib/operations/index')
@@ -28,7 +28,7 @@ const human = (ctx: OperationContext): OperationContext => ({
 async function setup() {
   // setup.ts resets modules before each test: load the registry again.
   await import('@/lib/operations/index')
-  const { execute } = await import('@/lib/operations/execute')
+  const { execute } = await import('@navwebmcp/server')
   const { store } = await import('@/lib/store')
   const { tasksStore } = await import('@/lib/seed/tasks')
   return { execute, store, tasks: tasksStore() }
@@ -46,7 +46,7 @@ async function myReservation(name = 'Conf Guest'): Promise<string> {
 /** Every audited call, captured for the test. */
 let audited: { operation: string; meta: { approvedBy?: string; dryRun?: boolean }; errorCode?: string }[] = []
 async function captureAudit() {
-  const { installAuditRecorder } = await import('@/lib/audit/port')
+  const { installAuditRecorder } = await import('@navwebmcp/server')
   installAuditRecorder(async (c: any) => { audited.push(c); return null })
 }
 beforeEach(async () => {
@@ -92,7 +92,7 @@ describe('CONFIRMATION_REQUIRED carries a preview and a token', () => {
 
   it('every requiresConfirmation op publishes confirmationToken, and confirm is optional', async () => {
     const { registry } = await import('@/lib/operations')
-    const { inputObject } = await import('@/lib/schema')
+    const { inputObject } = await import('@navwebmcp/server')
     const ops = registry.filter((o) => o.requiresConfirmation)
     expect(ops.length).toBe(9)
     for (const op of ops) {
@@ -152,7 +152,7 @@ describe('token binding', () => {
   })
 
   it('used once only, at the port: the second redeem is "used"', async () => {
-    const port = await import('@/lib/confirmation/port')
+    const port = await import('@navwebmcp/server')
     const binding = { userId: 'u', clientId: 'c', operation: 'deleteTask', argsHash: 'h' }
     const { token } = await port.mintConfirmationToken(binding)
     expect(await port.redeemConfirmationToken(token, binding)).toBe('ok')
@@ -279,7 +279,7 @@ describe('dryRun', () => {
   it('is charged at read cost', async () => {
     await setup()
     const { chargeFor, weightOf } = await import('@/lib/credits/policy')
-    const { getOpByName } = await import('@/lib/operations/execute')
+    const { getOpByName } = await import('@navwebmcp/server')
     const p = { sizeUnit: 4096 } as any
     const op = getOpByName().get('cancelReservation')!
     expect(weightOf(op)).toBe(2)
@@ -310,7 +310,7 @@ let client: Client
 async function connect(opts: { elicit?: (req: any) => any; loaded?: string[] } = {}) {
   await import('@/lib/operations/index')
   const { registerMcpTools, withMcpAuthRole } = await import('@/lib/adapters/mcp')
-  const { addLoaded } = await import('@/lib/loadedTools')
+  const { addLoaded } = await import('@navwebmcp/server')
   if (opts.loaded) addLoaded(TOKEN, opts.loaded)
   const server = new McpServer({ name: 't', version: '0' })
   await withMcpAuthRole(async () => { registerMcpTools(server); return new Response() }, () => 'customer', () => TOKEN)(new Request('http://x/api/mcp'))

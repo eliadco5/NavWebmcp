@@ -24,11 +24,7 @@
       "type": "array",
       "items": {
         "type": "string",
-        "enum": [
-          "customer",
-          "support",
-          "admin"
-        ]
+        "minLength": 1
       }
     },
     "module": {
@@ -138,11 +134,7 @@
             "type": "array",
             "items": {
               "type": "string",
-              "enum": [
-                "customer",
-                "support",
-                "admin"
-              ]
+              "minLength": 1
             }
           },
           "module": {

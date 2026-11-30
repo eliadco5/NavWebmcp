@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, beforeEach } from 'vitest'
-import { adminCtx, supportCtx, customerCtx } from '@/tests/helpers'
+import { adminCtx, supportCtx, customerCtx, alwaysOnOp } from '@/tests/helpers'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let seatGuestOp: any
@@ -154,7 +154,7 @@ describe('seatGuestOp in registry', () => {
   })
 
   it('is discoverable via explore(frontoffice.checkin)', async () => {
-    const { explore } = await import('@/lib/operations/explore')
+    const { explore } = await alwaysOnOp('explore')
     const result = await explore.handler({ path: 'frontoffice.checkin' }, supportCtx)
     expect(result.success).toBe(true)
     if (!result.success) throw new Error(result.error.message)
@@ -163,7 +163,7 @@ describe('seatGuestOp in registry', () => {
   })
 
   it('is discoverable via search("seatGuest")', async () => {
-    const { search } = await import('@/lib/operations/search')
+    const { search } = await alwaysOnOp('search')
     const result = await search.handler({ pattern: 'seatGuest' }, supportCtx)
     expect(result.success).toBe(true)
     if (!result.success) throw new Error(result.error.message)
@@ -172,7 +172,7 @@ describe('seatGuestOp in registry', () => {
   })
 
   it('describe_tool("seatGuest") returns full inputSchema', async () => {
-    const { describeTool } = await import('@/lib/operations/describeTool')
+    const { describeTool } = await alwaysOnOp('describeTool')
     const result = await describeTool.handler({ name: 'seatGuest' }, supportCtx)
     expect(result.success).toBe(true)
     if (!result.success) throw new Error(result.error.message)
@@ -182,7 +182,7 @@ describe('seatGuestOp in registry', () => {
   })
 
   it('invoke("seatGuest") dispatches to seatGuestOp handler', async () => {
-    const { invoke } = await import('@/lib/operations/invoke')
+    const { invoke } = await alwaysOnOp('invoke')
     const result = await invoke.handler(
       { name: 'seatGuest', args: { reservationId: 'res_003' } },
       adminCtx

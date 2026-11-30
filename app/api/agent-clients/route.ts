@@ -8,7 +8,7 @@ import { getClient, listClients, recordClient } from "@/lib/management/sessions"
 import { auditAuth, humanActor } from "@/lib/audit";
 import { registry } from "@/lib/operations"; // populated registry, to check scopes against
 import { MODULE_DEFS } from "@/lib/modules";
-import { TOKEN_TTL_S, TokenScopeSchema, accessOf, checkScope, normaliseScope } from "@/lib/scope";
+import { TOKEN_TTL_S, TokenScopeSchema, accessOf, checkScope, normaliseScope } from "@navwebmcp/server";
 
 // Self-service agent connections for the signed-in user:
 //   GET    → the caller's own agent clients, with last-seen / revoked state

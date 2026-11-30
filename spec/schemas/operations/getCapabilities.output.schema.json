@@ -37,11 +37,7 @@
             "type": "array",
             "items": {
               "type": "string",
-              "enum": [
-                "customer",
-                "support",
-                "admin"
-              ]
+              "minLength": 1
             }
           },
           "requiresConfirmation": {
