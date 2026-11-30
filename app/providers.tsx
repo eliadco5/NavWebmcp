@@ -13,12 +13,13 @@ import { AGENT_INSTRUCTIONS } from "@/lib/agent-instructions";
 import { registry } from "@/lib/operations";
 import type { Role } from "@/lib/auth";
 import { CHANNEL_HEADER } from "@/lib/constants";
-import { installCapture } from "@/lib/bugreport/capture";
+import { installCapture } from "@navwebmcp/bug-reporter";
 import { startUiRelay } from "@/lib/ui-relay/client";
 
 // Start recording console + network for "Report a bug" as early as client code
 // runs — before any panel's first fetch — so a report has the full history.
-installCapture();
+// The 4s audit poll is left out: it's noise, and recentAudit covers it.
+installCapture({ ignoreUrls: [/\/api\/audit(\?|$)/] });
 
 interface AuthUser {
   id: string;

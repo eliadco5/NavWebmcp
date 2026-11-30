@@ -1,5 +1,5 @@
 import { singleton } from "@/lib/seed/store";
-import type { BugReport } from "@/lib/bugreport/types";
+import type { BugReport } from "@navwebmcp/bug-reporter/schema";
 
 // Newest first. Persisted through lib/shared-state like every other store, so
 // it's capped hard. Binary attachments live outside it (lib/bugreport/attachments.ts).

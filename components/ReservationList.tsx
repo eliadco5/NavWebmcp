@@ -1,6 +1,6 @@
 "use client";
 
-import { bugSource } from "@/lib/bugreport/annotate";
+import { bugSource } from "@navwebmcp/bug-reporter/schema";
 import type { Reservation } from "@/lib/store";
 import { ProvenanceBadge } from "./ProvenanceBadge";
 

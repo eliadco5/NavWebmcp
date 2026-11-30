@@ -6,7 +6,7 @@ import { BUG_REPORT_FIXTURE } from "@/tests/fixtures/bugReport";
 const alice = { id: "u_alice", role: "customer", displayName: "Alice" };
 
 async function submit(body: unknown = BUG_REPORT_FIXTURE, sinks?: unknown[]) {
-  const { submitBugReport } = await import("@/lib/bugreport/submit");
+  const { submitBugReport } = await import("@/lib/bugreport/server");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return submitBugReport(alice, typeof body === "string" ? body : JSON.stringify(body), sinks as any);
 }
@@ -37,7 +37,7 @@ describe("submitBugReport", () => {
     const r = await submitOk();
     expect(r.report.screenshot).toBeUndefined();
     expect(r.report.attachments).toEqual([{ kind: "screenshot", mime: "image/jpeg", bytes: expect.any(Number) }]);
-    const { getAttachment } = await import("@/lib/bugreport/attachments");
+    const { getAttachment } = await import("@/lib/bugreport/server");
     expect((await getAttachment(r.report.id, "screenshot"))?.mime).toBe("image/jpeg");
   });
 
@@ -63,7 +63,7 @@ describe("submitBugReport", () => {
 
   it("caps the store at MAX_BUG_REPORTS, newest first, and drops evicted attachments", async () => {
     const { MAX_BUG_REPORTS, bugReports } = await import("@/lib/bugreports");
-    const { getAttachment } = await import("@/lib/bugreport/attachments");
+    const { getAttachment } = await import("@/lib/bugreport/server");
     const first = await submitOk();
     let last = "";
     for (let i = 0; i < MAX_BUG_REPORTS + 2; i++) last = (await submitOk({ ...BUG_REPORT_FIXTURE, screenshot: undefined })).report.id;
@@ -73,7 +73,7 @@ describe("submitBugReport", () => {
   });
 
   it("a failing sink is recorded but doesn't fail the submit or block later sinks", async () => {
-    const { storeSink } = await import("@/lib/bugreport/sinks/store");
+    const { storeSink } = await import("@/lib/bugreport/server");
     const boom = { name: "boom", phase: "submit", enabled: () => true, send: async () => { throw new Error("down"); } };
     const off = { name: "off", phase: "submit", enabled: () => false, send: async () => ({}) };
     const later = { name: "later", phase: "finalize", enabled: () => true, send: async () => ({ ref: "x" }) };
@@ -89,7 +89,7 @@ describe("attachments + finalize", () => {
   const png = (n: number) => Buffer.alloc(n, 1);
 
   it("accepts a valid upload with the report's token and records it", async () => {
-    const { addAttachment } = await import("@/lib/bugreport/submit");
+    const { addAttachment } = await import("@/lib/bugreport/server");
     const { findBugReport } = await import("@/lib/bugreports");
     const r = await submitOk();
     expect(await addAttachment(r.report.id, "before", r.uploadToken, "image/png", png(100))).toEqual({ ok: true, bytes: 100 });
@@ -102,7 +102,7 @@ describe("attachments + finalize", () => {
   });
 
   it("rejects wrong/expired tokens, bad kinds, types and sizes", async () => {
-    const { addAttachment } = await import("@/lib/bugreport/submit");
+    const { addAttachment } = await import("@/lib/bugreport/server");
     const { signUploadToken } = await import("@/lib/auth-tokens");
     const a = await submitOk();
     const b = await submitOk();
@@ -117,7 +117,7 @@ describe("attachments + finalize", () => {
   });
 
   it("finalize runs finalize-phase sinks once, then blocks further uploads", async () => {
-    const { finalizeBugReport, addAttachment } = await import("@/lib/bugreport/submit");
+    const { finalizeBugReport, addAttachment } = await import("@/lib/bugreport/server");
     const send = vi.fn(async () => ({ ref: "J-1" }));
     const sink = { name: "j", phase: "finalize" as const, enabled: () => true, send };
     const r = await submitOk();
@@ -131,7 +131,7 @@ describe("attachments + finalize", () => {
   });
 
   it("in-memory store evicts oldest past the total cap", async () => {
-    const { putAttachment, getAttachment, MEMORY_CAP_BYTES } = await import("@/lib/bugreport/attachments");
+    const { putAttachment, getAttachment, MEMORY_CAP_BYTES } = await import("@/lib/bugreport/server");
     const big = Math.ceil(MEMORY_CAP_BYTES / 3) + 1;
     for (const id of ["a", "b", "c"]) await putAttachment(id, "video", { mime: "video/webm", data: Buffer.alloc(big) });
     expect(await getAttachment("a", "video")).toBeNull();
@@ -154,7 +154,7 @@ describe("Jira sink", () => {
 
   it("is disabled without config", async () => {
     vi.stubEnv("JIRA_BASE_URL", "");
-    const { jiraSink } = await import("@/lib/bugreport/sinks/jira");
+    const { jiraSink } = await import("@/lib/bugreport/server");
     expect(jiraSink.enabled()).toBe(false);
   });
 
@@ -166,7 +166,7 @@ describe("Jira sink", () => {
       if (url.endsWith("/issue")) return new Response(JSON.stringify({ key: "WEB-7" }), { status: 201 });
       return new Response("[]", { status: 200 });
     }));
-    const { addAttachment, finalizeBugReport } = await import("@/lib/bugreport/submit");
+    const { addAttachment, finalizeBugReport } = await import("@/lib/bugreport/server");
 
     const r = await submitOk();
     expect(calls).toHaveLength(0); // nothing sent to Jira before finalize
@@ -195,7 +195,7 @@ describe("Jira sink", () => {
   it("a Jira error surfaces as a failed sink, the report is still stored", async () => {
     stubJiraEnv();
     vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 401 })));
-    const { finalizeBugReport } = await import("@/lib/bugreport/submit");
+    const { finalizeBugReport } = await import("@/lib/bugreport/server");
     const r = await submitOk();
     const f = await finalizeBugReport(r.report.id, r.uploadToken);
     expect(f.ok && f.report.sinks.find((s) => s.sink === "jira")).toMatchObject({ ok: false, error: expect.stringContaining("401") });

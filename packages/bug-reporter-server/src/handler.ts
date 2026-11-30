@@ -1,0 +1,157 @@
+import { AttachmentKind } from "@navwebmcp/bug-reporter/schema";
+import { memoryAttachmentStore, type AttachmentStore } from "./attachments.js";
+import { memoryReportStore, storeSink, type ReportStore } from "./store.js";
+import { hmacUploadTokens, type UploadTokens } from "./tokens.js";
+import {
+  addAttachment, finalizeBugReport, submitBugReport, DEFAULT_MAX_BODY_BYTES,
+  type BugReportDeps, type Reporter,
+} from "./core.js";
+import type { BugReportSink } from "./sinks.js";
+
+export interface BugReportHandlerOptions {
+  /** Who may do what. Both may be async. */
+  authorize: {
+    /** The signed-in person submitting, or null (answered 401). */
+    submit(req: Request): Promise<Reporter | null> | Reporter | null;
+    /** May this request download attachments (an admin, say)? false is answered 403. */
+    read(req: Request): Promise<boolean> | boolean;
+  };
+  /** Default: in memory, the newest 20. */
+  store?: ReportStore;
+  /** Default: in memory, 50 MB in total. */
+  attachments?: AttachmentStore;
+  /** Sinks that run after the store (Jira, chat, …). */
+  sinks?: readonly BugReportSink[];
+  /** Upload tokens. Give either these or `secret`. */
+  uploadTokens?: UploadTokens;
+  /** Secret for the default HMAC upload tokens. */
+  secret?: string;
+  /** Largest JSON report. Default 1.5 MB. */
+  maxBodyBytes?: number;
+  /** Largest single attachment upload. Default 4.5 MB (Vercel's body limit). */
+  maxUploadBytes?: number;
+}
+
+export interface BugReportHandler {
+  /** POST <base>: submit a report. */
+  submit(req: Request): Promise<Response>;
+  /** PUT <base>/<id>/attachments/<kind>: upload one attachment (x-upload-token). */
+  upload(req: Request, id: string, kind: string): Promise<Response>;
+  /** POST <base>/<id>/finalize: uploads are done; run the deferred sinks (x-upload-token). */
+  finalize(req: Request, id: string): Promise<Response>;
+  /** GET <base>/<id>/attachments/<kind>: download one attachment (authorize.read). */
+  download(req: Request, id: string, kind: string): Promise<Response>;
+  /** All four behind one catch-all route: dispatches on method and the path after `base`. */
+  handle(req: Request, base?: string): Promise<Response>;
+  /** The same work without HTTP, for tests and other transports. */
+  deps: BugReportDeps;
+}
+
+export function errorResponse(status: number, code: string, message: string): Response {
+  return Response.json({ success: false, error: { code, message } }, { status });
+}
+
+/** Reads the body as text, stopping at `limit` bytes (a 413 Response then). */
+export async function readTextCapped(req: Request, limit: number): Promise<string | Response> {
+  const tooLarge = () => errorResponse(413, "PAYLOAD_TOO_LARGE", `Request body exceeds ${limit} bytes.`);
+  const declared = Number(req.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) return tooLarge();
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => undefined);
+      return tooLarge();
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** Streams one stored attachment back. Callers do the auth check. */
+export async function attachmentResponse(attachments: AttachmentStore, reportId: string, kindRaw: string): Promise<Response> {
+  const kind = AttachmentKind.safeParse(kindRaw);
+  if (!kind.success) return errorResponse(400, "INVALID_INPUT", `Unknown attachment kind ${kindRaw}.`);
+  const att = await attachments.get(reportId, kind.data);
+  if (!att) return errorResponse(404, "NOT_FOUND", `No ${kind.data} for report ${reportId}.`);
+  return new Response(new Uint8Array(att.data), {
+    headers: {
+      "Content-Type": att.mime,
+      "Content-Length": String(att.data.length),
+      "Cache-Control": "private, max-age=300",
+      // The replay is gzip bytes the player decompresses itself — don't let
+      // anything treat it as Content-Encoding.
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+/**
+ * The server half of the bug reporter as Web-standard handlers
+ * (Request → Response), so they mount in Next.js route handlers, Hono, Bun,
+ * Deno or anything else with fetch-style routing.
+ */
+export function createBugReportHandler(opts: BugReportHandlerOptions): BugReportHandler {
+  const store = opts.store ?? memoryReportStore();
+  const attachments = opts.attachments ?? memoryAttachmentStore();
+  const tokens = opts.uploadTokens ?? (opts.secret ? hmacUploadTokens(opts.secret) : null);
+  if (!tokens) throw new Error("createBugReportHandler needs uploadTokens or a secret.");
+  const maxBody = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const maxUpload = opts.maxUploadBytes ?? 4_500_000;
+  const deps: BugReportDeps = {
+    store, attachments, tokens, maxBodyBytes: maxBody,
+    sinks: [storeSink(store, attachments), ...(opts.sinks ?? [])],
+  };
+
+  const submit = async (req: Request) => {
+    const reporter = await opts.authorize.submit(req);
+    if (!reporter) return errorResponse(401, "UNAUTHENTICATED", "Login required.");
+    const raw = await readTextCapped(req, maxBody);
+    if (raw instanceof Response) return raw;
+    const outcome = await submitBugReport(deps, reporter, raw);
+    if (!outcome.ok) return errorResponse(outcome.status, outcome.code, outcome.message);
+    const { id, sinks } = outcome.report;
+    return Response.json({ success: true, data: { id, sinks, uploadToken: outcome.uploadToken } });
+  };
+
+  const upload = async (req: Request, id: string, kind: string) => {
+    const declared = Number(req.headers.get("content-length") ?? "0");
+    if (declared > maxUpload) return errorResponse(413, "TOO_LARGE", "Attachment too large.");
+    const data = Buffer.from(await req.arrayBuffer());
+    if (data.length > maxUpload) return errorResponse(413, "TOO_LARGE", "Attachment too large.");
+    const outcome = await addAttachment(deps, id, kind, req.headers.get("x-upload-token"), req.headers.get("content-type") ?? "", data);
+    if (!outcome.ok) return errorResponse(outcome.status, outcome.code, outcome.message);
+    return Response.json({ success: true, data: { kind, bytes: outcome.bytes } });
+  };
+
+  const finalize = async (req: Request, id: string) => {
+    const outcome = await finalizeBugReport(deps, id, req.headers.get("x-upload-token"));
+    if (!outcome.ok) return errorResponse(outcome.status, outcome.code, outcome.message);
+    return Response.json({ success: true, data: { id, sinks: outcome.report.sinks } });
+  };
+
+  const download = async (req: Request, id: string, kind: string) => {
+    if (!(await opts.authorize.read(req))) return errorResponse(403, "FORBIDDEN", "Not allowed to read bug reports.");
+    return attachmentResponse(attachments, id, kind);
+  };
+
+  const handle = async (req: Request, base = "/api/bug-report") => {
+    const path = new URL(req.url).pathname;
+    const rest = path.startsWith(base) ? path.slice(base.length) : path;
+    const parts = rest.split("/").filter(Boolean).map(decodeURIComponent);
+    if (parts.length === 0 && req.method === "POST") return submit(req);
+    if (parts.length === 3 && parts[1] === "attachments") {
+      if (req.method === "PUT") return upload(req, parts[0], parts[2]);
+      if (req.method === "GET") return download(req, parts[0], parts[2]);
+    }
+    if (parts.length === 2 && parts[1] === "finalize" && req.method === "POST") return finalize(req, parts[0]);
+    return errorResponse(404, "NOT_FOUND", `No bug-report route for ${req.method} ${path}.`);
+  };
+
+  return { submit, upload, finalize, download, handle, deps };
+}

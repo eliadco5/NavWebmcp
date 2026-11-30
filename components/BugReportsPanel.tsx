@@ -2,11 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBridge } from "@/app/providers";
-import { CATEGORY_LABELS, type AttachmentKind, type BugCategory, type BugReport, type BugStatus } from "@/lib/bugreport/types";
-import { provenanceVerdict } from "@/lib/bugreport/verdict";
-import { formatBytes } from "@/lib/bugreport/clientTypes";
-import { ScenarioSteps } from "./bugreport/ScenarioSteps";
-import { ReplayPlayer, type ReplayHandle } from "./bugreport/ReplayPlayer";
+import { CATEGORY_LABELS, formatBytes, provenanceVerdict, type AttachmentKind, type BugCategory, type BugReport, type BugStatus } from "@navwebmcp/bug-reporter";
+import { ScenarioSteps } from "@navwebmcp/bug-reporter/react";
+import { ReplayPlayer, type ReplayHandle } from "@navwebmcp/bug-reporter/player";
 
 interface Summary {
   id: string; createdAt: string; category: BugCategory; status: BugStatus;

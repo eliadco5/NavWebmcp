@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useBridge } from "@/app/providers";
 import { useAgentComponent } from "@/lib/ui-components/useAgentComponent";
 import { tabsStateSchema } from "@/lib/ui-components/kinds";
@@ -15,7 +15,7 @@ import { FinancePanel } from "./FinancePanel";
 import { ManagementPanel } from "./management/ManagementPanel";
 import { AgentPanel } from "./AgentPanel";
 import { BugReportsPanel } from "./BugReportsPanel";
-import { BugReporter } from "./bugreport/BugReporter";
+import { BugReporter } from "@navwebmcp/bug-reporter/react";
 import { useFeatureIntro } from "./FeatureIntro/IntroProvider";
 import { WhatsNew } from "./FeatureIntro/WhatsNew";
 import { TourButton } from "./FeatureIntro/TourButton";
@@ -73,7 +73,14 @@ function useHashTab(defaultId: string): [string, (id: string) => void] {
 }
 
 export function AppShell() {
-  const { user, logout, switchRole, auditEntries } = useBridge();
+  const { user, logout, switchRole, auditEntries, storeVersion } = useBridge();
+  // What "Report a bug" adds to each report: the data version and the last 30 audit entries.
+  const bugContext = useCallback(() => ({
+    storeVersion,
+    recentAudit: auditEntries.slice(0, 30).map((a) => ({
+      timestamp: a.timestamp, operation: a.operation, success: a.success, source: a.source, input: a.input,
+    })),
+  }), [storeVersion, auditEntries]);
   const [activeTab, setActiveTab] = useHashTab("reservations");
 
   const role = (user?.role ?? "customer") as Role;
@@ -214,7 +221,7 @@ export function AppShell() {
         </div>
       </div>
 
-      <BugReporter />
+      <BugReporter enabled={Boolean(user)} getContext={bugContext} />
     </div>
   );
 }

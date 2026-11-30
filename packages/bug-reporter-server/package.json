@@ -1,0 +1,46 @@
+{
+  "name": "@navwebmcp/bug-reporter-server",
+  "version": "0.1.0",
+  "description": "Server half of @navwebmcp/bug-reporter: Web-standard Request → Response handlers that validate and store reports and their attachments, and deliver them to sinks such as Jira",
+  "keywords": [
+    "bug-report",
+    "jira",
+    "nextjs",
+    "route-handler"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run test",
+    "example": "node examples/run.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@navwebmcp/bug-reporter": "0.1.0"
+  },
+  "peerDependencies": {
+    "zod": "^3.23.0"
+  }
+}

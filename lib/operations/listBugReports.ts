@@ -2,7 +2,7 @@ import { z } from "zod";
 import { defineOperation } from "./types";
 import { ok } from "@/lib/result";
 import { bugReports } from "@/lib/bugreports";
-import { BugCategory, BugStatus } from "@/lib/bugreport/types";
+import { BugCategory, BugStatus } from "@navwebmcp/bug-reporter/schema";
 
 export const listBugReports = defineOperation({
   name: "listBugReports",

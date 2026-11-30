@@ -1,6 +1,6 @@
 "use client";
 
-import { bugComponent } from "@/lib/bugreport/annotate";
+import { bugComponent } from "@navwebmcp/bug-reporter/schema";
 import { useState, useEffect, useCallback } from "react";
 import { useBridge } from "@/app/providers";
 import { AvailabilityList } from "./AvailabilityList";

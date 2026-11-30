@@ -1,4 +1,4 @@
-import type { BugReportSink } from "./index";
+import type { BugReportSink } from "@navwebmcp/bug-reporter-server";
 
 /**
  * Placeholder for the future in-app chat: a submitted report would be posted
