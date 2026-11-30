@@ -9,6 +9,7 @@
 //   I4 every number stays finite (no NaN / Infinity leaks into storage)
 //   I5 an idle caller always recovers to a full window (no permanent starvation)
 //   I6 a reservation that is never settled expires
+import './small-window'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
   freshLedger, refill, reserve, settle, sanitizeLedger, sanitizeOverride, effectiveProfile,
