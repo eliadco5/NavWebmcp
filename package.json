@@ -32,7 +32,8 @@
     "gen:skills": "node scripts/gen-skills.mjs",
     "gen:spec": "node scripts/gen-spec.mjs",
     "conformance": "node lib/conformance/cli.mjs",
-    "test:idp": "node scripts/e2e-idp.mjs"
+    "test:idp": "node scripts/e2e-idp.mjs",
+    "gen:apps": "node scripts/gen-apps.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",

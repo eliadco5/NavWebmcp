@@ -17,6 +17,7 @@ import { shiftNotes } from "@/lib/seed/frontoffice";
 import { store as bookingStore } from "@/lib/store";
 import { auditLog } from "@/lib/auditlog";
 import { snapshotLoaded, restoreLoaded } from "@/lib/loadedTools";
+import { snapshotAppsHosts, restoreAppsHosts } from "@/lib/apps/hosts";
 import { bugReports } from "@/lib/bugreports";
 
 export interface StoreDescriptor {
@@ -64,6 +65,13 @@ const auditDescriptor: StoreDescriptor = {
   key: "audit",
   snapshot: () => auditLog.snapshot(),
   restore: (data) => auditLog.restore(data as ReturnType<typeof auditLog.snapshot>),
+};
+
+// Which tokens' 2025-era clients declared MCP Apps in initialize (3.1.0).
+const appsHostsDescriptor: StoreDescriptor = {
+  key: "appsHosts",
+  snapshot: () => snapshotAppsHosts(),
+  restore: (data) => restoreAppsHosts(data as ReturnType<typeof snapshotAppsHosts>),
 };
 
 const loadedToolsDescriptor: StoreDescriptor = {
@@ -115,6 +123,7 @@ export const ALL_DESCRIPTORS: StoreDescriptor[] = [
   bookingDescriptor,
   auditDescriptor,
   loadedToolsDescriptor,
+  appsHostsDescriptor,
   // User-submitted, not seed data — kept out of SEED_DESCRIPTORS on purpose.
   arrayDescriptor("bugReports", bugReports),
   ...SEED_DESCRIPTORS,

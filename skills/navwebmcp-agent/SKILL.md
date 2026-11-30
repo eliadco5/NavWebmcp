@@ -1,6 +1,6 @@
 ---
 name: navwebmcp-agent
-version: 3.0.0
+version: 3.1.0
 protocol: ">=2.0.0 <4.0.0"
 description: >
   How to drive a NavWebMcp server efficiently. Use when connected to a server
@@ -17,7 +17,7 @@ description: >
 
 # NavWebMcp agent guide
 
-NavWebMcp 2.x and 3.x · skill revision 3.0.0. This document is valid for any server whose
+NavWebMcp 2.x and 3.x · skill revision 3.1.0. This document is valid for any server whose
 `protocolVersion` satisfies `>=2.0.0 <4.0.0`. 3.0.0 changed two defaults, marked below:
 people's free text arrives wrapped (§ 8b), and a bare `confirm: true` is refused (§ 10). (On a 1.x server, a single `invoke` wraps
 the result twice and bad input may be `INVALID_ARGS`; see the 2.0.0 changelog.) If the server reports a version outside
@@ -471,6 +471,24 @@ events/poll { name: "reservation.created", arguments: { date: "2026-12-01" }, cu
   its own reservations. Errors: `-32023` unknown event type, `-32024` your role may not
   subscribe (or no longer may), `-32602` bad arguments or a cursor from another
   subscription, `-32025` out of credits (wait `retryAfterMs`).
+
+## 11b. Views in the chat: MCP Apps (≥ 3.1.0)
+
+If your host renders MCP Apps views (it declares `io.modelcontextprotocol/ui`), `tools/list`
+has a few extra tools, and calling them shows the user a view next to your answer:
+
+- `searchAvailability` shows open slots the user can book with a click; `listReservations`
+  and `getReservation` show cards with a cancel that asks first; the revenue and occupancy
+  reads show figures and charts.
+- `show_dashboard({ title?, panels: [{ name, args?, title? }] })` shows up to 6 read
+  operations together. Use it when the user asks to *see* figures or an overview; writes are
+  refused.
+- `book` and `cancelReservation` may be listed for the views only. Call them through
+  `invoke` as usual.
+
+What the user does in a view comes back to you as context ("The user booked reservation
+…"). Don't repeat it, and don't book or cancel the same thing again. You still get every
+result as text, so answer as usual: the view is extra, not a replacement.
 
 ## 12. Credits and pacing (≥ 1.4.0)
 

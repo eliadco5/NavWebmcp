@@ -23,6 +23,35 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.1.0
+
+MCP Apps (`io.modelcontextprotocol/ui`, spec 2026-01-26), part A of the 3.x line.
+Additive: nothing changes for a client that doesn't declare the extension.
+
+- **Apps hosts are recognised** by the extension in their client capabilities: on each
+  request (2026-07-28), or in `initialize` (2025-era clients), remembered per bearer token
+  in shared state. The server advertises the extension in `server/discover`.
+- **Views as `ui://` resources** (`text/html;profile=mcp-app`), served to every client
+  through `resources/read`: `ui://navwebmcp/availability`, `ui://navwebmcp/reservations`
+  and `ui://navwebmcp/report`. Each is one self-contained document (no external scripts,
+  styles or requests, no `csp` domains), themed from the host's style variables.
+- **On an Apps host, `tools/list` also carries** the operations with a view, with
+  `_meta.ui.resourceUri` (and the older flat `ui/resourceUri`): `searchAvailability`,
+  `listReservations`, `getReservation`, `getDailyRevenueSummary`,
+  `getWeeklyRevenueSummary` and `getOccupancy`, each only where the role and token scope
+  allow it. `book` and `cancelReservation` are listed app-only (`visibility: ["app"]`),
+  for the views to call.
+- **`show_dashboard`** (Apps hosts only): 1–6 read operations as panels, run as one
+  `invoke` batch with the same checks and audit, rendered as figures, tables and bar
+  charts. Writes are refused with `INVALID_INPUT`.
+- **A view's clicks are ordinary tool calls** on the user's connection: role, scope,
+  credits, confirmation and audit apply, and the view holds no token. Cancelling shows the
+  server's preview first and sends the `confirmationToken` only on the user's second
+  click. Bookings carry an `idempotencyKey`. After either, the view updates the model's
+  context (`ui/update-model-context`).
+- **Spec 3.1.0:** rules 13.3.1–13.3.5. The views are built by `npm run gen:apps`; a test
+  fails when `lib/apps/views.generated.ts` is stale.
+
 ## 3.0.0
 
 Safe by default. The two defaults parked through 2.x change; each has an opt-out, and

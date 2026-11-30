@@ -498,6 +498,48 @@ The served bytes are compiled into the server (`lib/skills/files.generated.ts`, 
 and the skill disagree. No Claude host loads skills over MCP yet, so `AGENT_INSTRUCTIONS`
 keeps its full rules for now.
 
+## 6d. MCP Apps: views in the conversation (≥ 3.1.0)
+
+Hosts that render [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)
+(`io.modelcontextprotocol/ui`: Claude, Claude Desktop, VS Code Copilot, Goose and
+others) show a view next to some tool results. A host is recognised by the extension in
+its client capabilities, with `text/html;profile=mcp-app` among the MIME types: on every
+request from a 2026-07-28 client, or in `initialize` from a 2025-era client, remembered
+per bearer token (`lib/apps/hosts.ts`, in shared state). Every other client's tools are
+exactly as before.
+
+On an Apps host, `tools/list` also carries:
+
+| Tool | View (`_meta.ui.resourceUri`) | What the view does |
+|---|---|---|
+| `searchAvailability` | `ui://navwebmcp/availability` | Open slots as buttons; pick one, check the name (from `getContext`), and **Book** calls `book` |
+| `listReservations`, `getReservation` | `ui://navwebmcp/reservations` | One card per reservation; **Cancel…** asks the server and shows its preview, and only **Cancel reservation** sends the `confirmationToken` |
+| `getDailyRevenueSummary`, `getWeeklyRevenueSummary`, `getOccupancy` | `ui://navwebmcp/report` | Figures, tables and a bar chart, built from the result's shape |
+| `show_dashboard` | `ui://navwebmcp/report` | 1–6 read operations as panels, with **Refresh** |
+| `book`, `cancelReservation` | (none) | `_meta.ui.visibility: ["app"]`: called by a view, hidden from the model, which still reaches them through `invoke` |
+
+Each tool is listed only when the caller's role and token scope allow it, as always: a
+customer gets no revenue reports, a read-only token gets no `book`.
+
+**`show_dashboard({ title?, panels: [{ name, args?, title? }] })`** runs its panels as one
+`invoke` batch, so each panel passes the same checks and is audited as its own call. It
+refuses anything but read operations (`INVALID_INPUT`, `details[0].path: "panels.<i>.name"`).
+The result is `{ title, generatedAt, panels: [{ name, title, args, success, data | error }] }`,
+in `structuredContent` for the view and as JSON text for the model.
+
+**Security.** A view runs in the host's sandboxed iframe and talks only to the host
+(postMessage JSON-RPC: `ui/initialize`, the tool input and result, `tools/call`,
+`ui/update-model-context`). Its clicks reach the server as `tools/call` on the user's own
+connection, through `execute()`: role, scope, credits, confirmation and audit apply, and
+the view holds no token or cookie. Destructive actions use the confirmation flow (§ 7):
+the view shows the server's preview, and the token goes only with the user's second
+click. Views are self-contained documents (no external scripts, styles or requests; no
+`csp` domains), and people's free text is rendered as text, never as HTML. After a
+booking or a cancellation the view tells the model with `ui/update-model-context`.
+
+The views are plain JavaScript in `lib/apps/views/`, compiled into the server by
+`npm run gen:apps` (`lib/apps/views.generated.ts`); a test fails when the two disagree.
+
 ## 7. RBAC and confirmation gates
 
 Every operation carries a `roles` array checked on every call. Three roles exist: `customer` (own-data read/write), `support` (customer ops + cross-user read), and `admin` (all ops).
@@ -669,6 +711,7 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 2.13.0 | Enterprise-managed authorization: the JWT bearer grant with the organisation's ID-JAG, trusted issuers, account linking by subject then email, no refresh token |
 | 2.14.0 | The normative spec (`spec/SPEC.md`, JSON Schemas, served at `/spec/`), `getCapabilities.spec`, and the `navwebmcp-conformance` kit |
 | 3.0.0 | Safe by default (breaking): people's free text wrapped as `{ untrusted }` on MCP (`?untrusted=plain` opts out), and an agent's bare `confirm: true` refused (`REQUIRE_CONFIRMATION_TOKEN=false` opts out) |
+| 3.1.0 | MCP Apps: views for availability and booking, reservations and reports, and `show_dashboard`, on hosts that declare `io.modelcontextprotocol/ui` |
 
 ## 10. WebMCP standard and polyfill
 
