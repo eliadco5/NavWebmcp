@@ -14,7 +14,7 @@
 //   npx vitest run tests/bench/operation-speed.test.ts
 import { describe, it, expect, beforeEach } from "vitest";
 import { adminCtx, customerCtx } from "@/tests/helpers";
-import type { OperationContext } from "@/lib/operations/types";
+import type { OperationContext } from "@navwebmcp/server";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let runOne: any;
@@ -28,7 +28,7 @@ let bookingStore: any;
 // tests/unit/operations/*.test.ts: re-import fresh, inside beforeEach, every time.
 beforeEach(async () => {
   await import("@/lib/operations/index");
-  const dispatch = await import("@/lib/operations/dispatch");
+  const dispatch = await import("@navwebmcp/server");
   runOne = dispatch.runOne;
   const storeMod = await import("@/lib/store");
   bookingStore = storeMod.store;

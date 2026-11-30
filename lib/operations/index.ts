@@ -1,24 +1,19 @@
-import { registry } from "./registry";
-import { invalidateOpCache } from "./dispatch";
+import { alwaysOnOperations, configure, registerOperations, registry } from "@navwebmcp/server";
+import { MODULE_DEFS, APP_INFO } from "@/lib/modules";
+import { getUserById } from "@/lib/auth";
+import { GUIDES } from "./guides";
+// The activity feed (GET /api/audit) records every call execute() runs.
+import "@/lib/auditlog";
 import { searchAvailability } from "./searchAvailability";
 import { createReservation } from "./createReservation";
 import { cancelReservation } from "./cancelReservation";
 import { listReservations } from "./listReservations";
 import { getReservation } from "./getReservation";
-import { getContext } from "./getContext";
 import { listAllReservations } from "./listAllReservations";
 import { cancelAnyReservation } from "./cancelAnyReservation";
 import { bookOp } from "./book-op";
 import { seatGuestOp } from "./seatGuest-op";
 import { hostVipGuestOp } from "./hostVipGuest-op";
-import { getCapabilities } from "./getCapabilities";
-import { explore } from "./explore";
-import { search } from "./search";
-import { describeTool } from "./describeTool";
-import { invoke } from "./invoke";
-import { loadTools } from "./loadTools";
-import { unloadTools } from "./unloadTools";
-import { uiList, uiGetState, uiSetState, uiAction } from "./ui";
 // CRM
 import { searchGuests } from "./searchGuests";
 import { getGuest } from "./getGuest";
@@ -73,11 +68,27 @@ import {
   getCreditLedgers, setClientCreditPolicy,
 } from "./management";
 
-registry.push(
-  // Always-on navigation & meta
-  explore, search, describeTool, invoke, loadTools, unloadTools, getContext, getCapabilities,
-  // Always-on UI components (NavWebMcp 1.3.0)
-  uiList, uiGetState, uiSetState, uiAction,
+// What the always-on operations say about this platform (@navwebmcp/server).
+// The roles are the package's default ladder: customer < support < admin.
+configure({
+  platform: { name: APP_INFO.app, description: APP_INFO.description },
+  modules: MODULE_DEFS,
+  guides: GUIDES,
+  // Loaded on first use: the registry is bundled into the browser, the examples needn't be.
+  examples: () => import("./examples.json").then((m) => (m.default ?? m) as unknown as Record<string, { input: Record<string, unknown>; output: unknown }>),
+  // The platform keeps every date in UTC (stores, seed data, "today" defaults
+  // all use toISOString().slice(0, 10)).
+  timezone: "UTC",
+  locale: "en-US",
+  user: (ctx) => getUserById(ctx.userId),
+});
+
+// Emptied first: a dev-server reload evaluates this module again, while the
+// package (and its registry) stays loaded.
+registry.length = 0;
+registerOperations(
+  // Always-on navigation & meta, and UI components (NavWebMcp 1.3.0)
+  ...alwaysOnOperations(),
   // Reservation
   searchAvailability, createReservation, cancelReservation,
   listReservations, getReservation, listAllReservations, cancelAnyReservation, bookOp,
@@ -106,9 +117,5 @@ registry.push(
   getCreditLedgers, setClientCreditPolicy,
 );
 
-// registry is filled in-place above; rebuild the name index once so dispatchers
-// see a fully-populated Map rather than caching an empty registry on first call.
-invalidateOpCache();
-
 export { registry };
-export type { Operation } from "./types";
+export type { Operation } from "@navwebmcp/server";

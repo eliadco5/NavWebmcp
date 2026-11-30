@@ -11,9 +11,9 @@ import { EVENT_SOURCES } from "./sources";
 import {
   eventsMaxPerType, eventsRetentionMs, installEvents, memoryEventLog,
   type EventLog, type LogEntry, type StoredEvent,
-} from "./port";
+} from "@navwebmcp/server";
 
-export * from "./port";
+export * from "@navwebmcp/server";
 
 function streamKey(name: string): string {
   // Read at call time (not module load) so tests can namespace by VERCEL_ENV.

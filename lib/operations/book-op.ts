@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { defineOperation } from "./types";
+import { defineOperation } from "@navwebmcp/server";
 import { bookOrchestration } from "@/lib/core/book";
-import { makeDispatch } from "./dispatch";
+import { makeDispatch } from "@navwebmcp/server";
 import { IsoDate, TimeHHMM, ShortText, ReservationSchema } from "./schemas";
 
 export const bookOp = defineOperation({

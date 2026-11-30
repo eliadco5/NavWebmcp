@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { defineOperation } from "./types";
+import { defineOperation } from "@navwebmcp/server";
 import { seatGuestOrchestration } from "@/lib/core/seatGuest";
-import { makeDispatch } from "./dispatch";
+import { makeDispatch } from "@navwebmcp/server";
 import { Id, CheckinSchema } from "./schemas";
 
 export const seatGuestOp = defineOperation({

@@ -1,5 +1,5 @@
-import { defineOperation } from "./types";
-import { ok } from "@/lib/result";
+import { defineOperation } from "@navwebmcp/server";
+import { ok } from "@navwebmcp/server";
 import { store } from "@/lib/store";
 import { z } from "zod";
 

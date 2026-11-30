@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { defineOperation } from "./types";
+import { defineOperation } from "@navwebmcp/server";
 import { store } from "@/lib/store";
-import { ok } from "@/lib/result";
+import { ok } from "@navwebmcp/server";
 import type { Slot } from "@/lib/store";
 import { IsoDate, SlotSchema, TimeHHMM } from "./schemas";
 

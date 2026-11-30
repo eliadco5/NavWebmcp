@@ -1,7 +1,7 @@
 // @vitest-environment node
 // End-to-end flows testing multiple operations together
 import { describe, it, expect, beforeEach } from 'vitest'
-import { adminCtx, supportCtx, customerCtx } from '@/tests/helpers'
+import { adminCtx, supportCtx, customerCtx, alwaysOnOp } from '@/tests/helpers'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let explore: any
@@ -64,18 +64,18 @@ async function pickTwoSlots(partySize = 2): Promise<[any, any] | null> {
 beforeEach(async () => {
   await import('@/lib/operations/index')
   const mods = await Promise.all([
-    import('@/lib/operations/explore'),
-    import('@/lib/operations/search'),
-    import('@/lib/operations/describeTool'),
-    import('@/lib/operations/invoke'),
-    import('@/lib/operations/loadTools'),
-    import('@/lib/operations/unloadTools'),
+    alwaysOnOp('explore'),
+    alwaysOnOp('search'),
+    alwaysOnOp('describeTool'),
+    alwaysOnOp('invoke'),
+    alwaysOnOp('loadTools'),
+    alwaysOnOp('unloadTools'),
     import('@/lib/operations/searchAvailability'),
     import('@/lib/operations/createReservation'),
     import('@/lib/operations/cancelReservation'),
     import('@/lib/operations/listReservations'),
     import('@/lib/operations/getReservation'),
-    import('@/lib/loadedTools'),
+    import('@navwebmcp/server'),
     import('@/lib/auth'),
     import('@/lib/auth-tokens'),
   ])

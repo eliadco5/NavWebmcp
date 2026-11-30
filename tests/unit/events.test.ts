@@ -4,14 +4,14 @@
 // at delivery, stable eventIds, cursor binding, and the payloads' wrapped text.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { adminCtx, customerCtx, supportCtx } from '@/tests/helpers'
-import type { OperationContext } from '@/lib/operations/types'
+import type { OperationContext } from '@navwebmcp/server'
 
 const DATE = '2026-12-01'
 
 async function setup() {
   await import('@/lib/operations/index')
   await import('@/lib/events')
-  const exec = await import('@/lib/operations/execute')
+  const exec = await import('@navwebmcp/server')
   const poll = await import('@/lib/events/poll')
   const { store } = await import('@/lib/store')
   return { ...exec, ...poll, store }
@@ -283,7 +283,7 @@ describe('what emits', () => {
       expect(names.has(op), op).toBe(true)
       expect(registry.find((o) => o.name === op)!.permission, op).toBe('write')
     }
-    const { memoryEventLog } = await import('@/lib/events/port')
+    const { memoryEventLog } = await import('@navwebmcp/server')
     // Run one of each, then check the stored payloads (before wrapping) against the schemas.
     const { execute } = await setup()
     await book(customerCtx, 'Schema')
@@ -309,7 +309,7 @@ describe('the server log', () => {
   })
 
   it('the in-process log drops entries past the retention and past the per-type cap', async () => {
-    const { memoryEventLog, comparePos } = await import('@/lib/events/port')
+    const { memoryEventLog, comparePos } = await import('@navwebmcp/server')
     process.env.EVENTS_MAX_PER_TYPE = '3'
     try {
       for (let i = 0; i < 5; i++) await memoryEventLog.append({ eventId: `e${i}`, name: 'cap.test', timestamp: '', data: {} })

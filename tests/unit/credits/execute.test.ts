@@ -3,7 +3,7 @@
 // Result carries a hint, backpressure, refusal, and the fan-out/deadline limits
 // that ship with them.
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest'
-import type { Actor, OperationContext } from '@/lib/operations/types'
+import type { Actor, OperationContext } from '@navwebmcp/server'
 
 const agent: Actor = { type: 'agent', userId: 'u_alice', role: 'customer', assurance: 'verified', agent: { clientId: 'c_test' } }
 const human: Actor = { type: 'human', userId: 'u_alice', role: 'customer', assurance: 'asserted' }
@@ -11,7 +11,7 @@ const human: Actor = { type: 'human', userId: 'u_alice', role: 'customer', assur
 async function setup() {
   await import('@/lib/operations/index')
   const credits = await import('@/lib/credits')
-  const exec = await import('@/lib/operations/execute')
+  const exec = await import('@navwebmcp/server')
   return { ...credits, ...exec }
 }
 
@@ -127,8 +127,8 @@ describe('when the caller should change course', () => {
 
   it('a long call is charged for its time and the hint says why', async () => {
     const { executeDetailed } = await setup()
-    const { registry } = await import('@/lib/operations/registry')
-    const { invalidateOpCache } = await import('@/lib/operations/execute')
+    const { registry } = await import('@navwebmcp/server')
+    const { invalidateOpCache } = await import('@navwebmcp/server')
     registry.push({
       name: 'slowThing', title: 'Slow', description: 'test', permission: 'read', roles: ['customer'],
       inputSchema: {}, outputSchema: {},
@@ -179,7 +179,7 @@ describe('fan-out and deadline', () => {
 
   it('a handler past its deadline returns HANDLER_TIMEOUT', async () => {
     const { executeDetailed, invalidateOpCache } = await setup()
-    const { registry } = await import('@/lib/operations/registry')
+    const { registry } = await import('@navwebmcp/server')
     registry.push({
       name: 'hangs', title: 'Hangs', description: 'test', permission: 'read', roles: ['customer'], deadlineMs: 50,
       inputSchema: {}, outputSchema: {},
