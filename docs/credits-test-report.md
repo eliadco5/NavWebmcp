@@ -44,7 +44,7 @@ Four layers, from the arithmetic up to real servers under attack.
 | S4 | Flood: 600 parallel calls from one agent |
 | S5 | Isolation: one agent floods at 40-way concurrency while a normal agent and a person keep working |
 | S6 | 50 agents × 2 in flight × 20 calls: overload is shed with hints, and agents that follow the hints all finish |
-| S7 | Long calls (8 s relay waits): charged for time, the window shrinks, 10 in parallel |
+| S7 | Long calls (8 s relay waits): charged for time, the window halves, then more long calls in parallel than the shrunk window can hold. Its thresholds come from the agent profile in `lib/credits/policy.ts`. |
 | S8 | Long calls vs everybody else: other users while 6-way long calls run |
 | S9 | Admin under fire: freeze, unfreeze, window cap with long calls, reset, ledger listing |
 | S10 | Sign-in throttle: per IP **and** username, same-IP other users unaffected, 50 parallel bad sign-ins |
@@ -76,6 +76,17 @@ Four layers, from the arithmetic up to real servers under attack.
 [`two-instances-redis.json`](credits-stress/two-instances-redis.json) (96/96). The test machine
 was a Windows 11 laptop running the load generator, two Next.js instances and Redis together.
 That is a harsh setup: the attacker and the server compete for the same CPU.
+
+These results were measured with the original agent profile: a 16-credit window (2 to 64), a
+2/s refill and a 3 s long-call threshold. PR #52 raised that to a 64-credit window (16 to 256),
+an 8/s refill and an 8 s threshold. Since then, a long call halves an agent's window from 64 to
+32. Ten parallel long calls at 4 credits each then admit 8 rather than "a few". S7 now reads
+its bounds from the agent profile: the window must shrink below `initialWindow`, and the
+parallel run sends more calls than `window / 4 + 1` (the one call backpressure may hold) and
+must admit no more than that. After #52, a `--quick` run passed **104 / 104** checks on one
+instance and **112 / 112** on two instances with Redis. In S7 the window shrank from 64 to 32,
+and 8 of 13 long calls were admitted against a bound of 9. The admitted counts quoted below
+for S8 come from the original profile.
 
 ### Availability under attack
 

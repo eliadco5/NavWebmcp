@@ -11,7 +11,7 @@
 // Exit code 0 = every check passed. Results (checks + latency stats) are
 // written as JSON for docs/credits-test-report.md.
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const args = Object.fromEntries(process.argv.slice(2).map((a) => {
   const [k, v] = a.replace(/^--/, "").split("=");
@@ -23,6 +23,29 @@ const QUICK = Boolean(args.quick);
 const ONLY = args.only ? new Set(String(args.only).split(",")) : null;
 const REDIS_CONTAINER = args["redis-container"] ?? null;
 const OUT = args.out ?? null;
+
+/**
+ * The agent credit profile the server runs with: the defaults in
+ * lib/credits/policy.ts, with the same CREDITS_AGENT_* overrides the server
+ * honours (set them in this shell too if the server has them). Read from the
+ * source so expectations follow the policy instead of copying its numbers.
+ */
+function agentProfile() {
+  const src = readFileSync(new URL("../lib/credits/policy.ts", import.meta.url), "utf8");
+  const block = src.match(/\bagent:\s*\{([^}]*)\}/)?.[1];
+  if (!block) throw new Error("lib/credits/policy.ts: agent profile not found");
+  const p = {};
+  for (const [, k, v] of block.matchAll(/(\w+):\s*([\d_.]+)/g)) p[k] = Number(v.replace(/_/g, ""));
+  for (const k of Object.keys(p)) {
+    const env = process.env[`CREDITS_AGENT_${k.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase()}`];
+    if (env !== undefined && Number.isFinite(Number(env)) && Number(env) >= 0) p[k] = Number(env);
+  }
+  for (const k of ["initialWindow", "minWindow", "maxWindow", "maxHoldMs"]) {
+    if (!Number.isFinite(p[k])) throw new Error(`lib/credits/policy.ts: agent.${k} not found`);
+  }
+  return p;
+}
+const AGENT = agentProfile();
 
 // ── Tiny framework ───────────────────────────────────────────────────────────
 
@@ -440,17 +463,27 @@ async function main() {
     const r1 = await mcp(a.token, "ui_action", { componentId: "stress.table", action: "refresh" }, { timeoutMs: 30_000 });
     metric("first long call", { ms: Math.round(r1.ms), code: r1.code, credits: r1.credits });
     check("the long call ran ~8 s and timed out at the relay (not at credits)", r1.code === "UI_TIMEOUT" || r1.code === "UI_NO_ACTIVE_PAGE", r1.code);
+    // ui_action's up-front charge: 1 per request + weight 3. Run time is settled on top.
+    const LONG_CALL_CHARGE = 4;
+    // The window it starts from: a fresh agent's, halved once by this long call.
+    const shrunkTo = Math.max(AGENT.minWindow, Math.floor(AGENT.initialWindow / 2));
     if (r1.code === "UI_TIMEOUT") {
-      check("it was charged for its run time", r1.credits?.charged >= 4 + 7, JSON.stringify(r1.credits));
-      check("its window shrank", r1.credits?.window < 16, JSON.stringify(r1.credits));
+      check("it was charged for its run time", r1.credits?.charged >= LONG_CALL_CHARGE + 7, JSON.stringify(r1.credits));
+      check(`its window shrank (${AGENT.initialWindow} → ${shrunkTo})`, r1.credits?.window < AGENT.initialWindow && r1.credits?.window >= AGENT.minWindow, JSON.stringify(r1.credits));
       check("the agent was told why in a [credits] block", /ran \d+ s/.test(r1.result?.content?.map((c) => c.text).join(" ") ?? ""), r1.result?.content?.at(-1)?.text);
     }
-    // A run of long calls in parallel: the window must cap them.
+    // A run of long calls in parallel: the window must cap them. At most what
+    // the window's balance covers up front, plus the one call per caller that
+    // backpressure may hold for the refill. Send more than that, so the cap
+    // has to refuse some.
+    const window = r1.credits?.window ?? shrunkTo;
+    const cap = Math.floor(window / LONG_CALL_CHARGE) + 1;
+    const n = cap + 4;
     await publishSilentTab(alice.cookie);
-    const par = await Promise.all(Array.from({ length: 10 }, () => mcp(a.token, "ui_action", { componentId: "stress.table", action: "refresh" }, { timeoutMs: 40_000 })));
+    const par = await Promise.all(Array.from({ length: n }, () => mcp(a.token, "ui_action", { componentId: "stress.table", action: "refresh" }, { timeoutMs: 40_000 })));
     const admitted = par.filter((r) => r.code !== "INSUFFICIENT_CREDITS").length;
-    metric("10 parallel long calls", { admitted, refused: 10 - admitted });
-    check("the shrunk window admits only a few long calls at once", admitted <= 4, `${admitted} admitted`);
+    metric(`${n} parallel long calls`, { window, cap, admitted, refused: n - admitted });
+    check(`the shrunk window caps long calls at once (window ${window} → ≤ ${cap} of ${n})`, admitted <= cap, `${admitted} admitted`);
     const victim = await newAgent(carol.cookie, "s7-victim");
     const v = await mcp(victim.token, "explore");
     check("another agent is unaffected right after", v.ok, v.code);
