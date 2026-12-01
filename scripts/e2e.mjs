@@ -21,7 +21,7 @@ const BASE = argv.base ?? "http://localhost:3000";
 const ERA = argv.era === "legacy" ? "legacy" : "modern";
 const MODERN = "2026-07-28";
 console.log(`MCP era: ${ERA}${ERA === "modern" ? ` (${MODERN})` : " (2025 initialize handshake)"}`);
-const VERSION = readFileSync("lib/protocol.ts", "utf8").match(/PROTOCOL_VERSION = "([^"]+)"/)[1];
+const VERSION = readFileSync("packages/server/src/protocol.ts", "utf8").match(/PROTOCOL_VERSION = "([^"]+)"/)[1];
 let pass = 0, failCount = 0;
 function check(name, cond, extra) {
   if (cond) { pass++; console.log(`  ok   ${name}`); }

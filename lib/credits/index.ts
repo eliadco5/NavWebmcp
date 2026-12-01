@@ -6,10 +6,10 @@
 //            hold briefly for refill (backpressure), else refuse with a hint
 //   finish → settle the real cost (response size, run time, nested ops),
 //            adapt the window, grant credits back scaled by server load
-import { getOpByName } from "@/lib/operations/execute";
+import { getOpByName } from "@navwebmcp/server";
 import { isStateLockHeld } from "@/lib/shared-state/mutex";
-import type { Actor } from "@/lib/operations/types";
-import { installCredits, type Admission, type AdmitRequest, type CreditInfo, type CreditSnapshot, type CreditsPort } from "./port";
+import type { Actor } from "@navwebmcp/server";
+import { installCredits, type Admission, type AdmitRequest, type CreditInfo, type CreditSnapshot, type CreditsPort } from "@navwebmcp/server";
 import { chargeFor, creditsEnabled, extraFor, principalOf, profile, REQUEST_COST, type Profile } from "./policy";
 import { effectiveProfile, freshLedger, getLedger, noteRefusal, refill, reserve, settle, updateLedger, type Ledger } from "./ledger";
 import { hintFor, needsHint } from "./hint";

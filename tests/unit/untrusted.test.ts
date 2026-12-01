@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest'
 import { z } from 'zod'
 import {
   UntrustedText, containsUntrusted, isUntrustedText, untrustedModeFrom, wrapUntrusted, wrappedSchema, wrappedShape,
-} from '@/lib/untrusted'
+} from '@navwebmcp/server'
 import { supportCtx } from '@/tests/helpers'
 
 // The marker, wrapping and the mode are tested in untrusted-text.test.ts.
@@ -33,7 +33,7 @@ describe('the operations', () => {
 
   it('/api/call and the UI get plain strings: execute never wraps', async () => {
     await import('@/lib/operations/index')
-    const { execute } = await import('@/lib/operations/execute')
+    const { execute } = await import('@navwebmcp/server')
     const r = await execute('getGuestPreferences', { guestId: 'g_001' }, supportCtx)
     expect(r.success).toBe(true)
     expect(typeof (r as { data: { preferences: { specialNotes: unknown } } }).data.preferences.specialNotes).toBe('string')

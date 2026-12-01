@@ -65,19 +65,19 @@ function satisfiesRange(version: string, range: string): boolean {
 
 describe("PROTOCOL_VERSION", () => {
   it("is a semver string", async () => {
-    const { PROTOCOL_VERSION } = await import("@/lib/protocol");
+    const { PROTOCOL_VERSION } = await import("@navwebmcp/server");
     expect(PROTOCOL_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
   it("PROTOCOL_NAME is NavWebMcp", async () => {
-    const { PROTOCOL_NAME } = await import("@/lib/protocol");
+    const { PROTOCOL_NAME } = await import("@navwebmcp/server");
     expect(PROTOCOL_NAME).toBe("NavWebMcp");
   });
 });
 
 describe("CHANGELOG.md", () => {
   it("documents the current PROTOCOL_VERSION", async () => {
-    const { PROTOCOL_VERSION } = await import("@/lib/protocol");
+    const { PROTOCOL_VERSION } = await import("@navwebmcp/server");
     const changelog = readFileSync(
       new URL("../../CHANGELOG.md", import.meta.url),
       "utf8"
@@ -96,7 +96,7 @@ describe("skills/navwebmcp-agent/SKILL.md", () => {
   });
 
   it("PROTOCOL_VERSION satisfies the skill's declared protocol range", async () => {
-    const { PROTOCOL_VERSION } = await import("@/lib/protocol");
+    const { PROTOCOL_VERSION } = await import("@navwebmcp/server");
     const fm = parseFrontmatter(readSkill());
     expect(satisfiesRange(PROTOCOL_VERSION, fm.protocol)).toBe(true);
   });

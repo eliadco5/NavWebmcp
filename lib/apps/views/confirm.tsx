@@ -6,7 +6,7 @@ import { ConfirmCard, ErrorNote, Header, Skeleton, mount, useView, type Confirma
 
 type In = { name?: string; args?: Record<string, unknown> };
 type Out = { name: string; title?: string; args: Record<string, unknown>; preview: Confirmation["preview"]; expiresAt: string };
-/** lib/apps/register.ts CONFIRMATION_TOKEN_META_KEY: the token reaches the view, not the model. */
+/** @navwebmcp/server/mcp CONFIRMATION_TOKEN_META_KEY: the token reaches the view, not the model. */
 const TOKEN_KEY = "io.navwebmcp/confirmationToken";
 
 function ConfirmView() {

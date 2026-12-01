@@ -1,7 +1,7 @@
 import { stamp } from "@/lib/provenance";
 import { z } from "zod";
-import { defineOperation } from "./types";
-import { ok, fail } from "@/lib/result";
+import { defineOperation } from "@navwebmcp/server";
+import { ok, fail } from "@navwebmcp/server";
 import { tasksStore, type Task } from "@/lib/seed";
 import { Id, TaskSchema } from "./schemas";
 

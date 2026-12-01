@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process'
 import { McpServer, InMemoryTransport } from '@modelcontextprotocol/server'
 import { Client } from '@modelcontextprotocol/client'
 import type { Role } from '@/lib/auth'
-import type { TokenScope } from '@/lib/scope'
+import type { TokenScope } from '@navwebmcp/server'
 
 const TOKEN = 'tok_apps'
 const UI = 'io.modelcontextprotocol/ui'
@@ -20,9 +20,9 @@ let audited: { operation: string; success: boolean; actor?: { type: string }; me
 async function connect(role: Role, userId: string, opts: { apps?: boolean; scope?: TokenScope } = {}) {
   await import('@/lib/operations/index')
   const { registerMcpTools, setAppsHost, withMcpAuthRole } = await import('@/lib/adapters/mcp')
-  const { registerAppsResources } = await import('@/lib/apps/register')
+  const { registerAppsResources } = await import('@navwebmcp/server/mcp')
   // After the imports: lib/audit installs its own recorder when it loads.
-  const { installAuditRecorder } = await import('@/lib/audit/port')
+  const { installAuditRecorder } = await import('@navwebmcp/server')
   installAuditRecorder(async (c: any) => { audited.push(c); return null })
   const server = new McpServer({ name: 'test', version: '0.0.0' })
   await withMcpAuthRole(async () => {
@@ -51,7 +51,7 @@ afterEach(async () => { await client?.close() })
 
 describe('who is an Apps host', () => {
   it('initialize (2025 era) and each request\'s envelope (2026-07-28) say so; nothing else does', async () => {
-    const { appsDeclared } = await import('@/lib/apps/hosts')
+    const { appsDeclared } = await import('@navwebmcp/server/mcp')
     const caps = { extensions: { [UI]: { mimeTypes: [MIME] } } }
     expect(appsDeclared([{ method: 'initialize', params: { capabilities: caps } }])).toEqual({ initialize: true })
     expect(appsDeclared([{ method: 'initialize', params: { capabilities: {} } }])).toEqual({ initialize: false })
@@ -61,7 +61,7 @@ describe('who is an Apps host', () => {
   })
 
   it('a 2025-era initialize is remembered for the token; a later one without the extension clears it', async () => {
-    const { isAppsHost, noteInitialize } = await import('@/lib/apps/hosts')
+    const { isAppsHost, noteInitialize } = await import('@navwebmcp/server/mcp')
     expect(isAppsHost('t1', undefined)).toBe(false)
     noteInitialize('t1', true)
     expect(isAppsHost('t1', undefined)).toBe(true)
@@ -141,7 +141,7 @@ describe('the views', () => {
   })
 
   it("carry the site's origin for their link, and stay within the size budget", async () => {
-    const { viewHtml } = await import('@/lib/apps/register')
+    const { viewHtml } = await import('@navwebmcp/server/mcp')
     expect(viewHtml('availability', 'https://app.example')).toContain('<meta name="navwebmcp-origin" content="https://app.example">')
     expect(viewHtml('availability', 'javascript:alert(1)')).not.toContain('<meta name="navwebmcp-origin"')
     const { readFileSync } = await import('node:fs')

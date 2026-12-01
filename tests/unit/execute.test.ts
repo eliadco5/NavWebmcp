@@ -26,7 +26,7 @@ beforeEach(async () => {
 
 describe('execute()', () => {
   it('a failure relayed by invoke keeps the inner call id, so it points at the call that failed', async () => {
-    const { execute } = await import('@/lib/operations/execute')
+    const { execute } = await import('@navwebmcp/server')
     const res = await execute('invoke', { name: 'getGuest', args: { guestId: 'missing' } }, customerCtx) as any
     expect(res.success).toBe(false)
     expect(res.error.code).toBe('FORBIDDEN')
@@ -39,7 +39,7 @@ describe('execute()', () => {
   })
 
   it('every failure gets the full error shape, whatever stage it stopped at', async () => {
-    const { execute } = await import('@/lib/operations/execute')
+    const { execute } = await import('@navwebmcp/server')
     const unknown = await execute('nope', {}, customerCtx) as any
     const invalid = await execute('searchAvailability', { date: 'x', partySize: 2 }, customerCtx) as any
     const handler = await execute('getReservation', { reservationId: 'res_missing' }, customerCtx) as any
@@ -53,7 +53,7 @@ describe('execute()', () => {
   })
 
   it('labels an unlabelled context as a system actor on the internal channel', async () => {
-    const { execute } = await import('@/lib/operations/execute')
+    const { execute } = await import('@navwebmcp/server')
     await execute('getWaitTime', {}, customerCtx)
     const [e] = await entries()
     expect(e).toMatchObject({
@@ -66,7 +66,7 @@ describe('execute()', () => {
   })
 
   it('nested calls inherit the actor, share the requestId and link to their parent', async () => {
-    const { execute, requestMeta } = await import('@/lib/operations/execute')
+    const { execute, requestMeta } = await import('@navwebmcp/server')
     const actor = { type: 'human' as const, userId: 'u_alice', role: 'customer' as const, assurance: 'asserted' as const }
     await execute('book', BOOK, { ...customerCtx, actor, meta: requestMeta('ui') })
     const all = await entries()
@@ -79,7 +79,7 @@ describe('execute()', () => {
   })
 
   it('audits denials and validation failures with their error code', async () => {
-    const { execute } = await import('@/lib/operations/execute')
+    const { execute } = await import('@navwebmcp/server')
     await execute('issueRefund', { paymentId: 'pay_001', reason: 'x', confirm: true }, customerCtx)
     await execute('nope', {}, customerCtx)
     await execute('searchAvailability', { date: '07/07/2026', partySize: 2 }, customerCtx)
