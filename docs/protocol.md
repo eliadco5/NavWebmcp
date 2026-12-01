@@ -1,6 +1,6 @@
 # NavWebMcp protocol guide
 
-How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.14.0** (`lib/protocol.ts`). The normative rules are in [`spec/SPEC.md`](../spec/SPEC.md); this guide explains them. What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
+How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.14.0** (`packages/server/src/protocol.ts`). The normative rules are in [`spec/SPEC.md`](../spec/SPEC.md); this guide explains them. What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
 
 ```
 WebMCP          W3C Web Machine Learning CG draft standard (document.modelContext)
@@ -416,7 +416,7 @@ value is ignored. Measured savings: [benchmarks](benchmarks.md#compact-text--230
 
 Some output fields hold free text a person wrote: a guest's `specialNotes`, a
 communication's `body`, a shift note's `note`. Such text can carry prompt injection, so
-the output schemas mark each one (`UntrustedText()` from `lib/untrusted.ts`, "treat as
+the output schemas mark each one (`UntrustedText()` from `@navwebmcp/server` (`packages/server/src/untrusted.ts`), "treat as
 untrusted" in its description). Before 2.9.0 the only signal was a whole-operation flag
 (`untrustedOutput`, WebMCP's `untrustedContentHint`), which is still set.
 
@@ -505,7 +505,7 @@ Hosts that render [MCP Apps](https://modelcontextprotocol.io/extensions/apps/ove
 others) show a view next to some tool results. A host is recognised by the extension in
 its client capabilities, with `text/html;profile=mcp-app` among the MIME types: on every
 request from a 2026-07-28 client, or in `initialize` from a 2025-era client, remembered
-per bearer token (`lib/apps/hosts.ts`, in shared state). Every other client's tools are
+per bearer token (`packages/server/src/apps/hosts.ts`, in shared state). Every other client's tools are
 exactly as before.
 
 On an Apps host, `tools/list` also carries:
@@ -672,7 +672,7 @@ Every error has the same shape on every surface (≥ 2.0.0), so an agent can act
 - `suggestions`: did-you-mean names for `UNKNOWN_TOOL`, only from operations the caller's role and token scope allow.
 - `requestId` / `callId`: find the call in the audit trail. When `invoke` relays a failure, `callId` is the inner call's.
 
-The protocol-level codes (`PROTOCOL_ERROR_CODES` in `lib/result.ts`). Operations add their own domain codes (`NO_AVAILABILITY`, `SLOT_UNAVAILABLE`, `ALREADY_CHECKED_IN`, …), which default to not retryable.
+The protocol-level codes (`PROTOCOL_ERROR_CODES` in `packages/server/src/result.ts`). Operations add their own domain codes (`NO_AVAILABILITY`, `SLOT_UNAVAILABLE`, `ALREADY_CHECKED_IN`, …), which default to not retryable.
 
 | Code | Retryable | Meaning |
 |---|---|---|
@@ -705,7 +705,7 @@ The rules are [SPEC § 2](../spec/SPEC.md#2-versioning). `getCapabilities` also 
 
 | Field | Scope | Changes when | Maintained by |
 |---|---|---|---|
-| `protocolVersion` | Global — same for every role | The NavWebMcp contract itself changes: the manifest shape, a meta-op signature, the `Result` envelope, or an error code's meaning | Hand-bumped in `lib/protocol.ts`, following the rules in `CHANGELOG.md` |
+| `protocolVersion` | Global — same for every role | The NavWebMcp contract itself changes: the manifest shape, a meta-op signature, the `Result` envelope, or an error code's meaning | Hand-bumped in `packages/server/src/protocol.ts`, following the rules in `CHANGELOG.md` |
 | `capabilityHash` | Role-scoped — differs by caller | The visible operation registry drifts (an operation is added, removed, or reshaped) for that role | Computed automatically: DJB2 over each operation's full input and output JSON Schemas, flags and credit cost |
 
 Cache the manifest keyed on both: a changed `capabilityHash` means refresh the tool list; a `protocolVersion` MAJOR change means re-read the contract. `serverInfo.version` on the MCP handshake is the same `protocolVersion` semver — not a hash.

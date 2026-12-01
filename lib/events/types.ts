@@ -6,7 +6,7 @@
 // own RBAC. Free text in a payload is always wrapped as { "untrusted": "..." }.
 import { z } from "zod";
 import type { Role } from "@/lib/auth";
-import { UntrustedText } from "@/lib/untrusted";
+import { UntrustedText } from "@navwebmcp/server";
 
 export interface EventType {
   name: string;

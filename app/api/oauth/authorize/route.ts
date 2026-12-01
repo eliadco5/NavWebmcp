@@ -9,7 +9,7 @@ import { readJsonCapped } from "@/lib/http-limits";
 import { authenticateSession, requestInfo } from "@/lib/management/auth";
 import { registry } from "@/lib/operations";
 import { MODULE_DEFS } from "@/lib/modules";
-import { TokenScopeSchema, accessOf, checkScope } from "@/lib/scope";
+import { TokenScopeSchema, accessOf, checkScope } from "@navwebmcp/server";
 import { auditAuth, humanActor } from "@/lib/audit";
 import { issuer, oauthEnabled } from "@/lib/oauth/config";
 import { combineScopes, errorRedirect, mintCode, openRequest, scopeFromOAuth } from "@/lib/oauth/grants";

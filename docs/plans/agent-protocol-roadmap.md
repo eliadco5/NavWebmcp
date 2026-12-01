@@ -93,7 +93,8 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 9–10a | 2.14.0 | Shipped (PR #40) | `SPEC.md`, JSON Schemas, the conformance kit | The protocol is written down and any server can be checked against it |
 | 9–10b | — | Shipped (PR #41; untrusted and search back in `lib/`, PR #45) | npm workspace pipeline and the WebMCP polyfill package | `document.modelContext` in any app |
 | 9–10c | — | Shipped (PR #42) | `@navwebmcp/bug-reporter` (browser and server parts) | The bug reporter in any web app |
-| 9–10d, 9–10e | — | Dropped (2026-11-30) | Feature intros, UI components, `@navwebmcp/server`, audit, credits, telemetry as packages | — (they stay app code) |
+| 9–10d | — | Dropped (2026-11-30) | Feature intros, UI components, audit, credits, telemetry as packages | — (they stay app code) |
+| 9–10e | — | This PR (built in PR #43, reverted in PR #44, back now) | `@navwebmcp/server`, the protocol core | Other apps serve their own operations through NavWebMcp |
 | 3.0.0 | 3.0.0 | Shipped (PR #47) | The breaking defaults parked in 2.x: free text wrapped as `{ untrusted }`, confirmation tokens required | Safe by default, without opting in |
 | 3.x A | 3.1.0 | Shipped (PR #48) | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
 | 3.x A2-1 | 3.1.1 | Shipped (PR #50) | Zod 4 everywhere | One Zod in the app and the SDKs; unblocks the Apps SDK |
@@ -602,14 +603,16 @@ a removed permission takes to stop an agent, against the cache setting.
 
 **Done (2026-11-30).** Shipped in three PRs: (a) 2.14.0, `SPEC.md`, the JSON Schemas and the
 conformance kit; (b) the workspace pipeline and the first packages; (c) the bug reporter.
-The rest of the original plan, (d) intros and UI components and (e) `@navwebmcp/server`
-with audit, credits and telemetry, is **dropped**: they stay app code. `@navwebmcp/server`
-was built (PR #43) and reverted (PR #44). Packages don't bump the protocol. Publishing:
+The rest of the original plan, (d) intros and UI components, and audit, credits and
+telemetry as packages, is **dropped**: they stay app code. (e) `@navwebmcp/server` was built
+(PR #43) and reverted (PR #44) while nothing outside this repo needed it; it is back now
+that other apps will use it (see "As built in 9–10e" below). Packages don't bump the protocol. Publishing:
 **workspace only** (decided 2026-11-30); the packages stay publish-ready, and are handed to
 other developers as `npm pack` tarballs until a registry is chosen.
 
-**What is a package now:** `@navwebmcp/webmcp-polyfill`, `@navwebmcp/bug-reporter` and
-`@navwebmcp/bug-reporter-server`, under `packages/`. Everything else is in `lib/`.
+**What is a package now:** `@navwebmcp/server`, `@navwebmcp/webmcp-polyfill`,
+`@navwebmcp/bug-reporter` and `@navwebmcp/bug-reporter-server`, under `packages/`. Everything
+else is in `lib/`.
 
 **As built in 2.14.0 (shipped, PR #40):**
 - `spec/SPEC.md` with numbered rules; `spec/schemas/` generated from the Zod schemas
@@ -646,6 +649,39 @@ are app code again: `lib/untrusted.ts`, `lib/search/rank.ts` and `lib/conformanc
 (`npm run conformance -- <url> --token …`), with their tests in `tests/unit/`. The ranker keeps
 the caller's field weights. Only `webmcp-polyfill` and the two bug-reporter packages stay in
 `packages/`.
+
+**As built in 9–10e (this PR; PR #43's design, redone on 3.2.0):**
+- In the package: the result and error types, the schema helpers, `defineOperation` and the
+  operation types, the registry, `execute()` with paging, `$ref` and fan-out, roles and token
+  scope, the capability manifest and hash, the module tree and its ranked search, the twelve
+  always-on operations (`alwaysOnOperations()`), `UntrustedText`, and every port `execute()`
+  reaches. Entry points: `.` (client-safe, since the registry also runs in the browser),
+  `./mcp` (`registerMcpTools`, `withMcpAuthRole`, MCP Apps; Node) and `./webmcp` (`AgentBridge`).
+- What used to come from the app is configuration or a hook, as in PR #43: `configure({ roles,
+  platform, modules, guides, examples, locale, timezone, user })`; a role ladder (default
+  customer < support < admin), narrowed through `NavWebMcpRegister`; `registerMcpTools(server,
+  { afterCall, onClient })`; `installCallLog()` for the activity feed.
+- New since PR #43:
+  - `untrusted` and `search` are inside the package, not packages of their own (PR #45).
+  - Zod 4 only (peer `^4.0.0`): the core relies on `z.toJSONSchema` and `_zod.def`.
+  - MCP Apps: host detection, `_meta.ui`, `show_dashboard` and `review_action` are in
+    `./mcp`; the views stay in the app, which passes them to `installApps({ views, viewOfOp,
+    appActions, dashboardView, reviewView })` (`lib/apps/views.ts`). Without it, an Apps host
+    gets the same tools as any client. `@modelcontextprotocol/ext-apps` is an optional peer.
+  - Shared-state health: `execute()` refuses writes while the host's probe
+    (`installDegradedProbe`) says the store is unreachable; no probe, nothing refused.
+- Stays in the app: the hospitality operations, module list, guides and examples; the Redis
+  stores behind the ports; credit policy and ledgers; the audit store; telemetry; sign-in and
+  OAuth; `/api/call`; the Events and Skills extensions; the Apps views.
+- The spec correction from PR #43 is back: the JSON Schemas accept any role name (§ 1.2), with
+  no version bump (CHANGELOG, 2.14.0).
+- Checked: every published schema byte for byte (`tools/list` per role, both untrusted modes,
+  Apps hosts and others; `describe_tool` for every operation; `getCapabilities`;
+  `events/list`; `explore`; the Apps resources; `/api/call`), and every role's
+  `capabilityHash`, the same before and after; the home page's first-load JS unchanged
+  (242 kB). Full suite, e2e on both MCP eras, conformance 34/34 on both, the Apps harness,
+  Redis, IdP, credits stress and bench as on master. The packed tarball installed into an
+  empty Next.js app with its own roles.
 
 **As built in 9–10c (shipped, PR #42):**
 - `@navwebmcp/bug-reporter` (browser): the capture, inspector, scenario recorder, rrweb

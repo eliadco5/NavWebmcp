@@ -148,7 +148,7 @@ describe("tasks descriptor", () => {
 describe("loadedTools via the audit/loaded descriptor", () => {
   it("Set round-trips through the array snapshot and restore() keeps identity", async () => {
     const { ALL_DESCRIPTORS } = await import("@/lib/shared-state/registry");
-    const { addLoaded, getLoaded } = await import("@/lib/loadedTools");
+    const { addLoaded, getLoaded } = await import("@navwebmcp/server");
 
     addLoaded("tok_1", ["createReservation", "cancelReservation"]);
     const d = ALL_DESCRIPTORS.find((x) => x.key === "loaded")!;
@@ -171,7 +171,7 @@ describe("loadedTools via the audit/loaded descriptor", () => {
     ];
     d.restore(stale);
 
-    const { getLoaded } = await import("@/lib/loadedTools");
+    const { getLoaded } = await import("@navwebmcp/server");
     expect(getLoaded("old-token").size).toBe(0);
   });
 });

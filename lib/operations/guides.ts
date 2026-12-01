@@ -4,16 +4,9 @@
 // right thing the first time. tests/unit/discovery.test.ts checks every write
 // has sideEffects and every operation named here exists.
 
-export interface OpGuide {
-  /** What the call changes. Every write has one; reads change nothing. */
-  sideEffects?: string;
-  /** What must be true before calling it. */
-  preconditions?: string;
-  /** Likely next calls, as "operation: what to pass", e.g. "createReservation: slots[].id as slotId". */
-  nextSteps?: string[];
-  /** The operation that undoes it, where one exists. */
-  compensatedBy?: string;
-}
+import type { OpGuide } from "@navwebmcp/server";
+
+export type { OpGuide };
 
 export const GUIDES: Record<string, OpGuide> = {
   // reservation

@@ -19,10 +19,10 @@ let expected: Record<string, unknown>
 
 beforeAll(async () => {
   await import('@/lib/operations/index')
-  const { registry } = await import('@/lib/operations/registry')
-  const { inputObject, outputObject, toJsonSchema, ErrorSchema, ResultSchema, BatchResultSchema } = await import('@/lib/schema')
-  const { PROTOCOL_ERROR_CODES } = await import('@/lib/result')
-  const { SPEC_VERSION } = await import('@/lib/protocol')
+  const { registry } = await import('@navwebmcp/server')
+  const { inputObject, outputObject, toJsonSchema, ErrorSchema, ResultSchema, BatchResultSchema } = await import('@navwebmcp/server')
+  const { PROTOCOL_ERROR_CODES } = await import('@navwebmcp/server')
+  const { SPEC_VERSION } = await import('@navwebmcp/server')
   const schema = (id: string, title: string, s: z.ZodTypeAny) => {
     const { $schema, ...rest } = toJsonSchema(s)
     return { $schema, $id: `urn:navwebmcp:spec:${SPEC_VERSION}:${id}`, title, ...rest }
@@ -32,6 +32,19 @@ beforeAll(async () => {
     const ok = r.anyOf[0]
     ok.required = [...new Set([...(ok.required ?? []), 'success', 'data'])]
     return r
+  }
+  // Role names are the server's own (§ 1.2): this implementation's ladder
+  // (customer, support, admin) is published as any non-empty name.
+  const ROLES = JSON.stringify(['customer', 'support', 'admin'])
+  const anyRole = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(anyRole)
+    if (!node || typeof node !== 'object') return node
+    const o = node as Record<string, unknown>
+    if (o.type === 'string' && JSON.stringify(o.enum) === ROLES) {
+      const { enum: _names, ...rest } = o
+      return { ...rest, minLength: 1 }
+    }
+    return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, anyRole(v)]))
   }
   const result = requireData(schema('result', 'NavWebMcp Result', ResultSchema))
   const batch = schema('batch-result', 'NavWebMcp batch Result (invoke with calls)', BatchResultSchema) as Record<string, any>
@@ -46,7 +59,7 @@ beforeAll(async () => {
     const op = registry.find((o) => o.name === name)
     if (!op) throw new Error(`no always-on operation ${name}`)
     expected[`operations/${name}.input.schema.json`] = schema(`operations/${name}.input`, `${name} input`, inputObject(op.inputSchema))
-    expected[`operations/${name}.output.schema.json`] = schema(`operations/${name}.output`, `${name} output (the success data)`, outputObject(op.outputSchema, op.openOutput))
+    expected[`operations/${name}.output.schema.json`] = anyRole(schema(`operations/${name}.output`, `${name} output (the success data)`, outputObject(op.outputSchema, op.openOutput)))
   }
   if (WRITE) {
     mkdirSync(path.join(SCHEMAS, 'operations'), { recursive: true })
@@ -65,13 +78,13 @@ describe('spec/schemas', () => {
 
   it('every always-on operation is in the registry as always-on, and nothing else is', async () => {
     await import('@/lib/operations/index')
-    const { registry } = await import('@/lib/operations/registry')
+    const { registry } = await import('@navwebmcp/server')
     expect(registry.filter((o) => o.alwaysOn).map((o) => o.name).sort()).toEqual([...ALWAYS_ON].sort())
   })
 
   it('the Result schema accepts real results and refuses a double envelope', async () => {
-    const { ResultSchema, BatchResultSchema } = await import('@/lib/schema')
-    const { ok, fail } = await import('@/lib/result')
+    const { ResultSchema, BatchResultSchema } = await import('@navwebmcp/server')
+    const { ok, fail } = await import('@navwebmcp/server')
     expect(ResultSchema.safeParse(ok({ a: 1 })).success).toBe(true)
     expect(ResultSchema.safeParse(fail('NOT_FOUND', 'x')).success).toBe(true)
     expect(ResultSchema.safeParse({ success: true, data: {}, result: ok({}) }).success).toBe(false)
@@ -82,8 +95,8 @@ describe('spec/schemas', () => {
 describe('SPEC.md', () => {
   it('states the protocol version and names every always-on operation and protocol error code', async () => {
     const spec = readFileSync(path.join(ROOT, 'SPEC.md'), 'utf8')
-    const { SPEC_VERSION } = await import('@/lib/protocol')
-    const { PROTOCOL_ERROR_CODES } = await import('@/lib/result')
+    const { SPEC_VERSION } = await import('@navwebmcp/server')
+    const { PROTOCOL_ERROR_CODES } = await import('@navwebmcp/server')
     expect(spec).toContain(`**Version ${SPEC_VERSION}.**`)
     for (const name of ALWAYS_ON) expect(spec, name).toContain(`\`${name}\``)
     expect(Object.keys(read('error-codes.json').codes).sort()).toEqual(Object.keys(PROTOCOL_ERROR_CODES).sort())

@@ -15,8 +15,9 @@ import {
 } from "@/lib/seed";
 import { shiftNotes } from "@/lib/seed/frontoffice";
 import { store as bookingStore } from "@/lib/store";
-import { snapshotLoaded, restoreLoaded } from "@/lib/loadedTools";
-import { snapshotAppsHosts, restoreAppsHosts } from "@/lib/apps/hosts";
+import { auditLog } from "@/lib/auditlog";
+import { snapshotLoaded, restoreLoaded } from "@navwebmcp/server";
+import { snapshotAppsHosts, restoreAppsHosts } from "@navwebmcp/server/mcp";
 import { bugReports } from "@/lib/bugreports";
 
 export interface StoreDescriptor {

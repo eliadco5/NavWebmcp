@@ -4,7 +4,10 @@
 // its size and with the number of operations it carries; the server decides
 // how many credits to hand back on each response. On top of SMB we charge by
 // operation type and by time spent running, so long calls cost more.
-import type { Actor, Operation } from "@/lib/operations/types";
+import { REQUEST_COST, bytesOf, weightOf, type Actor, type Operation } from "@navwebmcp/server";
+
+// The published cost (creditCost) and its parts live in @navwebmcp/server.
+export { REQUEST_COST, weightOf, bytesOf, creditCost, CREDIT_COST_DESCRIPTION } from "@navwebmcp/server";
 
 export type ProfileName = "agent" | "human";
 
@@ -107,21 +110,6 @@ export function principalOf(actor: Actor): Principal | null {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyOp = Operation<any, any>;
 
-/** Base weight of one operation: read 1, write 2, unless the op declares its own. */
-export function weightOf(op: AnyOp | undefined): number {
-  if (!op) return 1; // unknown names still cost something
-  if (op.credits?.weight !== undefined) return op.credits.weight;
-  return op.permission === "write" ? 2 : 1;
-}
-
-export function bytesOf(value: unknown): number {
-  try {
-    return JSON.stringify(value ?? null).length;
-  } catch {
-    return 0;
-  }
-}
-
 /**
  * The up-front charge for a call (SMB's CreditCharge): op weight plus size.
  * For a dispatching op (invoke) the weight is the sum of what it will run,
@@ -164,26 +152,6 @@ export function chargeFor(
 function isDryRun(args: unknown): boolean {
   return !!args && typeof args === "object" && (args as { dryRun?: unknown }).dryRun === true;
 }
-
-/** Fixed per-request overhead, paid once per top-level call. */
-export const REQUEST_COST = 1;
-
-/**
- * The credit cost an agent sees for an operation in explore, search,
- * describe_tool, getCapabilities and MCP tools/list: what one call costs on
- * its own, before size and run time. For a dispatching op (invoke) it's only
- * the per-request cost; the operations it runs add their own costs on top.
- * Client-safe: imported by lib/modules.ts and lib/capabilities.ts.
- */
-export function creditCost(op: AnyOp): number {
-  return op.dispatchesOps ? REQUEST_COST : REQUEST_COST + weightOf(op);
-}
-
-/** How the cost is described wherever it's published. */
-export const CREDIT_COST_DESCRIPTION =
-  "Credits one call costs on its own (1 per request + the operation's weight). Large arguments or results " +
-  "and each full second of run time add more. Inside one invoke batch, the per-request 1 is paid once for " +
-  "the whole batch. For invoke itself: 1 plus the costs of the operations it runs, without their per-request 1.";
 
 /** Cost found only after the call ran: response size, run time, unplanned nested ops. */
 export function extraFor(

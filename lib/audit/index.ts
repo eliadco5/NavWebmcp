@@ -1,12 +1,12 @@
 // What the rest of the app calls to write the SOC2 audit trail. Each recorder
 // builds a versioned event, redacts it, appends it to the hash-chained store,
 // then hands it to the export sinks without making the caller wait for them.
-import type { Principal } from "@/lib/access/types";
-import type { Actor, Channel, CallMeta, Operation } from "@/lib/operations/types";
+import type { Principal } from "@navwebmcp/server";
+import type { Actor, Channel, CallMeta, Operation } from "@navwebmcp/server";
 import { redact } from "./redact";
 import { appendAuditEvent } from "./store";
 import { runAuditSinks } from "./sinks";
-import { installAuditRecorder } from "./port";
+import { idpOf, installAuditRecorder, type OperationAudit } from "@navwebmcp/server";
 import {
   AUDIT_EVENT_VERSION, outcomeFor,
   type AuditCategory, type AuditEvent, type AuditEventBody, type AuditOutcome, type AuditTarget,
@@ -86,19 +86,7 @@ export function resolveTarget(
 
 // ── Recorders ────────────────────────────────────────────────────────────────
 
-export interface OperationAudit {
-  operation: string;
-  op?: Pick<Operation, "audit" | "permission">;
-  input: Record<string, unknown>;
-  success: boolean;
-  /** data on success, error on failure. */
-  output?: unknown;
-  errorCode?: string;
-  actor: Actor;
-  meta: CallMeta;
-  durationMs?: number;
-  reportedBy?: "client";
-}
+export type { OperationAudit };
 
 export function auditOperation(a: OperationAudit): Promise<AuditEvent | null> {
   const redactKeys = a.op?.audit?.redact;
@@ -180,14 +168,4 @@ export function humanActor(user: { id: string; role: Actor["role"]; principal?: 
   return { type: "human", userId: user.id, role: user.role, assurance: "verified", sessionId, ...idpOf(user.principal) };
 }
 
-/** The Actor.idp fields for a principal (2.11.0); nothing for a built-in user. */
-export function idpOf(principal: Principal | undefined): Pick<Actor, "idp"> {
-  if (!principal?.idp) return {};
-  return {
-    idp: {
-      ...principal.idp,
-      ...(principal.grants?.length && { grants: principal.grants }),
-      ...(principal.denies?.length && { denies: principal.denies }),
-    },
-  };
-}
+export { idpOf } from "@navwebmcp/server";
