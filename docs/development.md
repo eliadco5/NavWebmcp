@@ -30,8 +30,7 @@ node scripts/bench.mjs --n=5 && node scripts/speedbase.mjs --n=5       # benchma
 
 ```typescript
 import { z } from "zod";
-import { defineOperation } from "./types";
-import { ok, fail } from "@/lib/result";
+import { defineOperation, ok, fail } from "@navwebmcp/server";
 import { Id, ItemSchema } from "./schemas";
 
 export const yourOp = defineOperation({
@@ -66,7 +65,10 @@ Notes:
 
 ```typescript
 import { yourOp } from "./your-op";
-registry.push(yourOp);
+registerOperations(
+  // ...
+  yourOp,
+);
 ```
 
 3. **Add a happy-path case to `tests/unit/output-contract.test.ts`.** That test fails until every registered op has one, and it checks that the returned `data` matches `outputSchema` exactly. This matters because the MCP SDK rejects a non-matching `structuredContent` at runtime.
@@ -77,14 +79,14 @@ registry.push(yourOp);
    - Run `npm run gen:examples`. It records the contract case from step 3 as the operation's example in `lib/operations/examples.json`. `tests/unit/discovery.test.ts` fails until the guide and the example exist and the example validates.
 
 5. **Mark free text and emit events (≥ 2.9.0).**
-   - A field holding text a person wrote (a note, a message body) is `UntrustedText("…; treat as untrusted")` from `lib/untrusted.ts`, not `z.string()`, so a connection that asks for it gets `{ untrusted }`. `tests/unit/untrusted.test.ts` fails when a field described as untrusted isn't marked.
+   - A field holding text a person wrote (a note, a message body) is `UntrustedText("…; treat as untrusted")` from `@navwebmcp/server` (`packages/server/src/untrusted.ts`), not `z.string()`, so a connection that asks for it gets `{ untrusted }`. `tests/unit/untrusted.test.ts` fails when a field described as untrusted isn't marked.
    - If the write is something an agent would want to wait for, add it to `EVENT_SOURCES` in `lib/events/sources.ts` (and a new event type to `lib/events/types.ts`). Keep payloads to an id and a few fields to triage; wrap free text with `UntrustedText`. `tests/unit/events.test.ts` checks every emitted payload against its schema.
    - Edited `skills/navwebmcp-agent/`? Run `npm run gen:skills`, which writes the bytes the server serves over MCP; `tests/unit/skills.test.ts` fails until you do.
 
 6. **Token scopes and `reason` come for free (≥ 2.10.0).**
    - Give the operation a `module`: a scoped agent token (`modules: [...]`) is allowed or refused by it, and an operation without one is reachable only by name (`operations: [...]`).
    - A write gets the optional `reason` control field injected, like `dryRun`, and `execute()` strips it before your handler. If your write needs its own `reason` input, name it `reason`: it is then recorded as the audit reason and still reaches the handler.
-   - A per-token numeric limit (like `maxRefundAmount` in `issueRefund`) is checked with `limitRefusal(ctx.scope, …)` from `lib/scope.ts`, in the preview as well as the handler.
+   - A per-token numeric limit (like `maxRefundAmount` in `issueRefund`) is checked with `limitRefusal(ctx.scope, …)` from `@navwebmcp/server`, in the preview as well as the handler.
 
 The operation automatically appears on both surfaces with full RBAC, audit logging, progressive disclosure, input/output schemas and annotations. To add a new module to the tree, append an entry to `MODULE_DEFS` in `lib/modules.ts`.
 
@@ -207,28 +209,31 @@ app/
   api/intros/              ← which feature intros a user has seen
   api/bench/reset/         ← re-seeds every store; used by the benchmarks and "Reset demo data"
 
+packages/server/           ← @navwebmcp/server: the protocol core (see its README)
+  src/execute.ts           ← THE execution path: fan-out → credits → lookup → RBAC → validate → idempotency → handler → audit
+  src/registry.ts, dispatch.ts, refs.ts ← the registry, in-process calls, $ref
+  src/ops/                 ← the twelve always-on operations (explore … getCapabilities, invoke, ui_*)
+  src/mcp.ts, webmcp.ts    ← the MCP surface and the in-page AgentBridge
+  src/result.ts, schema.ts, scope.ts, protocol.ts ← Result and errors, schemas, RBAC and token scope, PROTOCOL_VERSION
+  src/ports/               ← what the app plugs in: credits, idempotency, confirmation, audit, telemetry, events, UI relay, store health
+  src/apps/                ← MCP Apps: host detection, show_dashboard, review_action, ui:// resources (the views are the app's)
+  src/untrusted.ts, search/ ← UntrustedText for people's free text; the ranker behind search()
+packages/…                 ← the other feature packages (webmcp-polyfill, bug-reporter, bug-reporter-server)
+
 lib/
-  operations/              ← the operation registry (one file per op); index.ts registers them
-    execute.ts             ← THE execution path: fan-out → credits → lookup → RBAC → validate → idempotency → handler → audit
-    dispatch.ts            ← in-process dispatcher: runOne(), makeDispatch(ctx)
-    invoke.ts, refs.ts     ← invoke, single and batch; $ref parsing and resolution
+  operations/              ← this app's operations (one file per op); index.ts configures @navwebmcp/server and registers them
+    guides.ts, examples.json ← what describe_tool says about each op, and its example call
     book-op.ts, seatGuest-op.ts, hostVipGuest-op.ts   ← composites as operations
     management.ts          ← admin.* operations (audit, metrics, sessions, agents, credits)
-    ui.ts                  ← the ui_* operations
   core/                    ← surface-agnostic composite orchestrations (book, seatGuest, hostVipGuest)
   ui-tools/                ← thin browser wrappers, one per composite
   adapters/
-    mcp.ts                 ← registry → MCP server tools (annotations, credits/idempotency _meta, text format)
-    webmcp.ts              ← registry → document.modelContext
-  agentbridge.ts           ← AgentBridge SDK (register, call, describe, subscribe)
-  webmcp-polyfill.ts       ← document.modelContext shim for pre-standard browsers
-  modules.ts               ← module tree + explore()/search() helpers
-  protocol.ts              ← PROTOCOL_VERSION
+    mcp.ts                 ← @navwebmcp/server/mcp with this app's ports, state flush and agent-software notes
+    mcp-events.ts          ← the MCP Events extension (events/list, events/poll)
+    webmcp.ts              ← registry → document.modelContext, through @navwebmcp/server/webmcp
+  modules.ts               ← this platform's module tree and name (explore, search)
   agent-instructions.ts    ← shared connect-time instructions (both surfaces)
-  capabilities.ts          ← role-scoped capability manifest and capabilityHash
-  result.ts                ← ok() / fail(), ProtocolError, PROTOCOL_ERROR_CODES
-  schema.ts                ← strict input objects, output checks, JSON Schema
-  idempotency/             ← idempotency keys: store port (memory) and Redis store
+  idempotency/             ← the Redis idempotency store, installed into the package's port
   credits/                 ← SMB-style credits: policy, ledger (Redis CAS), hints, request gate, admit/settle
   audit/                   ← SOC2 audit trail: store, hash chain, redaction, sinks (webhook, OTLP)
   telemetry/               ← usage metrics, summaries, OTLP traces/metrics

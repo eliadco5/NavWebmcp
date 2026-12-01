@@ -39,6 +39,7 @@ Measured on the booking flow over real MCP HTTP, the composite uses **67 % fewer
 
 | Feature | What it gives you | Guide |
 |---|---|---|
+| The protocol core as a package | [`@navwebmcp/server`](packages/server/README.md): the registry, `execute()`, the always-on operations and the MCP and WebMCP surfaces. Another app writes its own operations and serves them the same way; this app is its first user | [packages/server/](packages/server/) |
 | Feature packages | Parts of this app as npm packages any web app can use: [`@navwebmcp/webmcp-polyfill`](packages/webmcp-polyfill/README.md) and the in-app bug reporter, [`@navwebmcp/bug-reporter`](packages/bug-reporter/README.md) with [`@navwebmcp/bug-reporter-server`](packages/bug-reporter-server/README.md). The app consumes them through the npm workspace | [packages/](packages/) |
 | The specification and a conformance kit (≥ 2.14.0) | [`spec/SPEC.md`](spec/SPEC.md): numbered MUST/SHOULD rules, JSON Schemas for the always-on operations, the `Result` envelope and the errors. `npm run conformance -- <url> --token …` checks any server against it | [Spec](spec/SPEC.md), [kit](lib/conformance/README.md) |
 | Progressive tool disclosure | 12 small always-on tools at connect (about 2,000 tokens); the other 61 operations are found with `explore` / `search` and called with `invoke`, or loaded as native tools | [Protocol § 4](docs/protocol.md#4-discover) |
