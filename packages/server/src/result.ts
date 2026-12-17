@@ -54,6 +54,42 @@ export interface ProtocolError {
   /** On CONFIRMATION_REQUIRED and CONFIRMATION_STALE (NavWebMcp ≥ 2.6.0): what
    *  the action would do, and the token that approves exactly this call. */
   confirmation?: ConfirmationInfo;
+  /** On INPUT_REQUIRED (NavWebMcp ≥ 3.3.0): what the server already has, the
+   *  fields it needs now, with choices where it can work them out, and the
+   *  fields it will ask for next. */
+  input?: InputRequest;
+}
+
+/** One choice for an asked field (NavWebMcp ≥ 3.3.0). */
+export interface InputOption {
+  /** The value to send for the field. */
+  value: string | number | boolean;
+  /** How to show it to the user. */
+  label: string;
+  description?: string;
+}
+
+/** One field the server asks for (NavWebMcp ≥ 3.3.0). */
+export interface InputAsk {
+  field: string;
+  /** The question to put to the user. */
+  prompt: string;
+  /** The field's JSON Schema, for an answer the user types. */
+  schema: Record<string, unknown>;
+  /** The values the server can offer; when present, the answer is one of them. */
+  options?: InputOption[];
+}
+
+/** What INPUT_REQUIRED carries (NavWebMcp ≥ 3.3.0). Re-call the same operation
+ *  with `known` plus an answer for every field in `ask`. */
+export interface InputRequest {
+  /** The arguments the server already has, validated. */
+  known: Record<string, unknown>;
+  /** The fields to ask the user for now, all in one go. */
+  ask: InputAsk[];
+  /** Fields still missing whose questions depend on the answers to `ask`:
+   *  the next round asks for them. */
+  later: string[];
 }
 
 /** What a write would do, said before it runs (NavWebMcp ≥ 2.6.0). */
@@ -95,6 +131,8 @@ export const PROTOCOL_ERROR_CODES = {
   CONFIRMATION_STALE:    { retryable: false, hint: "The token doesn't match this call: the arguments changed, or it expired or was used. Show the user the new confirmation.preview, then use the new token." },
   CONFIRMATION_DENIED:   { retryable: false, hint: "The user refused. Stop; do not retry." },
   CANCELLED:             { retryable: false, hint: "You cancelled the call; nothing was done." },
+  INPUT_REQUIRED:        { retryable: false, hint: "Ask the user for every field in input.ask in one message (offer input.ask[].options when present), then re-call with input.known plus the answers. Nothing was done yet." },
+  INPUT_DECLINED:        { retryable: false, hint: "The user didn't give the details. Stop; do not retry." },
   VALIDATION_FAILED:     { retryable: false, hint: "The write could not be confirmed afterwards. Read the current state before retrying, so you don't repeat a write that did land." },
   INSUFFICIENT_CREDITS:  { retryable: true,  hint: "Out of credits. Wait credits.retryAfterMs, then retry; batch calls with invoke({ calls }) to spend less." },
   FANOUT_LIMIT:          { retryable: false, hint: "The request nests or fans out too far. Flatten it into one invoke batch, or split it into several requests." },
@@ -130,6 +168,7 @@ export function fail(
   if (extra.requestId) error.requestId = extra.requestId;
   if (extra.callId) error.callId = extra.callId;
   if (extra.confirmation) error.confirmation = extra.confirmation;
+  if (extra.input) error.input = extra.input;
   return { success: false, error };
 }
 

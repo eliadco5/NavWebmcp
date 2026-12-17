@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 3.2.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.3.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
@@ -78,6 +78,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 ### 5.6 `describe_tool`
 - **5.6.1** It MUST accept one name or an array of names (the array form answers `{ tools }`). For each name it MUST return the operation's `inputSchema` and `outputSchema` as JSON Schema, its `permission`, `requiresConfirmation` and `credits`, or, per name, an `error` (`UNKNOWN_TOOL` with `suggestions`, or `FORBIDDEN`). **Check:** `describe.schema`, `describe.unknown`
 - **5.6.2** It SHOULD return `sideEffects` for every write, and MAY return `preconditions`, `nextSteps`, `compensatedBy` and, on request, `examples`.
+- **5.6.3** For an operation that asks for missing input (§ 9.4, ≥ 3.3.0), it MUST return `asks`: the fields a caller may leave out.
 
 ## 6. Invocation
 
@@ -98,7 +99,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 
 ## 8. Errors
 
-- **8.1** Every error MUST have `code`, `message` and `retryable`, on every surface. It MAY have `details` (`[{ path, message }]`), `hint`, `suggestions`, `requestId`, `callId` and `confirmation`. Schema: [`error.schema.json`](schemas/error.schema.json). **Check:** `errors.shape`
+- **8.1** Every error MUST have `code`, `message` and `retryable`, on every surface. It MAY have `details` (`[{ path, message }]`), `hint`, `suggestions`, `requestId`, `callId`, `confirmation` and `input` (§ 9.4). Schema: [`error.schema.json`](schemas/error.schema.json). **Check:** `errors.shape`
 - **8.2** The protocol codes and their `retryable` value are in [`error-codes.json`](schemas/error-codes.json). A server MUST use those codes for those meanings and MUST set `retryable` as listed, with one exception: `HANDLER_TIMEOUT` is retryable when the call carried an `idempotencyKey`. **Check:** `errors.retryable`
 - **8.3** Operations MAY add domain codes (`NO_AVAILABILITY`, …). A domain code MUST NOT reuse a protocol code's name and SHOULD default to `retryable: false`.
 - **8.4** `INVALID_INPUT` MUST list each bad field in `details`, `path` dot-joined (`""` for the root). **Check:** `invoke.invalid-input`
@@ -122,6 +123,20 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 
 ### 9.3 `dryRun` (≥ 2.6.0)
 - **9.3.1** Every server-side write MUST accept `dryRun: true`: the same checks as a real call, then only the preview, returning `{ dryRun: true, preview, confirmation? }`. Nothing is written and no idempotency key is claimed. **Check:** `write.dry-run` (needs `--write-op`)
+
+### 9.4 Asking for missing input (optional feature, ≥ 3.3.0)
+An operation can name fields the server asks for when a caller doesn't know them yet (the free times, say), instead of requiring the caller to find them out first.
+- **9.4.1** Those fields MUST be optional in every published input schema (`tools/list`, `describe_tool`, WebMCP), and `describe_tool` MUST list them in `asks` (5.6.3).
+- **9.4.2** A call that leaves out one or more of them, with every other field valid, MUST NOT run the operation, claim an idempotency key or mint a confirmation token. It MUST fail with `INPUT_REQUIRED` carrying `input: { known, ask, later }`:
+  - `known`: the validated arguments the call carried;
+  - `ask`: every missing asked field whose question doesn't depend on another missing field, each as `{ field, prompt, schema, options? }`, with `schema` the field's JSON Schema and `options` (`[{ value, label, description? }]`) where the server can work out the values;
+  - `later`: the other missing asked fields.
+
+  **Check:** `input.gather` (needs `--gather-op`)
+- **9.4.3** A field that is present but invalid, and a missing field the operation doesn't ask for, MUST still be `INVALID_INPUT` (8.4).
+- **9.4.4** Working out `options` MAY run other operations; they MUST run as the caller, with the same checks (6.7). When that fails (no free time that day), the failure MUST be the answer instead.
+- **9.4.5** A call with `known` plus an answer for each field in `ask` MUST behave as any call with those arguments: it runs, or answers `INPUT_REQUIRED` for the next round.
+- **9.4.6** Where the MCP client declares `elicitation`, the server MAY ask the user itself, one form per round, and continue the call with the answers; a refusal MUST be `INPUT_DECLINED`. Inside an `invoke` batch, an item's `INPUT_REQUIRED` MUST be returned as is.
 
 ## 10. Lists and output options
 
@@ -201,3 +216,4 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 | `write.dry-run` | 9.3.1 | `--write-op` |
 | `write.idempotent` | 9.1.2 | `--write-op`, an operation marked `idempotent` |
 | `list.paging` | 10.1.2 | `--list-op` |
+| `input.gather` | 9.4.2 | `--gather-op`, an operation that lists `asks` |

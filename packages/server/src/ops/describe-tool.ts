@@ -49,6 +49,7 @@ function describeOne(name: string, access: Access, examples?: Record<string, Exa
     requiresConfirmation: op.requiresConfirmation ?? false,
     parallelSafe: op.parallelSafe ?? (op.permission === "read"),
     ...(isIdempotentOp(op) && { idempotent: true as const }),
+    ...(op.askInfo && { asks: Object.keys(op.askInfo.fields) }),
     credits: creditCost(op),
     inputSchema: bare(toJsonSchema(inputObject(op.inputSchema))),
     outputSchema: bare(toJsonSchema(outputObject(out, op.openOutput))),

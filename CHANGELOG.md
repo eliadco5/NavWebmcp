@@ -23,6 +23,31 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.3.0
+
+The server asks for what's missing, part A3 of the 3.x line. Additive: a call that
+sends every field behaves as before.
+
+- **`asks` on an operation** (`@navwebmcp/server`'s `defineOperation`): the fields
+  the server may ask for. They are optional in every published input schema, their
+  description says so, and `describe_tool` lists them in a new optional `asks`.
+- **`INPUT_REQUIRED`** (new code, `retryable: false`): a call that leaves out asked
+  fields doesn't run. The error carries `input: { known, ask, later }`: the arguments
+  it has, the fields to ask the user now (each with a `prompt`, its JSON Schema and,
+  where the server can work them out from its own reads, `options`), and the fields
+  the next round asks for. No idempotency key is claimed and no token minted, and the
+  round is charged as a read. A present-but-invalid field, or a missing field the
+  operation doesn't ask for, is still `INVALID_INPUT`.
+- **MCP elicitation:** a 2026-07-28 client that declares `elicitation` is shown a form per round
+  (choices as a list), and the call continues with the answers. A refusal is
+  **`INPUT_DECLINED`** (new code). Inside an `invoke` batch, `INPUT_REQUIRED` is
+  returned as is. A 2025-era client gets `INPUT_REQUIRED`, as for confirmation.
+- **`book` asks for** `date`, `partySize` and `name`, then offers the free times
+  for that date and party size. Every role's `capabilityHash` changes once, because
+  `book`'s input schema does.
+- **Spec 3.3.0:** rules 5.6.3, 8.1 (`input`) and § 9.4; conformance check
+  `input.gather` (`--gather-op`).
+
 ## 3.2.0
 
 MCP Apps on the official SDK (`@modelcontextprotocol/ext-apps`), part A2-2 of the 3.x line.

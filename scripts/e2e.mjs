@@ -125,7 +125,7 @@ const capBook = cap.structuredContent.tools.find((t) => t.name === "book");
 const capRead = cap.structuredContent.tools.find((t) => t.name === "getReservation");
 check("getCapabilities: idempotent on writes only", capBook?.idempotent === true && capRead?.idempotent === undefined, { capBook, capRead });
 const dBook = (await c.callTool({ name: "describe_tool", arguments: { name: "book" } })).structuredContent;
-check("describe_tool: idempotent + optional idempotencyKey in the input schema", dBook.idempotent === true && "idempotencyKey" in dBook.inputSchema.properties && !dBook.inputSchema.required.includes("idempotencyKey"), dBook);
+check("describe_tool: idempotent + optional idempotencyKey in the input schema", dBook.idempotent === true && "idempotencyKey" in dBook.inputSchema.properties && !(dBook.inputSchema.required ?? []).includes("idempotencyKey"), dBook);
 const slot2 = av.structuredContent.slots.filter((s) => s.available).at(-1);
 const keyed = { date, time: slot2?.time ?? "20:00", partySize: 2, name: `E2E idem ${run}`, idempotencyKey: `e2e-${run}` };
 const k1 = await c.callTool({ name: "invoke", arguments: { name: "book", args: keyed } });
@@ -707,12 +707,13 @@ console.log("2.14.0: the conformance kit against this server (spec/SPEC.md)");
   const slot = (await kc.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: far, partySize: 2 } } })).structuredContent?.slots?.[0];
   const kit = spawnSync(process.execPath, ["lib/conformance/cli.mjs", BASE, "--json", "--era", ERA,
     "--write-op", "createReservation", "--write-args", JSON.stringify({ slotId: slot?.id, name: "Conformance", partySize: 2 }), "--allow-write",
-    "--list-op", "listAllReservations", "--list-args", "{}"], { env: { ...process.env, NAVWEBMCP_TOKEN: bob.token }, encoding: "utf8" });
+    "--list-op", "listAllReservations", "--list-args", "{}",
+    "--gather-op", "book", "--gather-args", JSON.stringify({ date: far, partySize: 2, name: "Conformance" })], { env: { ...process.env, NAVWEBMCP_TOKEN: bob.token }, encoding: "utf8" });
   let report = null;
   try { report = JSON.parse(kit.stdout); } catch { /* reported below */ }
   check("the kit ran and exited 0", kit.status === 0 && report !== null, { status: kit.status, stderr: kit.stderr?.slice(0, 300) });
   const notPass = (report?.results ?? []).filter((r) => r.status !== "pass");
-  check(`every one of the ${report?.results?.length ?? "?"} checks passes, the opt-in write and paging checks included`, report?.summary?.pass === report?.results?.length, notPass);
+  check(`every one of the ${report?.results?.length ?? "?"} checks passes, the opt-in write, paging and asking checks included`, report?.summary?.pass === report?.results?.length, notPass);
   const spec = await fetch(`${BASE}/spec/SPEC.md`);
   check("the server serves its spec at the path getCapabilities names", spec.status === 200 && (await spec.text()).includes(`**Version ${VERSION}.**`), spec.status);
 }
@@ -760,6 +761,50 @@ console.log("3.1.0: MCP Apps (io.modelcontextprotocol/ui)");
   const approved = await host2.callTool({ name: "invoke", arguments: { name: "cancelReservation", args: { reservationId: booked.id, confirmationToken: reviewToken } } });
   check("...the view's Approve (invoke with the token) cancels it", !approved.isError, approved.content);
   await Promise.all([host.close(), plainClient.close(), adminHost.close()]);
+}
+
+console.log("3.3.0: the server asks for what's missing");
+{
+  const a = await mcp(alice.token);
+  const today = text(await a.callTool({ name: "getContext", arguments: {} })).today;
+  let date;
+  for (let i = 1; i < 14 && !date; i++) {
+    const d = new Date(`${today}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + i);
+    const iso = d.toISOString().slice(0, 10);
+    const s = await a.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: iso, partySize: 2 } } });
+    if (!s.isError && s.structuredContent?.slots?.length) date = iso;
+  }
+  const d1 = text(await a.callTool({ name: "describe_tool", arguments: { name: "book" } }));
+  check("describe_tool lists what book asks for", JSON.stringify(d1.asks) === JSON.stringify(["date", "partySize", "name", "time"]) && !(d1.inputSchema.required ?? []).includes("date"), d1.asks);
+  const r1 = text(await a.callTool({ name: "invoke", arguments: { name: "book", args: {} } }));
+  check("book({}) → INPUT_REQUIRED: date, party size and name now, time later", r1.code === "INPUT_REQUIRED" && r1.input.ask.map((q) => q.field).join() === "date,partySize,name" && r1.input.later.join() === "time", r1);
+  const r2 = text(await a.callTool({ name: "invoke", arguments: { name: "book", args: { date, partySize: 2, name: "E2E asks" } } }));
+  const times = r2.input?.ask?.[0]?.options ?? [];
+  check("...with them, the free times as choices", r2.code === "INPUT_REQUIRED" && r2.input.ask[0].field === "time" && times.length > 0, r2);
+  const r3 = await a.callTool({ name: "invoke", arguments: { name: "book", args: { ...r2.input.known, time: times[0]?.value } } });
+  check("...and with a time it offered, booked", !r3.isError && r3.structuredContent?.reservation?.time === times[0]?.value, r3.structuredContent ?? r3.content);
+  const bad = text(await a.callTool({ name: "invoke", arguments: { name: "book", args: { date: "soon" } } }));
+  check("a field sent but wrong is still INVALID_INPUT", bad.code === "INVALID_INPUT", bad);
+  await a.close();
+
+  // A client that can elicit: the server asks the user, one form per round.
+  const t = new StreamableHTTPClientTransport(new URL(`${BASE}/api/mcp`), { requestInit: { headers: { Authorization: `Bearer ${alice.token}` } } });
+  const e = new Client({ name: "e2e-elicit", version: "1.0.0" }, { capabilities: { elicitation: {} }, ...(ERA === "modern" ? { versionNegotiation: { mode: { pin: MODERN } } } : {}) });
+  const forms = [];
+  e.setRequestHandler("elicitation/create", async (req) => {
+    forms.push(Object.keys(req.params.requestedSchema.properties));
+    const p = req.params.requestedSchema.properties;
+    return "time" in p ? { action: "accept", content: { time: p.time.oneOf[0].const } } : { action: "accept", content: { date, partySize: 2, name: "E2E form" } };
+  });
+  await e.connect(t);
+  const r4 = await e.callTool({ name: "invoke", arguments: { name: "book", args: {} } });
+  if (ERA === "modern") {
+    check("with elicitation: two forms (details, then the times), then booked", forms.length === 2 && forms[1].join() === "time" && !r4.isError && r4.structuredContent?.reservation?.name === "E2E form", { forms, r: r4.structuredContent ?? r4.content });
+  } else {
+    // The 2025 handshake has no stateless elicitation (as for confirmation, above): the agent is asked instead.
+    check("legacy era: no form; INPUT_REQUIRED for the agent instead", forms.length === 0 && r4.isError && text(r4).code === "INPUT_REQUIRED", { forms, r: r4.content });
+  }
+  await e.close();
 }
 
 console.log(`\n${pass} passed, ${failCount} failed`);

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:3.2.0:result",
+  "$id": "urn:navwebmcp:spec:3.3.0:result",
   "title": "NavWebMcp Result",
   "anyOf": [
     {
@@ -162,6 +162,84 @@
               ],
               "additionalProperties": false,
               "description": "CONFIRMATION_REQUIRED / CONFIRMATION_STALE: what it would do, and the token that approves it"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "known": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "description": "The arguments the server already has"
+                },
+                "ask": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "field": {
+                        "type": "string"
+                      },
+                      "prompt": {
+                        "type": "string",
+                        "description": "The question to put to the user"
+                      },
+                      "schema": {
+                        "type": "object",
+                        "additionalProperties": {},
+                        "description": "The field's JSON Schema"
+                      },
+                      "options": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "value": {
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean"
+                              ]
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "description": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "value",
+                            "label"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "description": "The values the server offers; the answer is one of them"
+                      }
+                    },
+                    "required": [
+                      "field",
+                      "prompt",
+                      "schema"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "The fields to ask the user for now, in one go"
+                },
+                "later": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Fields the next round asks for, once these are answered"
+                }
+              },
+              "required": [
+                "known",
+                "ask",
+                "later"
+              ],
+              "additionalProperties": false,
+              "description": "INPUT_REQUIRED (>= 3.3.0): what the server has, what it needs now, and what comes next"
             }
           },
           "required": [

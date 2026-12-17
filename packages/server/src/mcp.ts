@@ -5,7 +5,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { registry, getOpByName } from "./registry.js";
-import { fail } from "./result.js";
+import { fail, type InputRequest } from "./result.js";
 import { accessOf, canAccess, type Access, type TokenScope } from "./scope.js";
 import { idpOf, type Principal } from "./access.js";
 import { getLoaded } from "./loaded-tools.js";
@@ -286,6 +286,109 @@ function elicitationRequest(asks: ConfirmationInfo[]) {
   });
 }
 
+// ── Asking the user for missing input through MCP elicitation (3.3.0) ───────
+//
+// An operation answering INPUT_REQUIRED, to a client that can elicit, becomes
+// one form: a field per question, a choice list where the server has the
+// options. The arguments it already has travel in `requestState`; the retried
+// call merges them with the answers and runs execute() again, which runs the
+// operation or asks the next round. Nothing is held on the server. The state is
+// not signed: it only carries arguments the caller could send anyway, and
+// execute() validates them again.
+
+/** The key of the input form in inputRequests / inputResponses. */
+export const INPUT_ELICIT_KEY = "navwebmcp_input";
+
+type FormType = "string" | "number" | "integer" | "boolean";
+const FORM_TYPES: ReadonlySet<string> = new Set(["string", "number", "integer", "boolean"]);
+
+/** Where an operation's own arguments are in a tool call: invoke({ name, args })
+ *  carries them in `args`; any other tool takes them directly. */
+function targetOf(op: AnyOp, input: Record<string, unknown>): { name: string; args: Record<string, unknown> } | undefined {
+  if (op.dispatchesOps) {
+    if (typeof input.name !== "string" || Array.isArray(input.calls)) return undefined;
+    const args = input.args && typeof input.args === "object" ? (input.args as Record<string, unknown>) : {};
+    return { name: input.name, args };
+  }
+  return { name: op.name, args: input };
+}
+
+function withArgs(op: AnyOp, input: Record<string, unknown>, args: Record<string, unknown>): Record<string, unknown> {
+  return op.dispatchesOps ? { ...input, args } : args;
+}
+
+/** The form for an INPUT_REQUIRED, or undefined when a question can't be one
+ *  form field (an object, a list), so the agent asks instead. */
+function inputForm(request: InputRequest): { schema: { type: "object"; properties: Record<string, unknown>; required: string[] }; types: Record<string, FormType> } | undefined {
+  const properties: Record<string, unknown> = {};
+  const types: Record<string, FormType> = {};
+  for (const a of request.ask) {
+    const type = a.schema.type;
+    if (typeof type !== "string" || !FORM_TYPES.has(type)) return undefined;
+    types[a.field] = type as FormType;
+    const description = typeof a.schema.description === "string" ? a.schema.description : undefined;
+    if (a.options?.length) {
+      properties[a.field] = { type: "string", title: a.prompt, oneOf: a.options.map((o) => ({ const: String(o.value), title: o.label })) };
+    } else if (type === "string") {
+      const s = a.schema as { minLength?: number; maxLength?: number };
+      properties[a.field] = { type, title: a.prompt, ...(description && { description }), ...(s.minLength !== undefined && { minLength: s.minLength }), ...(s.maxLength !== undefined && { maxLength: s.maxLength }) };
+    } else if (type === "boolean") {
+      properties[a.field] = { type, title: a.prompt, ...(description && { description }) };
+    } else {
+      const n = a.schema as { minimum?: number; maximum?: number };
+      properties[a.field] = { type, title: a.prompt, ...(description && { description }), ...(n.minimum !== undefined && { minimum: n.minimum }), ...(n.maximum !== undefined && { maximum: n.maximum }) };
+    }
+  }
+  return { schema: { type: "object", properties, required: request.ask.map((a) => a.field) }, types };
+}
+
+/** The INPUT_REQUIRED a single operation answered, when it can become a form. */
+function pendingInput(op: AnyOp, input: Record<string, unknown>, result: Result<unknown>) {
+  if (result.success || result.error.code !== "INPUT_REQUIRED" || !result.error.input) return undefined;
+  const target = targetOf(op, input);
+  if (!target) return undefined;
+  const form = inputForm(result.error.input);
+  if (!form) return undefined;
+  return { request: result.error.input, form, title: getOpByName().get(target.name)?.title ?? target.name };
+}
+
+function inputElicitation(p: NonNullable<ReturnType<typeof pendingInput>>) {
+  const questions = p.request.ask.map((a) => `• ${a.prompt}`).join("\n");
+  return inputRequired({
+    inputRequests: {
+      [INPUT_ELICIT_KEY]: inputRequired.elicit({
+        message: `To ${p.title.toLowerCase()}, an agent needs a few details from you:\n${questions}`,
+        requestedSchema: p.form.schema as never,
+      }),
+    },
+    requestState: JSON.stringify({ v: 2, kind: "input", known: p.request.known, types: p.form.types }),
+  });
+}
+
+function coerce(value: unknown, type: FormType | undefined): unknown {
+  if (typeof value !== "string") return value;
+  if (type === "integer" || type === "number") { const n = Number(value); return Number.isFinite(n) ? n : value; }
+  if (type === "boolean") return value === "true" ? true : value === "false" ? false : value;
+  return value;
+}
+
+/** The user's answer to an input form, carried by a retried call. */
+function inputAnswer(mcpReq: ToolCallContext["mcpReq"]): { declined: true } | { declined: false; args: Record<string, unknown> } | undefined {
+  let raw: unknown;
+  try { raw = mcpReq?.requestState?.(); } catch { return undefined; }
+  if (typeof raw !== "string" || raw.length > 64_000) return undefined;
+  let state: { v?: unknown; kind?: unknown; known?: unknown; types?: unknown };
+  try { state = JSON.parse(raw); } catch { return undefined; }
+  if (state?.v !== 2 || state.kind !== "input" || !state.known || typeof state.known !== "object") return undefined;
+  const answer = inputResponse(mcpReq?.inputResponses, INPUT_ELICIT_KEY);
+  if (answer.kind !== "elicit") return undefined;
+  if (answer.action !== "accept") return { declined: true };
+  const types = (state.types && typeof state.types === "object" ? state.types : {}) as Record<string, FormType>;
+  const answers: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(answer.content ?? {})) answers[k] = coerce(v, types[k]);
+  return { declined: false, args: { ...(state.known as Record<string, unknown>), ...answers } };
+}
+
 type JsonSchema = Parameters<typeof fromJsonSchema>[0];
 
 /** Accepts any arguments, so execute() is what validates them. It runs the
@@ -431,6 +534,17 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
       // The client's name and version: from the request's own envelope on
       // 2026-07-28, or from `initialize` on 2025-era clients (the SDK fills
       // this accessor in either way). Unknown when neither carried it.
+      // 3.3.0: the user's answers to an input form, merged into the call; a
+      // declined form ends it here, before anything runs.
+      const answered = inputAnswer(sdkCtx?.mcpReq);
+      if (answered?.declined) {
+        return errorResult(fail("INPUT_DECLINED", "The user didn't give the details; nothing was done.").error, undefined, false, format);
+      }
+      if (answered) {
+        const target = targetOf(op, input);
+        if (target) input = withArgs(op, input, answered.args);
+      }
+
       const client = server.server?.getClientVersion?.();
       const clientId: string = authInfo?.clientId ?? userId;
       await options.onClient?.(clientId, client?.name, client?.version);
@@ -460,6 +574,9 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
       if (server.server?.getClientCapabilities?.()?.elicitation) {
         const asks = pendingConfirmations(op, input, result);
         if (asks) return elicitationRequest(asks) as never;
+        // 3.3.0: the details it needs, asked of the user as one form.
+        const need = pendingInput(op, input, result);
+        if (need) return inputElicitation(need) as never;
       }
       const hinted = Boolean(result.credits?.hint);
       if (!result.success) return errorResult(result.error, credits, hinted, format);

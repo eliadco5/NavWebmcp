@@ -1,6 +1,6 @@
 ---
 name: navwebmcp-agent
-version: 3.2.0
+version: 3.3.0
 protocol: ">=2.0.0 <4.0.0"
 description: >
   How to drive a NavWebMcp server efficiently. Use when connected to a server
@@ -17,7 +17,7 @@ description: >
 
 # NavWebMcp agent guide
 
-NavWebMcp 2.x and 3.x · skill revision 3.2.0. This document is valid for any server whose
+NavWebMcp 2.x and 3.x · skill revision 3.3.0. This document is valid for any server whose
 `protocolVersion` satisfies `>=2.0.0 <4.0.0`. 3.0.0 changed two defaults, marked below:
 people's free text arrives wrapped (§ 8b), and a bare `confirm: true` is refused (§ 10). (On a 1.x server, a single `invoke` wraps
 the result twice and bad input may be `INVALID_ARGS`; see the 2.0.0 changelog.) If the server reports a version outside
@@ -295,6 +295,31 @@ across the **whole task** by calling `describe_tool` on every operation you'll n
 ask for every missing value in a **single message**. Never ask one question, wait for the
 answer, then ask another — that turns a one-step task into a multi-turn negotiation and
 costs the user far more than it costs you to look ahead.
+
+### 9a. When the server asks (≥ 3.3.0)
+
+Some operations know better than you what the user can choose: `book` knows the free
+times. Their `describe_tool` lists `asks`, the fields you may leave out. Call such an
+operation with what you already know, and the server answers `INPUT_REQUIRED` instead of
+running:
+
+```js
+invoke({ name: "book", args: {} })
+// → INPUT_REQUIRED, input: { known: {}, ask: [{ field: "date", prompt: "Which date? (YYYY-MM-DD)", schema }, { field: "partySize", … }, { field: "name", … }], later: ["time"] }
+invoke({ name: "book", args: { date: "2026-12-18", partySize: 2, name: "Alice" } })
+// → INPUT_REQUIRED, input: { known: { … }, ask: [{ field: "time", prompt: "Which time?", options: [{ value: "18:00", label: "18:00 (8 seats)" }, …] }], later: [] }
+invoke({ name: "book", args: { date: "2026-12-18", partySize: 2, name: "Alice", time: "18:00" } })
+// → the reservation
+```
+
+- Ask the user for **every** field in `input.ask` in one message, offering `options`
+  when there are some; then re-call with `input.known` plus the answers. `input.later`
+  is what the next round will ask, once these are known.
+- Nothing has run yet, and the round costs as a read. A field you sent but got wrong is
+  still `INVALID_INPUT`.
+- A 2026-07-28 client that supports MCP elicitation may have the server ask the user
+  directly, as a form; then you just get the result. `INPUT_DECLINED` means the user didn't answer: stop.
+- If you already know every value, send them all, as before.
 
 ## 10. Confirmation-gated operations (previews and tokens, ≥ 2.6.0)
 

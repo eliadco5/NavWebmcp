@@ -25,6 +25,7 @@ import { captureEvents } from "./ports/events.js";
 import { accessOf, canAccess, principalRefusal, scopeRefusal, type Access } from "./scope.js";
 import { REASON_FIELD, hasInjectedReason, reasonOf } from "./reason.js";
 import { CALL_WINDOW_MS, callCounter, callWindow } from "./ports/call-limit.js";
+import { gatherInput, missingAsks } from "./asks.js";
 
 /**
  * The single execution path for every operation call, whatever surface it came
@@ -290,6 +291,14 @@ export async function executeDetailed(
       return finish("input", bad);
     }
     let data = parsed.data as Record<string, unknown>;
+
+    // 3.3.0: an asked-for field left out. Answer with the questions (and the
+    // choices, from the operation's own reads) instead of running: no
+    // handler, no idempotency claim, no confirmation token.
+    const missing = missingAsks(op, data);
+    if (missing.length > 0) {
+      return finish("input", await withDeadline(gatherInput(op, data, missing, callCtx), deadlineMs));
+    }
 
     // 2.6.0 control fields: they steer execute() and never reach the handler.
     const dryRun = acceptsDryRun(op) && data[DRY_RUN_FIELD] === true;

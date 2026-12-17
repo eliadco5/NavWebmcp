@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { defineOperation } from "@navwebmcp/server";
+import { defineOperation, fail, ok } from "@navwebmcp/server";
+import type { InputOption, OperationContext } from "@navwebmcp/server";
 import { bookOrchestration } from "@/lib/core/book";
 import { makeDispatch } from "@navwebmcp/server";
 import { IsoDate, TimeHHMM, ShortText, ReservationSchema } from "./schemas";
@@ -31,7 +32,33 @@ export const bookOp = defineOperation({
     reservation: ReservationSchema.describe("The created reservation"),
     validated: z.boolean().describe("True when the post-booking check confirmed the slot is no longer open"),
   },
+  // 3.3.0: called without some of these, book asks for them instead of failing,
+  // and offers the free times once it knows the date and the party size.
+  asks: {
+    date: { prompt: "Which date? (YYYY-MM-DD)" },
+    partySize: { prompt: "How many guests?" },
+    name: { prompt: "Whose name is the booking under?" },
+    time: { prompt: "Which time?", dependsOn: ["date", "partySize"], options: freeTimes },
+  },
   async handler(input, ctx) {
     return bookOrchestration(input, makeDispatch(ctx));
   },
 });
+
+/** The open times for the date and party size, as choices (3.3.0). */
+async function freeTimes(known: Record<string, unknown>, ctx: OperationContext) {
+  const { date, partySize } = known as { date: string; partySize: number };
+  const r = (await makeDispatch(ctx)("searchAvailability", { date, partySize })) as {
+    success: boolean;
+    data?: { slots: { time: string; capacity: number }[] };
+    error?: { code: string; message: string };
+  };
+  if (!r.success) return fail(r.error?.code ?? "AVAILABILITY_ERROR", r.error?.message ?? "Failed to check availability");
+  const slots = r.data?.slots ?? [];
+  if (slots.length === 0) {
+    return fail("NO_AVAILABILITY", `No open time on ${date} for ${partySize} guest(s).`, {
+      hint: "Ask the user for another date (or party size), then call book again with it.",
+    });
+  }
+  return ok<InputOption[]>(slots.map((s) => ({ value: s.time, label: `${s.time} (${s.capacity} seats)` })));
+}

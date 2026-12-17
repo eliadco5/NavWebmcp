@@ -9,6 +9,7 @@ import { installList, type ListInfo, type ListSpec } from "./paging.js";
 import type { TokenScope } from "./scope.js";
 import type { IdpIdentity, Principal } from "./access.js";
 import { REASON_FIELD, ReasonSchema, markReasonInjected } from "./reason.js";
+import { installAsks, type AskInfo, type AsksSpec } from "./asks.js";
 
 export type { Role };
 export type Permission = "read" | "write";
@@ -174,6 +175,13 @@ export interface Operation<
   list?: ListSpec;
   /** Filled by defineOperation from `list`; read by execute(). */
   listInfo?: ListInfo;
+  /** Fields the server may ask for (3.3.0): published as optional; a call
+   *  that leaves them out answers INPUT_REQUIRED with the questions and, where
+   *  the operation can work them out, the choices. The handler still only
+   *  runs with every field. Keys are input field names, in asking order. */
+  asks?: AsksSpec;
+  /** Filled by defineOperation from `asks`; read by execute(). */
+  askInfo?: AskInfo;
 }
 
 /** Writes that accept dryRun: every write that runs on the server (the same
@@ -206,6 +214,10 @@ export function defineOperation<
   // Optional pagination and field selection (2.7.0).
   if (op.list && !op.listInfo) {
     op.listInfo = installList(op.name, op.list, op.inputSchema, op.outputSchema);
+  }
+  // Fields the server asks for (3.3.0): optional where they are published.
+  if (op.asks && !op.askInfo) {
+    op.askInfo = installAsks(op.name, op.asks, op.inputSchema);
   }
   return op;
 }

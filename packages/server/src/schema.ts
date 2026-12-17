@@ -105,6 +105,20 @@ export const ErrorSchema = z.object({
     token: z.string(),
     expiresAt: z.string(),
   }).optional().describe("CONFIRMATION_REQUIRED / CONFIRMATION_STALE: what it would do, and the token that approves it"),
+  input: z.object({
+    known: z.record(z.string(), z.unknown()).describe("The arguments the server already has"),
+    ask: z.array(z.object({
+      field: z.string(),
+      prompt: z.string().describe("The question to put to the user"),
+      schema: z.record(z.string(), z.unknown()).describe("The field's JSON Schema"),
+      options: z.array(z.object({
+        value: z.union([z.string(), z.number(), z.boolean()]),
+        label: z.string(),
+        description: z.string().optional(),
+      })).optional().describe("The values the server offers; the answer is one of them"),
+    })).describe("The fields to ask the user for now, in one go"),
+    later: z.array(z.string()).describe("Fields the next round asks for, once these are answered"),
+  }).optional().describe("INPUT_REQUIRED (>= 3.3.0): what the server has, what it needs now, and what comes next"),
 });
 
 /** Credit state piggybacked on a top-level Result (CreditInfo in result.ts). */

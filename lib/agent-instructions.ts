@@ -29,6 +29,12 @@ Before asking the user anything or executing any write operation, you MUST:
 
 This prevents chatty back-and-forth: gather first, act once.
 
+Exception, operations whose describe_tool lists "asks" (e.g. book): the server knows
+what the user can choose (free times, say). Call it with what you already know; leave
+the rest out. It answers INPUT_REQUIRED: ask the user every field in input.ask in ONE
+message (offer input.ask[].options when present), then re-call with input.known plus
+the answers. It may ask once more (input.later), then it runs.
+
 ## Navigation
 - explore() with no args → platform overview.
 - explore("module.path") → sub-modules and available functions. Accepts wildcards ("x.*", "*") and arrays of paths.
