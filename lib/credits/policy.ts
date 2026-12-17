@@ -4,7 +4,7 @@
 // its size and with the number of operations it carries; the server decides
 // how many credits to hand back on each response. On top of SMB we charge by
 // operation type and by time spent running, so long calls cost more.
-import { REQUEST_COST, bytesOf, weightOf, type Actor, type Operation } from "@navwebmcp/server";
+import { REQUEST_COST, bytesOf, missingAsks, weightOf, type Actor, type Operation } from "@navwebmcp/server";
 
 // The published cost (creditCost) and its parts live in @navwebmcp/server.
 export { REQUEST_COST, weightOf, bytesOf, creditCost, CREDIT_COST_DESCRIPTION } from "@navwebmcp/server";
@@ -131,11 +131,14 @@ export function chargeFor(
       : [];
     const calls = [...single, ...batch].filter((c): c is { name: string; args?: unknown } => typeof c.name === "string");
     // Each dispatched op, plus whatever a composite among them runs itself.
-    // A dryRun runs nothing underneath and pays read weight.
-    estimatedOps = calls.reduce((sum, c) => sum + 1 + (isDryRun(c.args) ? 0 : lookup(c.name)?.credits?.weight ?? 0), 0);
-    weight = Math.max(weight, calls.reduce((sum, c) => sum + (isDryRun(c.args) ? 1 : weightOf(lookup(c.name))), 0));
-  } else if (isDryRun(args) && op?.permission === "write") {
-    // dryRun (2.6.0): validation and a preview only, charged as a read.
+    // A dryRun, or a call that leaves out a field the server asks for (3.3.0),
+    // runs nothing underneath and pays read weight.
+    const runsNothing = (c: { name: string; args?: unknown }) => isDryRun(c.args) || missingAsks(lookup(c.name), c.args).length > 0;
+    estimatedOps = calls.reduce((sum, c) => sum + 1 + (runsNothing(c) ? 0 : lookup(c.name)?.credits?.weight ?? 0), 0);
+    weight = Math.max(weight, calls.reduce((sum, c) => sum + (runsNothing(c) ? 1 : weightOf(lookup(c.name))), 0));
+  } else if ((isDryRun(args) || missingAsks(op, args).length > 0) && op?.permission === "write") {
+    // dryRun (2.6.0), or the server asking for missing fields (3.3.0): nothing
+    // runs but the checks and the operation's own reads, charged as a read.
     weight = 1;
   } else if (op?.credits?.weight !== undefined) {
     // A composite declares the number of operations it runs as its weight.

@@ -367,6 +367,24 @@ invoke({ name: "book", args: { date: "2026-12-01", time: "18:00", partySize: 2, 
 | A write you might retry | Pass an `idempotencyKey` |
 | A long list, or only a few properties of each item | `limit` and `fields`, then `cursor` |
 
+**The server asks for what's missing (≥ 3.3.0).** An operation whose
+`describe_tool` lists `asks` may be called without those fields. `book` asks for
+`date`, `partySize` and `name`, then offers the free times for them:
+
+```
+invoke({ name: "book", args: {} })
+→ INPUT_REQUIRED  input: { known: {}, ask: [date, partySize, name], later: ["time"] }
+invoke({ name: "book", args: { date, partySize: 2, name: "Alice" } })
+→ INPUT_REQUIRED  input: { known: {…}, ask: [{ field: "time", options: [{ value: "18:00", label: "18:00 (8 seats)" }, …] }], later: [] }
+invoke({ name: "book", args: { date, partySize: 2, name: "Alice", time: "18:00" } })
+→ { reservation, validated }
+```
+
+Nothing runs until every field is there: no idempotency key is claimed, and the asking
+rounds cost as a read. A field that is there but wrong is still `INVALID_INPUT`. A
+2026-07-28 client that declares MCP elicitation is shown a form per round instead (the times as a
+choice list); declining is `INPUT_DECLINED`. Spec § 9.4.
+
 **Paging and field selection (≥ 2.7.0).** The 17 list operations (the
 [Paged list](operations.md#paged-list-operations--270) in the operations reference) take
 three optional fields. **Without them nothing changes:** the full list comes back, as it
@@ -740,6 +758,7 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 3.1.0 | MCP Apps: views for availability and booking, reservations and reports, and `show_dashboard`, on hosts that declare `io.modelcontextprotocol/ui` |
 | 3.1.1 | Zod 4 inside (no schema change); `INVALID_INPUT` messages use Zod 4's wording, "Required" for a missing field |
 | 3.2.0 | MCP Apps on the official SDK: the views in React (Preact compat) with the site's components; `review_action` and its approval view; full screen, links to the site, follow-up messages and a placeholder while the call is written |
+| 3.3.0 | The server asks for what's missing: `asks` on an operation, `INPUT_REQUIRED` with the questions and choices, a form per round over MCP elicitation, `INPUT_DECLINED`; `book` asks and offers the free times |
 
 ## 10. WebMCP standard and polyfill
 

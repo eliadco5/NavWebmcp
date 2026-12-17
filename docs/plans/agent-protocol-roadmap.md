@@ -94,11 +94,12 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 9–10b | — | Shipped (PR #41; untrusted and search back in `lib/`, PR #45) | npm workspace pipeline and the WebMCP polyfill package | `document.modelContext` in any app |
 | 9–10c | — | Shipped (PR #42) | `@navwebmcp/bug-reporter` (browser and server parts) | The bug reporter in any web app |
 | 9–10d | — | Dropped (2026-11-30) | Feature intros, UI components, audit, credits, telemetry as packages | — (they stay app code) |
-| 9–10e | — | This PR (built in PR #43, reverted in PR #44, back now) | `@navwebmcp/server`, the protocol core | Other apps serve their own operations through NavWebMcp |
+| 9–10e | — | Shipped (PR #56; built in PR #43, reverted in PR #44) | `@navwebmcp/server`, the protocol core | Other apps serve their own operations through NavWebMcp |
 | 3.0.0 | 3.0.0 | Shipped (PR #47) | The breaking defaults parked in 2.x: free text wrapped as `{ untrusted }`, confirmation tokens required | Safe by default, without opting in |
 | 3.x A | 3.1.0 | Shipped (PR #48) | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
 | 3.x A2-1 | 3.1.1 | Shipped (PR #50) | Zod 4 everywhere | One Zod in the app and the SDKs; unblocks the Apps SDK |
-| 3.x A2-2 | 3.2.0 | This PR | The full MCP Apps SDK, views built from the site's components | Views look like the site, and get fullscreen, links, follow-up messages and streaming input |
+| 3.x A2-2 | 3.2.0 | Shipped (PR #51) | The full MCP Apps SDK, views built from the site's components | Views look like the site, and get fullscreen, links, follow-up messages and streaming input |
+| 3.x A3 | 3.3.0 | This PR | The server asks for what's missing (`INPUT_REQUIRED`, elicitation forms) | A client calls `book` without knowing the free times; the server asks the user and offers them |
 | 3.x B | 3.x | | Events: push and webhook delivery | Hosts that don't poll (ChatGPT, OpenCode) receive our events |
 | 3.x C | 3.x | | OAuth Client Credentials | Background services connect without a person signing in |
 | 3.x D | 3.x | | Tasks: long-running calls | Work longer than the 15-second deadline, and approvals that wait |
@@ -898,6 +899,45 @@ MCP client and Zod). Budget: 300 kB per view.
   Chromium against a running server, over both MCP eras and both themes. There's no CI
   workflow in this repo, so it runs by hand, like `scripts/e2e.mjs`.
 - **Not yet:** Claude Desktop or claude.ai itself.
+
+### 3.x A3: The server asks for what's missing (3.3.0)
+
+**Today:** a business operation such as `book` runs only with every field. A client that
+doesn't know the free times has to find them first (`explore`, `describe_tool`,
+`searchAvailability`) and the agent instructions tell it to do that dance.
+
+**Decided (2026-12-17):**
+- An operation names the fields the server may ask for (`asks`). Called without them, it
+  answers `INPUT_REQUIRED` with everything it can ask now, all at once, and choices worked
+  out from its own reads. A field whose choices depend on another answer (the time on the
+  date and party size) comes in the next round.
+- The user is asked directly where the client supports MCP elicitation (a form per round,
+  the stateless `input_required` round trip confirmation already uses); otherwise the
+  agent relays the questions.
+- A generic mechanism in `@navwebmcp/server`, applied to `book` first.
+
+**As built in 3.3.0 (this PR):**
+- `asks: { field: { prompt, dependsOn?, options?(known, ctx) } }` on `defineOperation`
+  (`packages/server/src/asks.ts`). The asked fields are published as optional, with a
+  note in their description; `describe_tool` lists them in `asks`.
+- `execute()` checks after role, scope, rate and credit admission, and after the strict
+  parse: a present-but-invalid field, or a missing field it doesn't ask for, is still
+  `INVALID_INPUT`. An asking round runs no handler, claims no idempotency key, mints no
+  token, is charged at read weight (`missingAsks` in the credits policy), and is audited
+  as `INPUT_REQUIRED`.
+- MCP (2026-07-28 clients that declare elicitation): one form per round, choices as a titled enum; `requestState` carries
+  the known arguments (unsigned: they are only what the caller could send, and `execute()`
+  validates them again); works through `invoke({ name, args })` and natively. Declining
+  is `INPUT_DECLINED`. Batches, 2025-era clients and clients without elicitation get `INPUT_REQUIRED`.
+- `book` asks for `date`, `partySize` and `name`, then offers the free times
+  (`searchAvailability`). No free time that day stays `NO_AVAILABILITY`, with a hint to
+  ask for another date. `name` has no choices: a choice list would rule out every other
+  name.
+- Spec § 9.4, 5.6.3 and 8.1; conformance check `input.gather` (`--gather-op`); the agent
+  instructions and skill (§ 9a).
+
+**Later:** `seatGuest` and `hostVipGuest`; a non-binding suggested value for a field
+(the caller's own name for `name`), which forms can show as a default.
 
 ### 3.x B: Events push and webhook delivery
 
