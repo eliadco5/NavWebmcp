@@ -317,6 +317,8 @@ describe.skipIf(!URL)('against a real Redis', () => {
     }
     try {
       await import('@/lib/operations/index')
+      // Installs the event log (the Redis stream) and the sources that emit into it.
+      await import('@/lib/events')
       const { subscribe } = await import('@/lib/events/webhooks/handlers')
       const { drainForTypes } = await import('@/lib/events/webhooks/deliver')
       const { execute } = await import('@navwebmcp/server')
