@@ -86,7 +86,14 @@ export interface CallMeta {
    *  confirmation tokens it was about. Set by the MCP adapter; inherited by
    *  nested calls, and each token still only matches the one call it was
    *  minted for. */
-  elicitation?: { approved: boolean; tokens: readonly string[] };
+  elicitation?: {
+    approved: boolean;
+    tokens: readonly string[];
+    /** 3.6.0: tokens the user was sent to approve on this server's page (URL
+     *  elicitation); `siteAccepted` is false when they declined to open it. */
+    siteTokens?: readonly string[];
+    siteAccepted?: boolean;
+  };
   /** "wrap" when the MCP connection asked for people's free text as
    *  { untrusted } (2.9.0); describe_tool then shows that shape. */
   untrusted?: "plain" | "wrap";
@@ -126,6 +133,12 @@ export interface Operation<
   permission: Permission;
   roles: Role[];                  // which roles may call this operation
   requiresConfirmation?: boolean;
+  /** Who must approve a requiresConfirmation call made by an agent (3.6.0):
+   *  "client" (default) accepts the user's answer through the client (an MCP
+   *  form, a confirmationToken); "site" only an approval the signed-in user
+   *  gives on this server's own page (MCP URL elicitation, or the link in
+   *  CONFIRMATION_REQUIRED), which no client or model can answer for them. */
+  approval?: "client" | "site";
   /** Output contains free text written by users/staff (WebMCP untrustedContentHint). */
   untrustedOutput?: boolean;
   /** Runs other operations by name (invoke). Its annotations must not claim read-only,

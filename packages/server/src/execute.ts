@@ -14,9 +14,10 @@ import { acceptsDryRun, type Actor, type CallMeta, type Channel, type Operation,
 import type { ActionPreview, ConfirmationInfo } from "./result.js";
 import {
   CONFIRMATION_TOKEN_FIELD, DRY_RUN_FIELD, checkConfirmationToken, confirmationTokenRequired, mintConfirmationToken,
-  redeemConfirmationToken,
+  redeemConfirmationToken, siteConfirmationTtlMs,
   type ApprovedBy, type ConfirmationBinding,
 } from "./ports/confirmation.js";
+import { approvalsPort, type ApprovalRecord } from "./ports/approvals.js";
 import {
   IDEMPOTENCY_KEY_FIELD, canonicalArgs, idempotencyPendingTtlMs, idempotencyStore, idempotencyTtlMs,
   isIdempotentOp, scopeKey, sha256Hex, type IdempotencyRecord,
@@ -340,7 +341,7 @@ export async function executeDetailed(
       delete args[IDEMPOTENCY_KEY_FIELD];
       const preview = await withDeadline(previewOf(op, args, callCtx), deadlineMs);
       if (!preview.success) return finish("handler", preview);
-      const confirmation = op.requiresConfirmation ? await mintFor(op.name, args, actor) : undefined;
+      const confirmation = op.requiresConfirmation ? await mintFor(op, args, actor, preview.data.summary, meta.channel) : undefined;
       return finish("handler", { success: true, data: { dryRun: true, preview: preview.data, ...(confirmation && { confirmation }) } });
     }
 
@@ -504,8 +505,29 @@ async function bindingFor(operation: string, args: Record<string, unknown>, acto
   };
 }
 
-async function mintFor(operation: string, args: Record<string, unknown>, actor: Actor) {
-  return mintConfirmationToken(await bindingFor(operation, args, actor));
+/** A token for one call, and for a site-approved write (3.6.0) its approval
+ *  record and page. A person on this site (the UI, the in-page agent's dialog)
+ *  needs no page: they are already here. */
+async function mintFor(op: AnyOp, args: Record<string, unknown>, actor: Actor, summary: string, channel?: Channel) {
+  return mintWithBinding(op, await bindingFor(op.name, args, actor), actor, summary, channel);
+}
+
+/** The next step for a write the user approves on the site (3.6.0). */
+const SITE_HINT = "Give the user confirmation.approvalUrl and the summary. Once they say they approved it there, re-call with the same arguments plus confirmationToken: confirmation.token.";
+
+function needsSite(op: AnyOp, channel: Channel | undefined): boolean {
+  return op.approval === "site" && channel !== "ui" && channel !== "webmcp";
+}
+
+async function mintWithBinding(op: AnyOp, binding: ConfirmationBinding, actor: Actor, summary: string, channel?: Channel):
+  Promise<{ token: string; expiresAt: string; approvalUrl?: string }> {
+  if (!needsSite(op, channel)) return mintConfirmationToken(binding);
+  const minted = await mintConfirmationToken(binding, siteConfirmationTtlMs());
+  const rec = await approvalsPort().create({
+    token: minted.token, expiresAt: minted.expiresAt, userId: actor.userId, clientId: binding.clientId,
+    ...(actor.agent?.name && { clientName: actor.agent.name }), operation: op.name, summary,
+  });
+  return { ...minted, approvalUrl: rec.path };
 }
 
 /** The op's own preview, or a generic one naming the arguments. */
@@ -541,9 +563,38 @@ async function confirmationGate(
   deadlineMs: number
 ): Promise<Gate> {
   const binding = await bindingFor(op.name, data, actor);
-
+  const site = needsSite(op, meta.channel);
   const elicited = meta.elicitation;
-  for (const t of elicited?.tokens ?? []) {
+  const denied = (): Gate => ({ approved: false, result: fail("CONFIRMATION_DENIED", `The user declined: nothing was done (${op.name}).`) });
+
+  // 3.6.0: a token the user was sent to approve on this server's page. Its
+  // record decides: approved runs once, declined ends it, pending asks again
+  // with the same token and page.
+  const bySite = async (t: string): Promise<Gate | null> => {
+    const rec = await approvalsPort().forToken(t);
+    if (!rec) return null;
+    if (rec.status === "declined") return denied();
+    if (rec.status === "approved") {
+      return (await redeemConfirmationToken(t, binding)) === "ok" ? { approved: true, approvedBy: "user-site" } : null;
+    }
+    return pendingOnSite(t, rec);
+  };
+  const pendingOnSite = async (t: string, rec: ApprovalRecord): Promise<Gate> => {
+    const preview = await withDeadline(previewOf(op, data, ctx), deadlineMs);
+    if (!preview.success) return { approved: false, result: preview };
+    const confirmation: ConfirmationInfo = { preview: preview.data, token: t, expiresAt: rec.expiresAt, approvalUrl: rec.path };
+    return { approved: false, result: fail("CONFIRMATION_REQUIRED", `Not approved on the site yet. Ask the user to open the approval page and approve: ${preview.data.summary}`, { confirmation, hint: SITE_HINT }) };
+  };
+
+  for (const t of elicited?.siteTokens ?? []) {
+    if ((await checkConfirmationToken(t, binding)) !== "ok") continue;
+    if (elicited!.siteAccepted === false) return denied();
+    const decided = await bySite(t);
+    if (decided) return decided;
+  }
+
+  // A site-approved write takes no answer given through the client.
+  for (const t of site ? [] : elicited?.tokens ?? []) {
     if (elicited!.approved) {
       if ((await redeemConfirmationToken(t, binding)) === "ok") return { approved: true, approvedBy: "user-elicitation" };
     } else if ((await checkConfirmationToken(t, binding)) === "ok") {
@@ -554,9 +605,19 @@ async function confirmationGate(
   const ask = async (code: "CONFIRMATION_REQUIRED" | "CONFIRMATION_STALE", why: string): Promise<Gate> => {
     const preview = await withDeadline(previewOf(op, data, ctx), deadlineMs);
     if (!preview.success) return { approved: false, result: preview };
-    const confirmation: ConfirmationInfo = { preview: preview.data, ...(await mintConfirmationToken(binding)) };
-    return { approved: false, result: fail(code, `${why} ${preview.data.summary}`, { confirmation }) };
+    const confirmation: ConfirmationInfo = { preview: preview.data, ...(await mintWithBinding(op, binding, actor, preview.data.summary, meta.channel)) };
+    const where = confirmation.approvalUrl ? " The user approves it on the site, at approvalUrl; then send the confirmationToken." : "";
+    return { approved: false, result: fail(code, `${why} ${preview.data.summary}${where}`, { confirmation, ...(confirmation.approvalUrl && { hint: SITE_HINT }) }) };
   };
+
+  if (typeof presentedToken === "string" && site) {
+    const check = await checkConfirmationToken(presentedToken, binding);
+    if (check === "ok") {
+      const decided = await bySite(presentedToken);
+      if (decided) return decided;
+      return ask("CONFIRMATION_STALE", "This write needs the user's approval on the site, and this token has none. Nothing was done. Needs approval:");
+    }
+  }
 
   if (typeof presentedToken === "string") {
     const check = await redeemConfirmationToken(presentedToken, binding);
@@ -572,7 +633,8 @@ async function confirmationGate(
 
   if (data.confirm === true) {
     if (actor.type === "human") return { approved: true, approvedBy: "human" };
-    if (!confirmationTokenRequired()) return { approved: true, approvedBy: "asserted" };
+    // A site-approved write is never approved by the agent's say-so.
+    if (!confirmationTokenRequired() && !site) return { approved: true, approvedBy: "asserted" };
     return ask("CONFIRMATION_REQUIRED", "This server requires a confirmationToken; confirm: true alone is not accepted. Needs approval:");
   }
   return ask("CONFIRMATION_REQUIRED", "Nothing was done yet. Needs the user's approval:");

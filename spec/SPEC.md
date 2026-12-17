@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 3.5.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.6.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
@@ -119,7 +119,15 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 - **9.2.1a** An agent's approval MUST be the `confirmationToken` from that answer, or the user's answer to an elicitation (9.2.4). A bare `confirm: true` from an agent MUST be refused with `CONFIRMATION_REQUIRED` (≥ 3.0.0), unless the server is configured to accept it; a server that accepts it MUST audit the approval as asserted by the agent. A person approving in the server's own UI is not affected.
 - **9.2.2** The token MUST approve exactly one call: this caller, this operation, these arguments, once, before `expiresAt`. A token that doesn't match MUST be `CONFIRMATION_STALE`, with a new preview and token.
 - **9.2.3** The preview MUST be computed without writing. If the action is impossible, that failure MUST be the answer instead of a confirmation.
-- **9.2.4** Where the MCP client declares `elicitation`, the server MAY ask the user itself; a refusal MUST be `CONFIRMATION_DENIED`.
+- **9.2.4** Where the MCP client declares `elicitation`, the server MAY ask the user itself; a refusal MUST be `CONFIRMATION_DENIED`. It MUST use only the modes the client declared: `form` and `url`, where an empty `elicitation` object means form only (≥ 3.6.0). **Check:** `confirm.modes`
+- **9.2.5** (≥ 3.6.0) A `requiresConfirmation` operation MUST say who approves an agent's call, as `approval` in `describe_tool` and `getCapabilities`: `"client"` (the default) or `"site"`. A `"site"` write MUST run for an agent only after the signed-in user approved it on the server's own page:
+  - its `CONFIRMATION_REQUIRED` and dry-run `confirmation` MUST carry `approvalUrl`, a URL that names the approval by a random id and nothing about the user;
+  - its token, and an answer to a form elicitation, MUST NOT run it until that approval is recorded; until then the answer MUST be `CONFIRMATION_REQUIRED` again, with the same token and `approvalUrl`; a decline on the page MUST be `CONFIRMATION_DENIED`; an agent's `confirm: true` MUST NOT run it, whatever the server's configuration;
+  - the page MUST show the preview, MUST let only the user the approval was made for decide (MCP elicitation, "Phishing"), once, before it expires, and MUST take the decision only from its own origin;
+  - where the client declares `url` mode, the server SHOULD send the page as a URL elicitation, and a retried call MAY wait a short time for the decision;
+  - the approval MUST be audited as `approvedBy: "user-site"`. A person in the server's own UI approves as before (9.2.1a).
+
+  **Check:** `confirm.modes` (needs `--site-op`)
 
 ### 9.3 `dryRun` (≥ 2.6.0)
 - **9.3.1** Every server-side write MUST accept `dryRun: true`: the same checks as a real call, then only the preview, returning `{ dryRun: true, preview, confirmation? }`. Nothing is written and no idempotency key is claimed. **Check:** `write.dry-run` (needs `--write-op`)
@@ -136,7 +144,8 @@ An operation can name fields the server asks for when a caller doesn't know them
 - **9.4.3** A field that is present but invalid, and a missing field the operation doesn't ask for, MUST still be `INVALID_INPUT` (8.4).
 - **9.4.4** Working out `options` MAY run other operations; they MUST run as the caller, with the same checks (6.7). When that fails (no free time that day), the failure MUST be the answer instead.
 - **9.4.5** A call with `known` plus an answer for each field in `ask` MUST behave as any call with those arguments: it runs, or answers `INPUT_REQUIRED` for the next round.
-- **9.4.6** Where the MCP client declares `elicitation`, the server MAY ask the user itself, one form per round, and continue the call with the answers; a refusal MUST be `INPUT_DECLINED`. Inside an `invoke` batch, an item's `INPUT_REQUIRED` MUST be returned as is.
+- **9.4.6** Where the MCP client declares `elicitation` with form mode, the server MAY ask the user itself, one form per round, and continue the call with the answers; a refusal MUST be `INPUT_DECLINED`. Inside an `invoke` batch, an item's `INPUT_REQUIRED` MUST be returned as is.
+- **9.4.7** (≥ 3.6.0) An `ask` item MAY carry `default`, a suggested answer to offer pre-filled; the caller may send another.
 
 ## 10. Lists and output options
 
@@ -239,3 +248,4 @@ A server that offers Events MAY offer push delivery (`events/stream`), as in the
 | `input.gather` | 9.4.2 | `--gather-op`, an operation that lists `asks` |
 | `events.webhook` | 13.4.1, 13.4.3, 13.4.4 | `--webhook-event`, `--webhook-op` (a write that emits it); the kit runs a receiver on `--webhook-port`, which the server must be allowed to reach |
 | `events.push` | 13.5.1, 13.5.2 | runs by default; `--push-op` (a write that emits the event) also checks a delivery |
+| `confirm.modes` | 9.2.4, 9.2.5 | runs by default (no form to a URL-only client); `--site-op`, `--site-args` (a write with `approval: "site"`) also check its token waits for the site |

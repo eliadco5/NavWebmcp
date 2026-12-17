@@ -18,6 +18,7 @@ import { FORMAT_HEADER, TEXT_FORMATS, type TextFormat } from "./protocol.js";
 import { UNTRUSTED_HEADER, untrustedModeFrom, wrapUntrusted, wrappedShape, type UntrustedMode } from "./untrusted.js";
 import { creditCost } from "./credits-cost.js";
 import { isIdempotentOp } from "./ports/idempotency.js";
+import { approvalsPort } from "./ports/approvals.js";
 import { logCall } from "./ports/call-log.js";
 import { auditRecorder } from "./ports/audit.js";
 import { telemetryObserver } from "./ports/telemetry.js";
@@ -223,34 +224,105 @@ interface ToolCallContext {
 // and bound to the caller, the operation and the arguments, so an echoed state
 // can't approve anything else.
 
-/** The key of our one elicitation in inputRequests / inputResponses. */
+/** The key of the confirmation form in inputRequests / inputResponses. */
 export const ELICIT_KEY = "navwebmcp_confirm";
+/** 3.6.0: the keys of the site approvals (URL elicitations), one per write: _0, _1, … */
+export const SITE_ELICIT_PREFIX = "navwebmcp_approve_";
 
-const ELICIT_SCHEMA = {
+/** The "Are you sure?" form: one box to tick. */
+const confirmSchema = (label: string) => ({
   type: "object" as const,
   properties: {
-    approve: { type: "boolean" as const, title: "Approve", description: "Approve this action" },
+    approve: { type: "boolean" as const, title: label, description: "Tick to go ahead; leave it unticked to stop" },
   },
   required: ["approve"],
-};
+});
 
-/** The user's answer carried by a retried call, if any. */
+/** The elicitation modes a client declared (MCP 2025-11-25 and later). An empty
+ *  `elicitation` object means form only; a client that lists only `url` must
+ *  never be sent a form. */
+export function elicitationModes(caps: unknown): { form: boolean; url: boolean } {
+  const e = (caps as { elicitation?: unknown } | undefined)?.elicitation;
+  if (!e || typeof e !== "object") return { form: false, url: false };
+  const o = e as Record<string, unknown>;
+  const form = o.form !== undefined && o.form !== null;
+  const url = o.url !== undefined && o.url !== null;
+  return form || url ? { form, url } : { form: true, url: false };
+}
+
+const cleanTokens = (x: unknown): string[] =>
+  Array.isArray(x) ? x.filter((t): t is string => typeof t === "string" && t.length <= 1024).slice(0, 50) : [];
+
+/** The user's answer carried by a retried call, if any: the form's (tokens it
+ *  approves) and, 3.6.0, whether they agreed to open each site approval. */
 function elicitationAnswer(mcpReq: ToolCallContext["mcpReq"]): CallMeta["elicitation"] | undefined {
   let raw: unknown;
   try { raw = mcpReq?.requestState?.(); } catch { return undefined; }
   if (typeof raw !== "string" || raw.length > 64_000) return undefined;
-  let tokens: string[];
-  try {
-    const state = JSON.parse(raw) as { v?: unknown; tokens?: unknown };
-    if (state?.v !== 1 || !Array.isArray(state.tokens)) return undefined;
-    tokens = state.tokens.filter((t): t is string => typeof t === "string" && t.length <= 1024).slice(0, 50);
-  } catch {
-    return undefined;
+  let state: { v?: unknown; tokens?: unknown; form?: unknown; site?: unknown };
+  try { state = JSON.parse(raw); } catch { return undefined; }
+  if (state?.v === 1) {
+    const answer = inputResponse(mcpReq?.inputResponses, ELICIT_KEY);
+    if (answer.kind !== "elicit") return undefined;
+    return { approved: answer.action === "accept" && answer.content?.approve === true, tokens: cleanTokens(state.tokens) };
   }
-  const answer = inputResponse(mcpReq?.inputResponses, ELICIT_KEY);
-  if (answer.kind !== "elicit") return undefined;
-  return { approved: answer.action === "accept" && answer.content?.approve === true, tokens };
+  if (state?.v !== 3) return undefined;
+  const form = cleanTokens(state.form);
+  const site = cleanTokens(state.site);
+  let approved = false;
+  if (form.length) {
+    const answer = inputResponse(mcpReq?.inputResponses, ELICIT_KEY);
+    if (answer.kind !== "elicit") return undefined;
+    approved = answer.action === "accept" && answer.content?.approve === true;
+  }
+  let siteAccepted = true;
+  for (let i = 0; i < site.length; i++) {
+    const answer = inputResponse(mcpReq?.inputResponses, SITE_ELICIT_PREFIX + i);
+    if (answer.kind !== "elicit") return undefined;
+    if (answer.action !== "accept") siteAccepted = false;
+  }
+  return { approved, tokens: form, siteTokens: site, siteAccepted };
 }
+
+/** How long a retried call waits for the user to decide on the site
+ *  (CONFIRMATION_SITE_WAIT_MS, default 20 s; Vercel allows 60). */
+function siteWaitMs(): number {
+  const n = Number(typeof process !== "undefined" ? process.env?.CONFIRMATION_SITE_WAIT_MS : undefined);
+  return Number.isFinite(n) && n >= 0 ? n : 20_000;
+}
+
+/** Wait, bounded, while a site approval is still pending: a client retries as
+ *  soon as the user agreed to open the page, before they have decided there. */
+async function waitForSite(tokens: readonly string[]): Promise<void> {
+  const until = Date.now() + siteWaitMs();
+  for (;;) {
+    const recs = await Promise.all(tokens.map((t) => approvalsPort().forToken(t)));
+    if (recs.every((r) => !r || r.status !== "pending") || Date.now() >= until) return;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+/** An approval page's path made absolute with the site's origin, for the client. */
+function absoluteUrl(p: string): string {
+  const origin = getMcpContext()?.siteOrigin ?? (typeof process !== "undefined" ? process.env?.APP_BASE_URL : undefined);
+  return origin && p.startsWith("/") ? origin.replace(/\/$/, "") + p : p;
+}
+
+/** Every approvalUrl a result carries, made absolute: an error's, a dry run's, a batch item's. */
+function absolutizeApprovals(result: Result<unknown>): void {
+  const fix = (c: ConfirmationInfo | undefined) => { if (c?.approvalUrl) c.approvalUrl = absoluteUrl(c.approvalUrl); };
+  if (!result.success) return fix(result.error.confirmation);
+  const data = result.data as { confirmation?: ConfirmationInfo; results?: unknown } | undefined;
+  fix(data?.confirmation);
+  if (Array.isArray(data?.results)) {
+    for (const r of data.results as (Result<unknown> | undefined)[]) {
+      if (r && !r.success) fix(r.error?.confirmation);
+      else if (r?.success) fix((r.data as { confirmation?: ConfirmationInfo } | undefined)?.confirmation);
+    }
+  }
+}
+
+const hostOf = (u: string) => { try { return new URL(u).host; } catch { return "this server's site"; } };
 
 /** The approvals a result asks for: its own, or those of an invoke batch's
  *  items. Undefined when nothing asks, or when re-running the call would
@@ -273,16 +345,53 @@ function pendingConfirmations(op: AnyOp, input: Record<string, unknown>, result:
   return asks.length > 0 ? asks : undefined;
 }
 
-function elicitationRequest(asks: ConfirmationInfo[]) {
-  const lines = asks.map((a) => `• ${a.preview.summary}`).join("\n");
+/** Ask the user to approve, in the way the client supports (3.6.0):
+ *  - a write approved through the client (cancel, delete): an "Are you sure?" form;
+ *    on a client that only opens URLs, its approval page instead;
+ *  - a write approved on the site (money, access): its approval page, by URL.
+ *  Undefined when the client can't do what's needed: the call then answers
+ *  CONFIRMATION_REQUIRED (with approvalUrl where there is one) for the agent. */
+async function confirmationElicitation(
+  asks: ConfirmationInfo[], modes: { form: boolean; url: boolean },
+  who: { userId: string; clientId: string; clientName?: string }, title: string | undefined
+) {
+  const site = asks.filter((a) => a.approvalUrl);
+  const client = asks.filter((a) => !a.approvalUrl);
+  // URL mode needs an absolute https (or local) URL; without the site's origin, the token flow.
+  if ((site.length || (client.length && !modes.form)) && !/^https?:\/\//.test(absoluteUrl("/"))) return undefined;
+  if (site.length && !modes.url) return undefined;
+  const useForm = client.length > 0 && modes.form;
+  if (client.length && !useForm && !modes.url) return undefined;
+  const viaSite = [...site];
+  if (client.length && !useForm) {
+    for (const a of client) {
+      const rec = await approvalsPort().create({
+        token: a.token, expiresAt: a.expiresAt, userId: who.userId, clientId: who.clientId,
+        ...(who.clientName && { clientName: who.clientName }),
+        operation: String((a.preview.data as { operation?: unknown } | undefined)?.operation ?? title ?? ""), summary: a.preview.summary,
+      });
+      viaSite.push({ ...a, approvalUrl: rec.path });
+    }
+  }
+  const inputRequests: Record<string, ReturnType<typeof inputRequired.elicit>> = {};
+  if (useForm) {
+    const one = client.length === 1;
+    const message = one
+      ? `Are you sure? ${client[0].preview.summary} This can't be undone.`
+      : `Are you sure? An agent wants to do this on your behalf:\n${client.map((a) => `• ${a.preview.summary}`).join("\n")}\nThis can't be undone.`;
+    inputRequests[ELICIT_KEY] = inputRequired.elicit({
+      mode: "form", message, requestedSchema: confirmSchema(one && title ? `Yes, ${title.toLowerCase()}` : "Yes, go ahead"),
+    } as never);
+  }
+  viaSite.forEach((a, i) => {
+    const url = absoluteUrl(a.approvalUrl!);
+    inputRequests[SITE_ELICIT_PREFIX + i] = inputRequired.elicitUrl({
+      url, message: `Approve on ${hostOf(url)}: ${a.preview.summary} Open the page, check it and approve or decline there, then come back here.`,
+    });
+  });
   return inputRequired({
-    inputRequests: {
-      [ELICIT_KEY]: inputRequired.elicit({
-        message: `An agent wants to do this on your behalf:\n${lines}\nApprove?`,
-        requestedSchema: ELICIT_SCHEMA,
-      }),
-    },
-    requestState: JSON.stringify({ v: 1, tokens: asks.map((a) => a.token) }),
+    inputRequests,
+    requestState: JSON.stringify({ v: 3, form: useForm ? client.map((a) => a.token) : [], site: viaSite.map((a) => a.token) }),
   });
 }
 
@@ -299,7 +408,7 @@ function elicitationRequest(asks: ConfirmationInfo[]) {
 /** The key of the input form in inputRequests / inputResponses. */
 export const INPUT_ELICIT_KEY = "navwebmcp_input";
 
-type FormType = "string" | "number" | "integer" | "boolean";
+type FormType = "string" | "number" | "integer" | "boolean" | "array";
 const FORM_TYPES: ReadonlySet<string> = new Set(["string", "number", "integer", "boolean"]);
 
 /** Where an operation's own arguments are in a tool call: invoke({ name, args })
@@ -319,24 +428,39 @@ function withArgs(op: AnyOp, input: Record<string, unknown>, args: Record<string
 
 /** The form for an INPUT_REQUIRED, or undefined when a question can't be one
  *  form field (an object, a list), so the agent asks instead. */
-function inputForm(request: InputRequest): { schema: { type: "object"; properties: Record<string, unknown>; required: string[] }; types: Record<string, FormType> } | undefined {
+export function inputForm(request: InputRequest): { schema: { type: "object"; properties: Record<string, unknown>; required: string[] }; types: Record<string, FormType> } | undefined {
   const properties: Record<string, unknown> = {};
   const types: Record<string, FormType> = {};
   for (const a of request.ask) {
     const type = a.schema.type;
+    const description = typeof a.schema.description === "string" ? a.schema.description : undefined;
+    // 3.6.0: a suggested answer, pre-filled.
+    const dflt = a.default !== undefined ? { default: a.default } : {};
+    // 3.6.0: a list with choices is a multi-select.
+    if (type === "array" && a.options?.length) {
+      types[a.field] = "array";
+      const s = a.schema as { minItems?: number; maxItems?: number };
+      properties[a.field] = {
+        type: "array", title: a.prompt, ...(description && { description }),
+        items: { anyOf: a.options.map((o) => ({ const: String(o.value), title: o.label })) },
+        ...(s.minItems !== undefined && { minItems: s.minItems }), ...(s.maxItems !== undefined && { maxItems: s.maxItems }),
+      };
+      continue;
+    }
     if (typeof type !== "string" || !FORM_TYPES.has(type)) return undefined;
     types[a.field] = type as FormType;
-    const description = typeof a.schema.description === "string" ? a.schema.description : undefined;
     if (a.options?.length) {
-      properties[a.field] = { type: "string", title: a.prompt, oneOf: a.options.map((o) => ({ const: String(o.value), title: o.label })) };
+      properties[a.field] = { type: "string", title: a.prompt, oneOf: a.options.map((o) => ({ const: String(o.value), title: o.label })), ...(a.default !== undefined && { default: String(a.default) }) };
     } else if (type === "string") {
-      const s = a.schema as { minLength?: number; maxLength?: number };
-      properties[a.field] = { type, title: a.prompt, ...(description && { description }), ...(s.minLength !== undefined && { minLength: s.minLength }), ...(s.maxLength !== undefined && { maxLength: s.maxLength }) };
+      const s = a.schema as { minLength?: number; maxLength?: number; format?: string; pattern?: string };
+      // A YYYY-MM-DD field (IsoDate) is a date picker.
+      const date = s.format === "date" || s.pattern === "^\\d{4}-\\d{2}-\\d{2}$";
+      properties[a.field] = { type, title: a.prompt, ...(description && { description }), ...(date && { format: "date" }), ...(s.minLength !== undefined && { minLength: s.minLength }), ...(s.maxLength !== undefined && { maxLength: s.maxLength }), ...dflt };
     } else if (type === "boolean") {
-      properties[a.field] = { type, title: a.prompt, ...(description && { description }) };
+      properties[a.field] = { type, title: a.prompt, ...(description && { description }), ...dflt };
     } else {
       const n = a.schema as { minimum?: number; maximum?: number };
-      properties[a.field] = { type, title: a.prompt, ...(description && { description }), ...(n.minimum !== undefined && { minimum: n.minimum }), ...(n.maximum !== undefined && { maximum: n.maximum }) };
+      properties[a.field] = { type, title: a.prompt, ...(description && { description }), ...(n.minimum !== undefined && { minimum: n.minimum }), ...(n.maximum !== undefined && { maximum: n.maximum }), ...dflt };
     }
   }
   return { schema: { type: "object", properties, required: request.ask.map((a) => a.field) }, types };
@@ -357,9 +481,10 @@ function inputElicitation(p: NonNullable<ReturnType<typeof pendingInput>>) {
   return inputRequired({
     inputRequests: {
       [INPUT_ELICIT_KEY]: inputRequired.elicit({
+        mode: "form",
         message: `To ${p.title.toLowerCase()}, an agent needs a few details from you:\n${questions}`,
         requestedSchema: p.form.schema as never,
-      }),
+      } as never),
     },
     requestState: JSON.stringify({ v: 2, kind: "input", known: p.request.known, types: p.form.types }),
   });
@@ -504,6 +629,8 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
       const scope = authInfo?.extra?.scope as TokenScope | undefined;
       const principal = authInfo?.extra?.principal as Principal | undefined;
       const elicitation = elicitationAnswer(sdkCtx?.mcpReq);
+      // 3.6.0: the user agreed to open the approval page; give them a moment to decide there.
+      if (elicitation?.siteTokens?.length && elicitation.siteAccepted) await waitForSite(elicitation.siteTokens);
       const meta: CallMeta = {
         ...mcpRequestMeta(sdkCtx?.http?.req?.headers),
         creditRequest: creditRequestOf(reqMeta),
@@ -569,13 +696,21 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
         input,
         { userId, role, token: bearerToken, ...(scope && { scope }), ...(principal && { principal }), actor, meta }
       );
+      absolutizeApprovals(result);
       // A client that can elicit gets the approval question asked of its user
-      // directly, instead of a CONFIRMATION_REQUIRED for the model to relay.
-      if (server.server?.getClientCapabilities?.()?.elicitation) {
+      // directly, instead of a CONFIRMATION_REQUIRED for the model to relay:
+      // by form or by URL, as the write and the client allow (3.6.0).
+      const modes = elicitationModes(server.server?.getClientCapabilities?.());
+      if (modes.form || modes.url) {
         const asks = pendingConfirmations(op, input, result);
-        if (asks) return elicitationRequest(asks) as never;
+        if (asks) {
+          const target = targetOf(op, input);
+          const title = target ? getOpByName().get(target.name)?.title : undefined;
+          const question = await confirmationElicitation(asks, modes, { userId, clientId, ...(client?.name && { clientName: client.name }) }, title);
+          if (question) return question as never;
+        }
         // 3.3.0: the details it needs, asked of the user as one form.
-        const need = pendingInput(op, input, result);
+        const need = modes.form ? pendingInput(op, input, result) : undefined;
         if (need) return inputElicitation(need) as never;
       }
       const hinted = Boolean(result.credits?.hint);

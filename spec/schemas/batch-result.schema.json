@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:3.5.0:batch-result",
+  "$id": "urn:navwebmcp:spec:3.6.0:batch-result",
   "title": "NavWebMcp batch Result (invoke with calls)",
   "type": "object",
   "properties": {
@@ -158,6 +158,10 @@
                       },
                       "expiresAt": {
                         "type": "string"
+                      },
+                      "approvalUrl": {
+                        "type": "string",
+                        "description": "3.6.0: a write the user must approve on this server's page: give them this link; the token runs the write once they have"
                       }
                     },
                     "required": [
@@ -219,6 +223,14 @@
                                 "additionalProperties": false
                               },
                               "description": "The values the server offers; the answer is one of them"
+                            },
+                            "default": {
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean"
+                              ],
+                              "description": "3.6.0: a suggested answer, to offer pre-filled"
                             }
                           },
                           "required": [

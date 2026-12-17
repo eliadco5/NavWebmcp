@@ -22,6 +22,9 @@ export interface AskSpec {
    *  through `makeDispatch(ctx)`, with the caller's role, scope and audit. A
    *  failure (no free time that day, say) is returned to the caller as is. */
   options?: (known: Record<string, unknown>, ctx: OperationContext) => Promise<Result<InputOption[]>>;
+  /** A suggested answer (3.6.0), shown pre-filled in a form: the caller's own
+   *  name, say. Undefined for none. */
+  suggest?: (known: Record<string, unknown>, ctx: OperationContext) => Promise<string | number | boolean | undefined> | string | number | boolean | undefined;
 }
 
 /** Fields the server may ask for, by input field name, in the order to ask them. */
@@ -91,7 +94,8 @@ export async function gatherInput(
       if (!r.success) return r;
       options = r.data;
     }
-    ask.push({ field, prompt: spec.prompt, schema: fieldSchema(schema), ...(options && { options }) });
+    const suggested = spec.suggest ? await spec.suggest(known, ctx) : undefined;
+    ask.push({ field, prompt: spec.prompt, schema: fieldSchema(schema), ...(options && { options }), ...(suggested !== undefined && { default: suggested }) });
   }
   const questions = ask.map((a) => a.prompt).join(" ");
   return fail("INPUT_REQUIRED", `${op.title} needs more details before it runs. ${questions}`.trim(), {

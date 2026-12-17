@@ -47,6 +47,7 @@ function describeOne(name: string, access: Access, examples?: Record<string, Exa
     name: op.name, title: op.title, description: op.description,
     permission: op.permission, roles: op.roles, module: op.module,
     requiresConfirmation: op.requiresConfirmation ?? false,
+    ...(op.requiresConfirmation && { approval: op.approval ?? "client" }),
     parallelSafe: op.parallelSafe ?? (op.permission === "read"),
     ...(isIdempotentOp(op) && { idempotent: true as const }),
     ...(op.askInfo && { asks: Object.keys(op.askInfo.fields) }),

@@ -100,8 +100,9 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 3.x A2-1 | 3.1.1 | Shipped (PR #50) | Zod 4 everywhere | One Zod in the app and the SDKs; unblocks the Apps SDK |
 | 3.x A2-2 | 3.2.0 | Shipped (PR #51) | The full MCP Apps SDK, views built from the site's components | Views look like the site, and get fullscreen, links, follow-up messages and streaming input |
 | 3.x A3 | 3.3.0 | Shipped (PR #58) | The server asks for what's missing (`INPUT_REQUIRED`, elicitation forms) | A client calls `book` without knowing the free times; the server asks the user and offers them |
+| 3.x A4 | 3.6.0 | This PR | Elicitation in both modes: "Are you sure?" forms, approval on the site (URL mode) | Money and access changes need the person's own approval on our site, which no client or model can fake |
 | 3.x B1 | 3.4.0 | Shipped (PR #59) | Events by webhook | ChatGPT (webhook only) can receive our events |
-| 3.x B2 | 3.5.0 | This PR | Events by push (`events/stream`) | OpenCode (push only) can receive our events |
+| 3.x B2 | 3.5.0 | Shipped (PR #60) | Events by push (`events/stream`) | OpenCode (push only) can receive our events |
 | 3.x C | 3.x | | OAuth Client Credentials | Background services connect without a person signing in |
 | 3.x D | 3.x | | Tasks: long-running calls | Work longer than the 15-second deadline, and approvals that wait |
 | Later | — | | Code mode, second implementation, real-LLM benchmark | Proof the protocol carries the claim |
@@ -964,6 +965,27 @@ doesn't know the free times has to find them first (`explore`, `describe_tool`,
   check and worker; differs in error codes and in its `events/list` (registered before
   ours, so ours wins).
 - Not checked: ChatGPT itself (needs a public deployment).
+
+### 3.x A4: Elicitation in both modes (3.6.0)
+
+MCP elicitation has a form mode and a URL mode (2025-11-25; `client/elicitation` in
+2026-07-28). Form mode was used for confirmations (2.6.0) and missing input (3.3.0). An
+answer given through the client can be faked by the client or the model acting for it;
+an approval the signed-in person gives on our own page can't.
+
+**As built**
+- `approval: "client" | "site"` on confirmed writes. Cancel and delete: `client`, an "Are
+  you sure?" form. Money and access: `site`.
+- `site` writes record an approval (`@navwebmcp/server` `installApprovals`; Redis in the
+  app, `lib/approvals/store.ts`) and give its page, `/approve/<id>`. URL-mode clients are
+  sent there by URL elicitation, and the retried call waits up to 20 s; others get
+  `approvalUrl` in `CONFIRMATION_REQUIRED`. The token runs the write only once approved.
+- The page (`app/approve/[id]`) and `POST /api/approvals/<id>`: the same user, once, in
+  time, same origin; audited.
+- Modes read from the client (`{}` = form only; a URL-only client never gets a form).
+  Forms: `mode: "form"`, date pickers, `default` on asks (`book` offers the user's name),
+  multi-select.
+- Not checked: a real host's URL consent UI.
 
 ### 3.x B2: Events push (`events/stream`, 3.5.0)
 

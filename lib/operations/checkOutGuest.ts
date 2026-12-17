@@ -32,6 +32,8 @@ export const checkOutGuest = defineOperation({
     "Destructive: call without confirm first to get a preview and a confirmationToken.",
   permission: "write",
   requiresConfirmation: true,
+  // 3.6.0: money moves only after the user approves on this site.
+  approval: "site",
   roles: ["support", "admin"],
   module: "frontoffice.checkout",
   tags: ["checkout", "close", "table", "bill", "leave", "pay"],

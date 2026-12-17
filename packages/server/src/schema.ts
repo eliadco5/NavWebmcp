@@ -104,6 +104,7 @@ export const ErrorSchema = z.object({
     preview: z.object({ summary: z.string(), data: z.record(z.string(), z.unknown()).optional() }),
     token: z.string(),
     expiresAt: z.string(),
+    approvalUrl: z.string().optional().describe("3.6.0: a write the user must approve on this server's page: give them this link; the token runs the write once they have"),
   }).optional().describe("CONFIRMATION_REQUIRED / CONFIRMATION_STALE: what it would do, and the token that approves it"),
   input: z.object({
     known: z.record(z.string(), z.unknown()).describe("The arguments the server already has"),
@@ -116,6 +117,7 @@ export const ErrorSchema = z.object({
         label: z.string(),
         description: z.string().optional(),
       })).optional().describe("The values the server offers; the answer is one of them"),
+      default: z.union([z.string(), z.number(), z.boolean()]).optional().describe("3.6.0: a suggested answer, to offer pre-filled"),
     })).describe("The fields to ask the user for now, in one go"),
     later: z.array(z.string()).describe("Fields the next round asks for, once these are answered"),
   }).optional().describe("INPUT_REQUIRED (>= 3.3.0): what the server has, what it needs now, and what comes next"),

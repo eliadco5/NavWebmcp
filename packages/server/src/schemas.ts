@@ -54,6 +54,7 @@ export const CapabilityToolSchema = () => z.object({
   permission: PermissionSchema,
   roles: z.array(RoleSchema()),
   requiresConfirmation: z.boolean(),
+  approval: z.enum(["client", "site"]).optional().describe("On a write that requires confirmation: client = the user approves through you (a form, a confirmationToken); site = only on this server's approval page (approvalUrl)"),
   idempotent: z.literal(true).optional().describe("Present on writes that accept idempotencyKey: retrying with the same key never writes twice"),
   credits: z.number().describe(CREDIT_COST_DESCRIPTION),
 });
@@ -67,6 +68,7 @@ export const DescribedToolSchema = () => z.object({
   roles: z.array(RoleSchema()).optional(),
   module: z.string().optional(),
   requiresConfirmation: z.boolean().optional(),
+  approval: z.enum(["client", "site"]).optional().describe("On a write that requires confirmation: client = the user approves through you (a form, a confirmationToken); site = only on this server's approval page (approvalUrl)"),
   parallelSafe: z.boolean().optional(),
   idempotent: z.literal(true).optional().describe("Present on writes that accept idempotencyKey: retrying with the same key never writes twice"),
   credits: z.number().optional().describe(CREDIT_COST_DESCRIPTION),
