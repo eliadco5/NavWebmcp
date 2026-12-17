@@ -30,7 +30,7 @@ instead of inventing our own versions of them.
 | [Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview) (`io.modelcontextprotocol/skills`, SEP-2640) | Spec final; the TypeScript SDK 2.4 ships it (`@modelcontextprotocol/server/ext/skills`); host support still being built | Day 7, serves `skills/navwebmcp-agent` |
 | Token binding to the client ([#1932](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1932), now "DPoP Profile for MCP"), agent identity for cloud agents ([#1933](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1933), now "Workload Identity Federation") | Open SEPs, not merged (re-checked 2026-11-29) | Both are about OAuth access tokens; they land with Day 8b's authorization server. Day 8 binds each token to its agent client (`cid`) |
 | Enterprise-Managed Authorization (`io.modelcontextprotocol/enterprise-managed-authorization`) | Stable | Day 8b, option C |
-| `mcp-handler` 2.4: `experimental_registerMcpEvents`, `experimental_validateMcpEventDelivery` (noticed 2026-11-30) | Experimental | Could replace our custom `events/*` handlers (Day 7) once stable; check at 3.x B |
+| `mcp-handler` 2.4: `experimental_registerMcpEvents`, `experimental_validateMcpEventDelivery` (noticed 2026-11-30) | Experimental | Checked at 3.x B1 (behind `EVENTS_WEBHOOK_CONTROL=experimental`): it works on our store and worker, but still answers an earlier draft's error codes (`-32015`, `-32011`), and its `events/list` lists webhook only. Ours stays the default |
 | [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) (`io.modelcontextprotocol/ui`) | Stable (spec 2026-01-26); hosts: Claude, Claude Desktop, VS Code GitHub Copilot, Microsoft 365 Copilot, Goose, Postman, MCPJam, Archestra.AI | 3.x A |
 | [OAuth Client Credentials](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials) (`io.modelcontextprotocol/oauth-client-credentials`) | Stable (spec 2026-07-28); the TypeScript SDK client ships `ClientCredentialsProvider` and `PrivateKeyJwtProvider` | 3.x C, on Day 8b's authorization server |
 | [Tasks](https://modelcontextprotocol.io/extensions/tasks/overview) (`io.modelcontextprotocol/tasks`) | Extension (`ext-tasks`); no host support listed yet | 3.x D |
@@ -99,8 +99,9 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 3.x A | 3.1.0 | Shipped (PR #48) | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
 | 3.x A2-1 | 3.1.1 | Shipped (PR #50) | Zod 4 everywhere | One Zod in the app and the SDKs; unblocks the Apps SDK |
 | 3.x A2-2 | 3.2.0 | Shipped (PR #51) | The full MCP Apps SDK, views built from the site's components | Views look like the site, and get fullscreen, links, follow-up messages and streaming input |
-| 3.x A3 | 3.3.0 | This PR | The server asks for what's missing (`INPUT_REQUIRED`, elicitation forms) | A client calls `book` without knowing the free times; the server asks the user and offers them |
-| 3.x B | 3.x | | Events: push and webhook delivery | Hosts that don't poll (ChatGPT, OpenCode) receive our events |
+| 3.x A3 | 3.3.0 | Shipped (PR #58) | The server asks for what's missing (`INPUT_REQUIRED`, elicitation forms) | A client calls `book` without knowing the free times; the server asks the user and offers them |
+| 3.x B1 | 3.4.0 | This PR | Events by webhook | ChatGPT (webhook only) can receive our events |
+| 3.x B2 | 3.5.0 | | Events by push (`events/stream`) | OpenCode (push only) can receive our events |
 | 3.x C | 3.x | | OAuth Client Credentials | Background services connect without a person signing in |
 | 3.x D | 3.x | | Tasks: long-running calls | Work longer than the 15-second deadline, and approvals that wait |
 | Later | — | | Code mode, second implementation, real-LLM benchmark | Proof the protocol carries the claim |
@@ -939,7 +940,36 @@ doesn't know the free times has to find them first (`explore`, `describe_tool`,
 **Later:** `seatGuest` and `hostVipGuest`; a non-binding suggested value for a field
 (the caller's own name for `name`), which forms can show as a default.
 
-### 3.x B: Events push and webhook delivery
+### 3.x B1: Events by webhook (3.4.0)
+
+**Decided (2026-12-17):**
+- Webhooks first (3.4.0), push next (3.5.0), as two PRs.
+- No new vendor: the event log is the queue; the deployment is on Vercel Hobby, so retries
+  are driven by requests, with a daily Cron as the sweep.
+- Our own control handlers; the store and endpoint check follow `mcp-handler`'s
+  experimental interfaces, and a switch runs its helper instead, on the same contract tests.
+
+**As built in 3.4.0 (this PR):**
+- `lib/events/webhooks/`: `store.ts` (one record per subscription, Redis or memory,
+  secrets sealed with AES-GCM, `prepare`/`upsert`/`remove` fenced like the helper's
+  contract), `verify.ts` (the challenge, cached a day per user and URL), `sign.ts`
+  (Standard Webhooks; the reference vector is a test), `deliver.ts` (the drain: read the log
+  past the watermark, re-authorise, POST, back off, the safe watermark, a lease per
+  subscription), `handlers.ts`, `experimental.ts`.
+- `lib/net/guarded-fetch.ts`: the check runs in the connection's own DNS lookup, so the
+  socket uses the address that was checked. OAuth client metadata uses it too now.
+- Triggers: after an event is appended, on every MCP request (`drainDue(3)`), and the daily
+  Cron. `listWebhookSubscriptions` for admins.
+- The experimental helper, compared on the contract suite: works on our store, endpoint
+  check and worker; differs in error codes and in its `events/list` (registered before
+  ours, so ours wins).
+- Not checked: ChatGPT itself (needs a public deployment).
+
+### 3.x B2: Events push (`events/stream`, 3.5.0)
+
+The design below covers push; the webhook part of it shipped as B1.
+
+### 3.x B: Events push and webhook delivery (original design)
 
 **Today:** poll only (`events/poll`, 2.9.0); `events/stream` and `events/subscribe`
 answer `-32601`, and no listed host polls.
@@ -1037,8 +1067,9 @@ extension blocks as before; cancel, TTL expiry, and a restarted instance still s
 10. **3.x order:** planned A (MCP Apps, the only one Claude's hosts support), then A2 (Zod 4
     and the full Apps SDK), then B (events that ChatGPT and OpenCode can receive), then C,
     then D. Change it?
-11. **Webhook delivery queue (3.x B):** which queue on Vercel (Vercel Queues, a Redis list
-    drained by a cron, an external service)?
+11. **Webhook delivery queue (3.x B):** answered (2026-12-17). No queue product: the event
+    log in Redis is the queue. The first attempt runs after the write (`after` /
+    `waitUntil`), retries on later requests, and a daily Vercel Cron (Hobby) sweeps the rest.
 12. **npm scope and registry:** for now, neither: workspace only, and other developers get
     `npm pack` tarballs. Still open for later: `@navwebmcp/*` on the public npm registry, or
     private (GitHub Packages)?

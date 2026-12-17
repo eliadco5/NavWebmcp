@@ -33,14 +33,14 @@ afterEach(() => {
 })
 
 describe('events/list', () => {
-  it('lists the event types a role may subscribe to, each with poll delivery and both schemas', async () => {
+  it('lists the event types a role may subscribe to, each with poll and webhook delivery (3.4.0) and both schemas', async () => {
     const { listEventTypes } = await setup()
     const names = (role: 'customer' | 'support' | 'admin') => listEventTypes(role).map((t) => t.name)
     expect(names('customer')).toEqual(['reservation.created', 'reservation.cancelled'])
     expect(names('support')).toEqual(['reservation.created', 'reservation.cancelled', 'table.status_changed', 'task.assigned'])
     expect(names('admin')).toEqual(names('support'))
     for (const t of listEventTypes('admin')) {
-      expect(t.delivery).toEqual(['poll'])
+      expect(t.delivery).toEqual(['poll', 'webhook'])
       expect((t.inputSchema as { type: string }).type).toBe('object')
       expect((t.inputSchema as { additionalProperties: boolean }).additionalProperties).toBe(false)
       expect((t.payloadSchema as { type: string }).type).toBe('object')

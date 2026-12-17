@@ -458,9 +458,10 @@ Since 3.0.0 this is the default on MCP; a connection that sends `?untrusted=plai
 
 The server offers the MCP [Events](https://modelcontextprotocol.io/extensions/events/overview)
 extension (`io.modelcontextprotocol/events`, advertised in `server/discover`), so an agent
-can wait for something to happen without re-reading a list. Delivery is by polling only:
-it keeps no state per client, which suits a stateless serverless endpoint. `events/stream`
-and `events/subscribe` answer `-32601`.
+can wait for something to happen without re-reading a list. Two delivery modes: **poll**
+(`events/poll`, below), which keeps no state per client, and since 3.4.0 **webhook**
+(`events/subscribe`, see *Webhooks* below), for hosts that can't poll. `events/stream`
+(push) answers `-32601` for now.
 
 | Event | Who may subscribe | Arguments (all optional) | Payload |
 |---|---|---|---|
@@ -502,6 +503,40 @@ events/poll { name: "table.status_changed", arguments: { aspect: "occupancy" }, 
 - **Errors** are the extension's JSON-RPC codes: `-32602` bad params, arguments or cursor;
   `-32023` unknown event type; `-32024` the role may not subscribe; `-32020` an `Mcp-Name`
   header that doesn't match `params.name` (checked when sent).
+
+**Webhooks (≥ 3.4.0).** For a host that can't poll, the server POSTs events to a callback
+URL instead (MCP Events webhook delivery, SEP-3415):
+
+```js
+events/subscribe { name: "reservation.created", arguments: {},
+                   delivery: { mode: "webhook", url: "https://hooks.example.com/mcp", secret: "whsec_…" },
+                   cursor: null, ttlMs: 3600000 }
+// → { id: "sub_…", refreshBefore: "…", cursor: "e1.…", truncated: false }
+// POST https://hooks.example.com/mcp
+//   webhook-id, webhook-timestamp, webhook-signature (Standard Webhooks), X-MCP-Subscription-Id: sub_…
+//   { eventId, name, timestamp, data, cursor }
+events/unsubscribe { name: "reservation.created", arguments: {}, delivery: { url: "https://hooks.example.com/mcp" } }
+```
+
+- **Subscribing:** the URL must be `https` and public, and the secret is the client's own
+  (`whsec_` + 24–64 random bytes); the server never makes one. Before the first delivery
+  to a URL, the server POSTs a signed `{ "type": "verification", "challenge" }`, and the
+  endpoint must echo `challenge` in a 2xx body. Otherwise the subscribe fails with
+  `-32027` and `data.reason` (`challenge_failed`, `http_5xx`, `timeout`, …). The
+  subscription key is (user, URL, event, arguments); subscribing again with the same key
+  renews the TTL (1 minute to 24 hours, 1 hour by default) and may rotate the secret.
+  At most 10 per user (`EVENTS_MAX_WEBHOOKS`).
+- **Delivery:** at least once, best-effort order, retried per event (5 attempts within 15
+  minutes; `410` and `413` stop it). Every body's `cursor` is safe to persist: subscribe
+  again with it to replay. Drop duplicates by `webhook-id`, and by `eventId` within a
+  subscription.
+- **Who receives what:** the same RBAC as polling, checked again before every delivery. A
+  revoked agent, or a role that no longer allows the type, gets a signed
+  `{ "type": "terminated", "error": … }` and the subscription ends.
+- **On Vercel:** deliveries run right after the write that caused them, retries on later
+  requests, and a daily Cron (`/api/cron/webhooks`, `CRON_SECRET`) sweeps the rest.
+- **For admins:** `listWebhookSubscriptions` shows each subscription and its delivery
+  health.
 
 ## 6c. The agent skill over MCP (≥ 2.9.0)
 
@@ -758,6 +793,7 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 3.1.0 | MCP Apps: views for availability and booking, reservations and reports, and `show_dashboard`, on hosts that declare `io.modelcontextprotocol/ui` |
 | 3.1.1 | Zod 4 inside (no schema change); `INVALID_INPUT` messages use Zod 4's wording, "Required" for a missing field |
 | 3.2.0 | MCP Apps on the official SDK: the views in React (Preact compat) with the site's components; `review_action` and its approval view; full screen, links to the site, follow-up messages and a placeholder while the call is written |
+| 3.4.0 | Events by webhook: `events/subscribe` and `events/unsubscribe`, endpoint verification, Standard Webhooks signing, retries from the event log, re-authorisation at every delivery, SSRF checks at connect time; `listWebhookSubscriptions` for admins |
 | 3.3.0 | The server asks for what's missing: `asks` on an operation, `INPUT_REQUIRED` with the questions and choices, a form per round over MCP elicitation, `INPUT_DECLINED`; `book` asks and offers the free times |
 
 ## 10. WebMCP standard and polyfill

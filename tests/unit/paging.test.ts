@@ -17,6 +17,7 @@ const PAGED = [
   'listAllReservations', 'listReservations', 'listFrontDeskReservations', 'listPayments', 'listCommunications',
   'listInspections', 'listShiftNotes', 'listBugReports', 'searchTasks', 'searchGuests', 'searchAvailability',
   'getMyTasks', 'getTodaySchedule', 'getEntityHistory', 'listUserSessions', 'listAgentClients', 'getCreditLedgers',
+  'listWebhookSubscriptions',
 ]
 
 async function setup() {
@@ -48,7 +49,7 @@ async function allPages(execute: any, name: string, args: Record<string, unknown
 }
 
 describe('which operations page', () => {
-  it('the 17 list operations, and only those', async () => {
+  it('the 18 list operations, and only those', async () => {
     const { registry } = await setup()
     expect(registry.filter((o: any) => o.listInfo).map((o: any) => o.name).sort()).toEqual([...PAGED].sort())
   })

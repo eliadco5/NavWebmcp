@@ -21,6 +21,8 @@ import "@/lib/idempotency";
 import "@/lib/confirmation";
 // ...and the event log and the hooks that write to it (lib/events/port.ts).
 import "@/lib/events";
+// ...and the admin view of webhook subscriptions (3.4.0).
+import "@/lib/events/webhooks/install";
 import type { Actor } from "@navwebmcp/server";
 import { fail, type CreditInfo } from "@navwebmcp/server";
 import { AGENT_HEADER, CHANNEL_HEADER, CREDIT_HEADERS } from "@/lib/constants";

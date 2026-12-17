@@ -30,6 +30,7 @@ export const EVENTS_ERRORS = {
   Forbidden: -32024,
   ResourceExhausted: -32025,
   Unsupported: -32026,
+  CallbackEndpointError: -32027,
 } as const;
 
 export class EventsError extends Error {
@@ -78,7 +79,8 @@ function descriptor(t: EventType): Record<string, unknown> {
     d = {
       name: t.name,
       description: t.description,
-      delivery: ["poll"],
+      // Webhook delivery (3.4.0): events/subscribe, lib/events/webhooks/.
+      delivery: ["poll", "webhook"],
       inputSchema: jsonSchema(t.args, true),
       payloadSchema: jsonSchema(t.payload, false),
     };
@@ -96,7 +98,7 @@ export function listEventTypes(access: Access): Record<string, unknown>[] {
 
 const VERSION = "e1";
 
-interface CursorBody {
+export interface CursorBody {
   n: string; // event type
   u: string; // user
   c: string; // agent client
@@ -124,9 +126,9 @@ function equalStrings(a: string, b: string): boolean {
   return diff === 0;
 }
 
-const argsHash = async (args: Record<string, unknown>) => (await sha256Hex(canonicalArgs(args))).slice(0, 32);
+export const argsHash = async (args: Record<string, unknown>) => (await sha256Hex(canonicalArgs(args))).slice(0, 32);
 
-async function mintCursor(body: CursorBody): Promise<string> {
+export async function mintCursor(body: CursorBody): Promise<string> {
   const encoded = b64url(JSON.stringify(body));
   // The "e1." prefix is signed too, so a confirmation token or a list cursor
   // (same key) can never pass for an events cursor.
@@ -137,7 +139,7 @@ function badCursor(message: string): EventsError {
   return new EventsError(EVENTS_ERRORS.InvalidParams, message, { field: "cursor", hint: "Poll with cursor: null to start from now." });
 }
 
-async function openCursor(cursor: string, bind: Omit<CursorBody, "p" | "t">): Promise<CursorBody> {
+export async function openCursor(cursor: string, bind: Omit<CursorBody, "p" | "t">): Promise<CursorBody> {
   const parts = cursor.split(".");
   let body: CursorBody | undefined;
   if (parts.length === 3 && parts[0] === VERSION) {
@@ -200,7 +202,7 @@ export function checkSubscription(name: string, args: unknown, viewer: Viewer): 
 }
 
 /** Whether `viewer` may see this occurrence: role at delivery, then ownership. */
-function visible(type: EventType, viewer: Viewer, owner: string | undefined): boolean {
+export function visible(type: EventType, viewer: Viewer, owner: string | undefined): boolean {
   if (!roleSatisfies(viewer.role, type.roles)) return false;
   if (!inScope(type, viewer)) return false;
   if (type.ownerScoped && !roleSatisfies(viewer.role, ["support"])) return owner !== undefined && owner === viewer.userId;

@@ -1,0 +1,356 @@
+// Webhook subscriptions (NavWebMcp 3.4.0, MCP Events webhook delivery). Server-only.
+//
+// One record per subscription, keyed by its derived id. The record is also the
+// delivery state: `scanPos` is how far the event log has been read for it, and
+// `pending` holds the events read but not yet acknowledged, so the log itself is
+// the queue (lib/events/index.ts keeps it 3 days in Redis).
+//
+// The methods follow mcp-handler's ExperimentalMcpSubscriptionStore contract
+// (prepare / upsert / remove with a fencing token), so the same store backs our
+// own events/subscribe handlers and, behind EVENTS_WEBHOOK_CONTROL=experimental,
+// mcp-handler's experimental_registerMcpEvents.
+//
+// With REDIS_URL every instance shares the records; without it, a per-process
+// map (single instance, tests). Secrets are encrypted at rest (AES-256-GCM).
+import crypto from "node:crypto";
+import { getRedis } from "@/lib/shared-state/redis";
+import { canonicalArgs, type LogPosition, type TokenScope } from "@navwebmcp/server";
+import type { Role } from "@/lib/auth";
+
+/** What identifies a subscription (the spec's subscription key) plus its derived id. */
+export interface SubscriptionKey {
+  id: string;
+  principal: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  url: string;
+}
+
+/** Who subscribed, for re-authorising every delivery without a token. */
+export interface SubscriberInfo {
+  userId: string;
+  role: Role;
+  clientId: string;
+  sid?: string;
+  scope?: TokenScope;
+}
+
+export interface PendingDelivery {
+  pos: LogPosition;
+  eventId: string;
+  /** Standard Webhooks message id: one per (event, subscription), kept across retries. */
+  webhookId: string;
+  attempts: number;
+  firstAt: number;
+  nextAt: number;
+}
+
+export type WebhookFailure = "connection_refused" | "timeout" | "tls_error" | "http_4xx" | "http_5xx" | "challenge_failed";
+
+export interface DeliveryStatus {
+  active: boolean;
+  lastDeliveryAt?: string;
+  lastError: WebhookFailure | null;
+  failedSince?: string;
+}
+
+export interface WebhookRecord extends SubscriptionKey {
+  subscriber: SubscriberInfo;
+  /** Encrypted whsec_ secret; `previous` signs too until `previousUntil` (rotation). */
+  secret: string;
+  previous?: string;
+  previousUntil?: number;
+  /** Grant expiry, ms since epoch. */
+  refreshBefore: number;
+  createdAt: number;
+  /** The event log has been read for this subscription up to here. */
+  scanPos: LogPosition;
+  /** ...and seen whole up to this time (for truncation, as poll cursors). */
+  scanT: number;
+  pending: PendingDelivery[];
+  status: DeliveryStatus;
+  /** A gap the client hasn't been told about yet (a `gap` envelope is due). */
+  gapPending?: boolean;
+}
+
+/** The subscription's derived id: a truncated SHA-256 over the canonical key. */
+export function subscriptionId(principal: string, url: string, name: string, args: Record<string, unknown>): string {
+  const canonical = canonicalArgs({ principal, url, name, arguments: args });
+  return `sub_${crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 16)}`;
+}
+
+// ── Secrets at rest ──────────────────────────────────────────────────────────
+
+function atRestKey(): Buffer {
+  const material = process.env.EVENTS_WEBHOOK_KEY ?? process.env.AUTH_SECRET ?? "agentbridge-demo-insecure-webhook-key";
+  return crypto.createHash("sha256").update(`navwebmcp:webhook-secrets:${material}`).digest();
+}
+
+export function sealSecret(plain: string): string {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv("aes-256-gcm", atRestKey(), iv);
+  const enc = Buffer.concat([c.update(plain, "utf8"), c.final()]);
+  return `s1.${iv.toString("base64url")}.${enc.toString("base64url")}.${c.getAuthTag().toString("base64url")}`;
+}
+
+export function openSecret(sealed: string): string {
+  const [v, iv, enc, tag] = sealed.split(".");
+  if (v !== "s1" || !iv || !enc || !tag) throw new Error("not a sealed secret");
+  const d = crypto.createDecipheriv("aes-256-gcm", atRestKey(), Buffer.from(iv, "base64url"));
+  d.setAuthTag(Buffer.from(tag, "base64url"));
+  return Buffer.concat([d.update(Buffer.from(enc, "base64url")), d.final()]).toString("utf8");
+}
+
+// ── Backends ─────────────────────────────────────────────────────────────────
+
+interface Backend {
+  get(id: string): Promise<WebhookRecord | null>;
+  put(rec: WebhookRecord): Promise<void>;
+  del(id: string): Promise<void>;
+  /** Ids subscribed to an event type. */
+  byType(name: string): Promise<string[]>;
+  /** Ids of a principal (for the per-principal limit). */
+  byPrincipal(principal: string): Promise<string[]>;
+  /** Ids with something due at or before `now`, earliest first. */
+  due(now: number, limit: number): Promise<string[]>;
+  setDue(id: string, at: number | null): Promise<void>;
+  /** A short exclusive lease; true when taken. */
+  lease(key: string, ms: number): Promise<string | null>;
+  release(key: string, token: string): Promise<void>;
+  /** The current reservation (fencing token) for a subscription, if any. */
+  reservation(id: string): Promise<string | null>;
+  reserve(id: string, token: string, ms: number): Promise<void>;
+  unreserve(id: string): Promise<void>;
+  /** Endpoint verification cache, per (principal, url). */
+  verified(principal: string, url: string): Promise<boolean>;
+  markVerified(principal: string, url: string, ms: number): Promise<void>;
+}
+
+const env = () => process.env.VERCEL_ENV ?? "dev";
+const k = (...parts: string[]) => `webmcp:wh:${env()}:${parts.join(":")}`;
+const urlKey = (principal: string, url: string) => crypto.createHash("sha256").update(`${principal}\n${url}`).digest("hex").slice(0, 32);
+
+interface MemoryState {
+  recs: Map<string, WebhookRecord>;
+  due: Map<string, number>;
+  leases: Map<string, { token: string; until: number }>;
+  reservations: Map<string, { token: string; until: number }>;
+  verified: Map<string, number>;
+}
+declare global {
+  // eslint-disable-next-line no-var
+  var __webhookMemory: MemoryState | undefined;
+}
+const mem = (): MemoryState => (globalThis.__webhookMemory ??= { recs: new Map(), due: new Map(), leases: new Map(), reservations: new Map(), verified: new Map() });
+
+/** For tests: forget every subscription held in memory. */
+export function resetMemoryWebhooks(): void {
+  globalThis.__webhookMemory = undefined;
+}
+
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+
+const memoryBackend: Backend = {
+  async get(id) { const r = mem().recs.get(id); return r ? clone(r) : null; },
+  async put(rec) { mem().recs.set(rec.id, clone(rec)); },
+  async del(id) { mem().recs.delete(id); mem().due.delete(id); },
+  async byType(name) { return [...mem().recs.values()].filter((r) => r.name === name).map((r) => r.id); },
+  async byPrincipal(p) { return [...mem().recs.values()].filter((r) => r.principal === p).map((r) => r.id); },
+  async due(now, limit) { return [...mem().due.entries()].filter(([, at]) => at <= now).sort((a, b) => a[1] - b[1]).slice(0, limit).map(([id]) => id); },
+  async setDue(id, at) { if (at === null) mem().due.delete(id); else mem().due.set(id, at); },
+  async lease(key, ms) {
+    const now = Date.now();
+    const cur = mem().leases.get(key);
+    if (cur && cur.until > now) return null;
+    const token = crypto.randomUUID();
+    mem().leases.set(key, { token, until: now + ms });
+    return token;
+  },
+  async release(key, token) { if (mem().leases.get(key)?.token === token) mem().leases.delete(key); },
+  async reservation(id) { const r = mem().reservations.get(id); return r && r.until > Date.now() ? r.token : null; },
+  async reserve(id, token, ms) { mem().reservations.set(id, { token, until: Date.now() + ms }); },
+  async unreserve(id) { mem().reservations.delete(id); },
+  async verified(p, url) { const at = mem().verified.get(urlKey(p, url)); return at !== undefined && at > Date.now(); },
+  async markVerified(p, url, ms) { mem().verified.set(urlKey(p, url), Date.now() + ms); },
+};
+
+type Redis = NonNullable<Awaited<ReturnType<typeof getRedis>>>;
+
+function redisBackend(r: Redis): Backend {
+  return {
+    async get(id) { const s = await r.get(k("sub", id)); return s ? (JSON.parse(s) as WebhookRecord) : null; },
+    async put(rec) {
+      // Kept a day past its grant, so a lapsed subscription's state can still be read; then Redis drops it.
+      const ttl = Math.max(60, Math.ceil((rec.refreshBefore - Date.now()) / 1000) + 86_400);
+      await r.multi()
+        .set(k("sub", rec.id), JSON.stringify(rec), { EX: ttl })
+        .sAdd(k("type", rec.name), rec.id)
+        .sAdd(k("principal", rec.principal), rec.id)
+        .exec();
+    },
+    async del(id) {
+      const s = await r.get(k("sub", id));
+      const rec = s ? (JSON.parse(s) as WebhookRecord) : null;
+      const m = r.multi().del(k("sub", id)).zRem(k("due"), id);
+      if (rec) m.sRem(k("type", rec.name), id).sRem(k("principal", rec.principal), id);
+      await m.exec();
+    },
+    async byType(name) {
+      const ids = await r.sMembers(k("type", name));
+      // Drop index entries whose record Redis already expired.
+      const alive = await Promise.all(ids.map(async (id) => ((await r.exists(k("sub", id))) ? id : (await r.sRem(k("type", name), id), null))));
+      return alive.filter((x): x is string => x !== null);
+    },
+    async byPrincipal(p) {
+      const ids = await r.sMembers(k("principal", p));
+      const alive = await Promise.all(ids.map(async (id) => ((await r.exists(k("sub", id))) ? id : (await r.sRem(k("principal", p), id), null))));
+      return alive.filter((x): x is string => x !== null);
+    },
+    async due(now, limit) { return r.zRangeByScore(k("due"), 0, now, { LIMIT: { offset: 0, count: limit } }); },
+    async setDue(id, at) { if (at === null) await r.zRem(k("due"), id); else await r.zAdd(k("due"), { score: at, value: id }); },
+    async lease(key, ms) { const token = crypto.randomUUID(); return (await r.set(k("lease", key), token, { NX: true, PX: ms })) === "OK" ? token : null; },
+    async release(key, token) {
+      await r.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end", { keys: [k("lease", key)], arguments: [token] });
+    },
+    async reservation(id) { return r.get(k("op", id)); },
+    async reserve(id, token, ms) { await r.set(k("op", id), token, { PX: ms }); },
+    async unreserve(id) { await r.del(k("op", id)); },
+    async verified(p, url) { return (await r.exists(k("verified", urlKey(p, url)))) === 1; },
+    async markVerified(p, url, ms) { await r.set(k("verified", urlKey(p, url)), "1", { PX: ms }); },
+  };
+}
+
+/** Redis when configured and up; else the per-process map. */
+export async function backend(): Promise<Backend> {
+  const r = await getRedis().catch(() => null);
+  return r ? redisBackend(r) : memoryBackend;
+}
+
+// ── The store (the experimental helper's contract) ───────────────────────────
+
+/** How long a reservation made by prepare() lasts: a subscribe call's lifetime. */
+const RESERVATION_MS = 30_000;
+/** How long one endpoint verification covers a (principal, url). */
+export const VERIFIED_MS = 24 * 60 * 60 * 1000;
+
+export class SubscriptionLimitError extends Error {
+  constructor(readonly max: number) {
+    super(`At most ${max} webhook subscriptions per principal.`);
+  }
+}
+export class StaleOperationError extends Error {
+  constructor() {
+    super("This subscribe attempt was superseded or the subscription was removed.");
+  }
+}
+
+export function maxSubscriptions(): number {
+  const n = Number(process.env.EVENTS_MAX_WEBHOOKS);
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 10;
+}
+
+/** Reserve a subscribe attempt, before any network work: returns its fencing
+ *  token, superseding older attempts for the key. Enforces the per-principal limit. */
+export async function prepare(key: SubscriptionKey): Promise<string> {
+  const b = await backend();
+  const existing = await b.get(key.id);
+  if (!existing) {
+    const mine = await b.byPrincipal(key.principal);
+    if (mine.length >= maxSubscriptions()) throw new SubscriptionLimitError(maxSubscriptions());
+  }
+  const token = `op_${crypto.randomUUID()}`;
+  await b.reserve(key.id, token, RESERVATION_MS);
+  return token;
+}
+
+export interface UpsertInput extends SubscriptionKey {
+  subscriber: SubscriberInfo;
+  secret: string;
+  refreshBefore: number;
+  /** Where delivery starts for a new or lapsed subscription. A live one keeps its position. */
+  start: { pos: LogPosition; t: number };
+}
+
+/** Persist the verified grant, if `operationId` is still the current reservation.
+ *  A live subscription keeps its delivery position (no rewind) and gets the new
+ *  secret, signing with the old one for a grace minute. */
+export async function upsert(input: UpsertInput, operationId: string): Promise<{ record: WebhookRecord; created: boolean }> {
+  const b = await backend();
+  if ((await b.reservation(input.id)) !== operationId) throw new StaleOperationError();
+  const now = Date.now();
+  const existing = await b.get(input.id);
+  const live = existing && existing.refreshBefore > now ? existing : null;
+  const sealed = sealSecret(input.secret);
+  let record: WebhookRecord;
+  if (live) {
+    const rotated = openSecret(live.secret) !== input.secret;
+    record = {
+      ...live,
+      subscriber: input.subscriber,
+      secret: sealed,
+      ...(rotated ? { previous: live.secret, previousUntil: now + 60_000 } : {}),
+      refreshBefore: input.refreshBefore,
+      status: { ...live.status, active: true },
+    };
+  } else {
+    record = {
+      id: input.id, principal: input.principal, name: input.name, arguments: input.arguments, url: input.url,
+      subscriber: input.subscriber, secret: sealed, refreshBefore: input.refreshBefore, createdAt: now,
+      scanPos: input.start.pos, scanT: input.start.t, pending: [], status: { active: true, lastError: null },
+    };
+  }
+  await b.put(record);
+  await b.unreserve(input.id);
+  // Something to deliver straight away (a replay) is picked up by the next drain.
+  await b.setDue(input.id, now);
+  return { record, created: !live };
+}
+
+/** Stop delivery and invalidate any pending attempt. True when a grant or a
+ *  reservation existed. A delayed upsert can't revive it: its reservation is gone. */
+export async function remove(id: string): Promise<boolean> {
+  const b = await backend();
+  const existed = (await b.get(id)) !== null || (await b.reservation(id)) !== null;
+  await b.unreserve(id);
+  await b.del(id);
+  return existed;
+}
+
+export async function getSubscription(id: string): Promise<WebhookRecord | null> {
+  return (await backend()).get(id);
+}
+
+// ── The admin view (listWebhookSubscriptions) ────────────────────────────────
+
+/** What an admin sees of a subscription: no secret, the URL without query or fragment. */
+export interface SubscriptionView {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  url: string;
+  userId: string;
+  clientId: string;
+  createdAt: string;
+  refreshBefore: string;
+  pending: number;
+  status: DeliveryStatus;
+}
+
+export async function listSubscriptions(names: readonly string[]): Promise<SubscriptionView[]> {
+  const b = await backend();
+  const ids = new Set<string>();
+  for (const n of names) for (const id of await b.byType(n)) ids.add(id);
+  const out: SubscriptionView[] = [];
+  for (const id of ids) {
+    const r = await b.get(id);
+    if (!r) continue;
+    const u = new URL(r.url);
+    out.push({
+      id: r.id, name: r.name, arguments: r.arguments, url: `${u.origin}${u.pathname}`,
+      userId: r.subscriber.userId, clientId: r.subscriber.clientId,
+      createdAt: new Date(r.createdAt).toISOString(), refreshBefore: new Date(r.refreshBefore).toISOString(),
+      pending: r.pending.filter((p) => !(p as { done?: boolean }).done).length, status: r.status,
+    });
+  }
+  return out.sort((a, b2) => a.createdAt.localeCompare(b2.createdAt));
+}

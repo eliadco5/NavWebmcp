@@ -23,6 +23,30 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.4.0
+
+Events by webhook, part B1 of the 3.x line, for hosts that don't poll (ChatGPT supports
+webhook delivery only). Additive: polling is unchanged.
+
+- **`events/subscribe` and `events/unsubscribe`** (MCP Events webhook delivery, SEP-3415):
+  the client gives an `https` callback URL and its own `whsec_` secret. The server
+  verifies the endpoint with a signed challenge first (`-32027` and `data.reason` when it
+  fails), grants a finite TTL (1 minute to 24 hours, 1 hour by default) that the client
+  renews by subscribing again, and returns the subscription `id`, `refreshBefore`, a
+  `cursor` and `truncated`. At most 10 per user (`EVENTS_MAX_WEBHOOKS`; `-32025`).
+- **Delivery:** every event an RBAC-allowed subscriber may see is POSTed, signed with
+  Standard Webhooks headers and `X-MCP-Subscription-Id`, as an `EventOccurrence` whose
+  `cursor` is a safe watermark. Each event is retried on its own (5 attempts within 15
+  minutes); `410` and `413` aren't retried. The subscriber is re-checked before every
+  attempt, and a revoked one gets a signed `terminated` envelope. The event log is the
+  queue: deliveries run right after the write, on later requests, and from a daily Cron.
+- **SSRF:** callback addresses are checked when connecting, on the very address used; no
+  redirects. The same guard now fetches OAuth client metadata documents.
+- **`events/list`** lists `delivery: ["poll", "webhook"]`.
+- **`listWebhookSubscriptions`** (admin): who receives events by webhook and how delivery
+  is going. The admin role's `capabilityHash` changes.
+- **Spec 3.4.0:** § 13.4; conformance check `events.webhook`.
+
 ## 3.3.0
 
 The server asks for what's missing, part A3 of the 3.x line. Additive: a call that

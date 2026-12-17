@@ -4,6 +4,8 @@ import { formatFromRequest, formatText, getMcpContext, registerMcpTools, setApps
 import { appOrigin } from "@/lib/access/signin";
 import { registerAppsResources, appsDeclared, isAppsHost, noteInitialize, APPS_EXTENSION_ID } from "@navwebmcp/server/mcp";
 import { registerEvents } from "@/lib/adapters/mcp-events";
+import { drainDue } from "@/lib/events/webhooks/deliver";
+import { inBackground } from "@/lib/events/webhooks/background";
 import { EMA_EXTENSION_ID, emaEnabled } from "@/lib/oauth/id-jag";
 import { attachSkills } from "@/lib/skills";
 import { scopesForRole } from "@/lib/auth";
@@ -127,6 +129,10 @@ async function gatedMcp(req: Request): Promise<Response> {
     key,
     "agent",
     async () => {
+      // 3.4.0: every MCP request also retries a few webhook deliveries that are due,
+      // after the response. On a host whose Cron runs once a day (Vercel Hobby),
+      // this is what keeps retries within the spec's 15-minute window.
+      inBackground(() => drainDue(3));
       const messages = await bodyMessages(req);
       // 3.1.0: does this client render MCP Apps views? (@navwebmcp/server/mcp)
       const apps = appsDeclared(messages);
