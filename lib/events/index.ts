@@ -10,6 +10,7 @@ import { getRedis } from "@/lib/shared-state/redis";
 import { EVENT_SOURCES } from "./sources";
 import { drainForTypes } from "./webhooks/deliver";
 import { inBackground } from "./webhooks/background";
+import { wakeStreams } from "./wake";
 import {
   eventsMaxPerType, eventsRetentionMs, installEvents, memoryEventLog,
   type EventLog, type LogEntry, type StoredEvent,
@@ -53,6 +54,8 @@ function warn(what: string, err: unknown) {
 export const serverEventLog: EventLog = {
   async append(event) {
     await appendToLog(event);
+    // 3.5.0: open push streams for this type on this instance read it now.
+    wakeStreams(event.name);
     // 3.4.0: the webhook subscriptions to this type get their first attempt now,
     // after the response (lib/events/webhooks/deliver.ts).
     inBackground(() => drainForTypes([event.name]));

@@ -77,8 +77,8 @@ describe('events over MCP', () => {
     await expect(rpc('events/poll', { name: 'task.assigned' })).rejects.toMatchObject({ code: -32024 })
     await expect(rpc('events/poll', { name: 'no.such' })).rejects.toMatchObject({ code: -32023 })
     await expect(rpc('events/poll', { name: 'reservation.created', arguments: { x: 1 } })).rejects.toMatchObject({ code: -32602 })
-    // Only poll delivery is offered.
-    await expect(rpc('events/stream', { name: 'reservation.created' })).rejects.toMatchObject({ code: -32601 })
+    // 3.5.0: events/stream exists now; a forbidden type is refused before any stream opens.
+    await expect(rpc('events/stream', { name: 'task.assigned' })).rejects.toMatchObject({ code: -32024 })
     // 3.4.0: events/subscribe exists now; without a delivery it is a bad request, not an unknown method.
     await expect(rpc('events/subscribe', { name: 'reservation.created' })).rejects.toMatchObject({ code: -32602 })
   })

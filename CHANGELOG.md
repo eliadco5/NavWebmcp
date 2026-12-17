@@ -23,6 +23,35 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.5.0
+
+Events by push, part B2 of the 3.x line, for hosts that only take a pushed stream
+(OpenCode). Additive: poll and webhook delivery are unchanged.
+
+- **`events/stream`** (MCP Events push delivery, SEP-3415): the client holds one request
+  open per subscription and gets `notifications/events/active` first (the start `cursor`,
+  `truncated`, the granted `heartbeatMs`: 5–30 s, 30 s by default), then
+  `notifications/events/event` per match, each with the cursor after it, and
+  `notifications/events/heartbeat` with a cursor whenever the stream has been quiet for
+  `heartbeatMs`. Every message carries the request id in
+  `_meta["io.modelcontextprotocol/subscriptionId"]`. Same log, filters, RBAC and cursors
+  as `events/poll`: a cursor from either mode resumes the other.
+- **Serverless:** the server ends a stream itself after 50 s (`EVENTS_STREAM_MAX_MS`) with
+  the empty final result; the client resumes with its last cursor. Events written on the
+  same instance arrive at once; from other instances within 5 s (`EVENTS_STREAM_POLL_MS`).
+- **Re-authorised while open** (every 5 s): a revoked agent client or session, or a role
+  or scope that no longer allows the type, ends the stream with
+  `notifications/events/terminated` (`-32024`, or `-32023` for a removed type).
+- **Bounds:** exempt from the request gate, as the spec requires; instead at most 5 open
+  streams per agent client per instance (`EVENTS_MAX_STREAMS`) and 200 per instance
+  (`-32025`, `data.limit: "streams"`). Charged once when it opens, like a poll; out of
+  credits is `-32025`, `data.limit: "credits"`. Not allowed in a JSON-RPC batch (`-32602`).
+- **Cancelling:** a 2026-07-28 client aborts the request. A 2025-era client sends
+  `notifications/cancelled` and keeps the request open: the stream stops when that
+  notification reaches the same instance, and otherwise at its 50 s close.
+- `events/list` gives each type `delivery: ["poll", "push", "webhook"]`.
+- **Spec:** § 13.5; conformance check `events.push` (37 checks), run by default.
+
 ## 3.4.0
 
 Events by webhook, part B1 of the 3.x line, for hosts that don't poll (ChatGPT supports

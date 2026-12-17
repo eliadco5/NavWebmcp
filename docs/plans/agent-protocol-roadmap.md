@@ -40,8 +40,8 @@ instead of inventing our own versions of them.
 **Client support** ([client matrix](https://modelcontextprotocol.io/extensions/client-matrix),
 re-checked 2026-11-30):
 - **Events:** no listed client polls. ChatGPT supports webhook delivery only and OpenCode
-  push only, so no listed host can use the poll-only delivery we ship today. That is the
-  main reason for 3.x B.
+  push only, so no listed host could use the poll-only delivery of 2.9.0. That was the
+  main reason for 3.x B: webhook shipped in 3.4.0, push in 3.5.0.
 - **Skills:** partial in ChatGPT (import), fast-agent and the MCP Inspector (which can
   verify a served skill). None in Claude (web, Desktop or Code).
 - **MCP Apps:** the one extension Claude's hosts support (the Apps overview lists Claude,
@@ -100,8 +100,8 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 3.x A2-1 | 3.1.1 | Shipped (PR #50) | Zod 4 everywhere | One Zod in the app and the SDKs; unblocks the Apps SDK |
 | 3.x A2-2 | 3.2.0 | Shipped (PR #51) | The full MCP Apps SDK, views built from the site's components | Views look like the site, and get fullscreen, links, follow-up messages and streaming input |
 | 3.x A3 | 3.3.0 | Shipped (PR #58) | The server asks for what's missing (`INPUT_REQUIRED`, elicitation forms) | A client calls `book` without knowing the free times; the server asks the user and offers them |
-| 3.x B1 | 3.4.0 | This PR | Events by webhook | ChatGPT (webhook only) can receive our events |
-| 3.x B2 | 3.5.0 | | Events by push (`events/stream`) | OpenCode (push only) can receive our events |
+| 3.x B1 | 3.4.0 | Shipped (PR #59) | Events by webhook | ChatGPT (webhook only) can receive our events |
+| 3.x B2 | 3.5.0 | This PR | Events by push (`events/stream`) | OpenCode (push only) can receive our events |
 | 3.x C | 3.x | | OAuth Client Credentials | Background services connect without a person signing in |
 | 3.x D | 3.x | | Tasks: long-running calls | Work longer than the 15-second deadline, and approvals that wait |
 | Later | — | | Code mode, second implementation, real-LLM benchmark | Proof the protocol carries the claim |
@@ -967,7 +967,26 @@ doesn't know the free times has to find them first (`explore`, `describe_tool`,
 
 ### 3.x B2: Events push (`events/stream`, 3.5.0)
 
-The design below covers push; the webhook part of it shipped as B1.
+**As built**
+- `events/stream` (`lib/events/stream.ts`): `active` first, then `event` notifications with
+  the cursor after each, and `heartbeat` with a cursor after `heartbeatMs` of quiet (5–30 s,
+  30 s by default). The same log, filters, RBAC and cursors as `events/poll`
+  (`readFrom` and `startPoint` in `lib/events/poll.ts`), so the two modes resume each other.
+- Checked with a spike first: the SDK's stateless handler streams `ctx.mcpReq.notify`
+  messages live on the POST's SSE response on both eras, and a client abort fires
+  `ctx.mcpReq.signal`.
+- Vercel: the server ends a stream after 50 s (`maxDuration` stays 60) and the client
+  resumes. Same-instance appends wake a stream at once (`lib/events/wake.ts`); other
+  instances' events are found by reading Redis every 5 s (chosen over 2 s to keep Redis
+  reads low).
+- Re-authorised every 5 s with the webhook worker's check, now shared
+  (`lib/events/access.ts`); `terminated` on revocation.
+- The route sends `events/stream` past the response gate and the shared-state lock, with
+  its own slots (5 per agent client per instance, 200 per instance). Charged once at open.
+- `mcp-handler`'s experimental helper has no push, so there is one control path.
+- Not checked: OpenCode itself.
+
+The design below is the original one for both parts; the webhook part shipped as B1.
 
 ### 3.x B: Events push and webhook delivery (original design)
 

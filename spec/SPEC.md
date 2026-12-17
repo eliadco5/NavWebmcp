@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 3.4.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.5.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
@@ -179,6 +179,15 @@ A server that offers Events MAY offer webhook delivery, as in the Events extensi
 - **13.4.7** A grant is always finite: `refreshBefore` is never `null` (between 1 minute and 24 hours; 1 hour by default).
 - **13.4.8** Each event is retried on its own with backoff, at most 5 attempts within 15 minutes; `410` and `413` are not retried. Delivery is at least once: receivers drop duplicates by `webhook-id`, and by `eventId` within a subscription.
 
+### 13.5 Events by push (optional feature, ≥ 3.5.0)
+A server that offers Events MAY offer push delivery (`events/stream`), as in the Events extension; these rules are the parts this protocol adds or pins down.
+- **13.5.1** `events/list` MUST list `"push"` in an event type's `delivery` exactly when `events/stream` accepts it. A subscription `events/poll` would refuse (role, token scope, arguments, cursor) MUST be refused the same way, as a JSON-RPC error before any notification. **Check:** `events.push`
+- **13.5.2** The first message on the stream MUST be `notifications/events/active` with `cursor`, `truncated` and the granted `heartbeatMs`; every `notifications/events/*` message MUST carry the request id in `_meta["io.modelcontextprotocol/subscriptionId"]`; the server MUST send `notifications/events/heartbeat` with a `cursor` whenever `heartbeatMs` passes without another message. **Check:** `events.push`
+- **13.5.3** A server MAY end a stream itself (a serverless function's time limit); it then SHOULD send the empty final result, and every cursor it sent MUST be safe to resume from. Clients resume with their last cursor. Push and poll cursors are interchangeable.
+- **13.5.4** The server MUST re-check the subscriber while the stream is open (agent client and authorising session not revoked, role and scope still allow the type, a customer only its own records), and MUST end a stream that fails with `notifications/events/terminated`.
+- **13.5.5** `events/stream` MUST be exempt from general caps on concurrent requests; a server MAY bound open streams on their own, answering `-32025` with `data.limit: "streams"`. It MUST be sent on its own, not in a JSON-RPC batch.
+- **13.5.6** The server MUST stop a stream when the client aborts the request. A server SHOULD also stop it on `notifications/cancelled` naming the request (2025-era clients cancel that way and leave the request open); a stateless server that receives it elsewhere MAY let the stream run to its own close.
+
 ### 13.3 MCP Apps (optional feature, ≥ 3.1.0)
 - **13.3.1** A client is an Apps host when it declares `io.modelcontextprotocol/ui` with `text/html;profile=mcp-app` among its `mimeTypes`: in a request's client capabilities (2026-07-28), or in `initialize` (2025-era clients; a stateless server SHOULD remember that per bearer token). Only Apps hosts MAY be given the tools below; every other client's `tools/list` MUST be unchanged.
 - **13.3.2** A tool whose result has a view MUST carry `_meta.ui.resourceUri`, a `ui://` URI the server serves through `resources/read` as `text/html;profile=mcp-app`. A tool only a view calls MUST carry `_meta.ui.visibility: ["app"]`.
@@ -229,3 +238,4 @@ A server that offers Events MAY offer webhook delivery, as in the Events extensi
 | `list.paging` | 10.1.2 | `--list-op` |
 | `input.gather` | 9.4.2 | `--gather-op`, an operation that lists `asks` |
 | `events.webhook` | 13.4.1, 13.4.3, 13.4.4 | `--webhook-event`, `--webhook-op` (a write that emits it); the kit runs a receiver on `--webhook-port`, which the server must be allowed to reach |
+| `events.push` | 13.5.1, 13.5.2 | runs by default; `--push-op` (a write that emits the event) also checks a delivery |

@@ -482,8 +482,8 @@ console.log("2.9.0: events, the skill over MCP, untrusted text, load_tools inlin
 
   const la = await ext(ca, "events/list");
   const lb = await ext(cb, "events/list");
-  check("events/list is role-scoped (customer 2, admin 4), poll and webhook delivery (3.4.0)",
-    la.events?.length === 2 && lb.events?.length === 4 && lb.events.every((e) => e.delivery?.join() === "poll,webhook" && e.inputSchema && e.payloadSchema), { a: la.events?.map((e) => e.name), b: lb.events?.map((e) => e.name) });
+  check("events/list is role-scoped (customer 2, admin 4), poll, push and webhook delivery (3.5.0)",
+    la.events?.length === 2 && lb.events?.length === 4 && lb.events.every((e) => e.delivery?.join() === "poll,push,webhook" && e.inputSchema && e.payloadSchema), { a: la.events?.map((e) => e.name), b: lb.events?.map((e) => e.name) });
 
   const startA = await ext(ca, "events/poll", { name: "reservation.created", arguments: {}, cursor: null });
   const startB = await ext(cb, "events/poll", { name: "reservation.created", arguments: {}, cursor: null });
@@ -530,7 +530,7 @@ console.log("2.9.0: events, the skill over MCP, untrusted text, load_tools inlin
   check("an unknown event type → -32023 NotFound", (await code(ext(cb, "events/poll", { name: "no.such" }))) === -32023);
   check("bad arguments → -32602", (await code(ext(cb, "events/poll", { name: "reservation.created", arguments: { colour: "red" } }))) === -32602);
   check("another caller's cursor → -32602", (await code(ext(cb, "events/poll", { name: "reservation.created", arguments: {}, cursor: pa.cursor }))) === -32602);
-  check("push isn't offered yet → -32601; events/subscribe exists (3.4.0): no delivery → -32602", (await code(ext(cb, "events/stream", { name: "reservation.created" }))) === -32601 && (await code(ext(cb, "events/subscribe", { name: "reservation.created" }))) === -32602);
+  check("events/stream exists (3.5.0): a forbidden type → -32024 before any stream; events/subscribe (3.4.0): no delivery → -32602", (await code(ext(ca, "events/stream", { name: "task.assigned" }))) === -32024 && (await code(ext(cb, "events/subscribe", { name: "reservation.created" }))) === -32602);
 
   // The agent skill, served by the server.
   const sk = await ext(ca, "skills/list");
@@ -701,20 +701,24 @@ check("audit log received the calls", Array.isArray(entries) && entries.length >
 
 console.log("2.14.0: the conformance kit against this server (spec/SPEC.md)");
 {
-  const { spawnSync } = await import("node:child_process");
+  // Asynchronously: a blocking spawnSync froze this script's event loop for the kit's
+  // whole run, and the next fetch reused a keep-alive socket the server had closed.
+  const { execFile } = await import("node:child_process");
+  const runKit = (args, env) => new Promise((resolve) => execFile(process.execPath, args, { env, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ status: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout, stderr })));
   const kc = await mcp(bob.token);
   const far = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
   const slot = (await kc.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: far, partySize: 2 } } })).structuredContent?.slots?.[0];
-  const kit = spawnSync(process.execPath, ["lib/conformance/cli.mjs", BASE, "--json", "--era", ERA,
+  const kit = await runKit(["lib/conformance/cli.mjs", BASE, "--json", "--era", ERA,
     "--write-op", "createReservation", "--write-args", JSON.stringify({ slotId: slot?.id, name: "Conformance", partySize: 2 }), "--allow-write",
     "--list-op", "listAllReservations", "--list-args", "{}",
     "--gather-op", "book", "--gather-args", JSON.stringify({ date: far, partySize: 2, name: "Conformance" }),
-    ...(process.env.E2E_WEBHOOKS === "1" ? ["--webhook-event", "reservation.created", "--webhook-op", "book", "--webhook-op-args", JSON.stringify({ date: far, time: "20:00", partySize: 2, name: "Conformance hook" }), "--webhook-port", "4101"] : [])], { env: { ...process.env, NAVWEBMCP_TOKEN: bob.token }, encoding: "utf8" });
+    "--push-event", "reservation.created", "--push-op", "book", "--push-op-args", JSON.stringify({ date: far, time: "14:00", partySize: 2, name: "Conformance push" }),
+    ...(process.env.E2E_WEBHOOKS === "1" ? ["--webhook-event", "reservation.created", "--webhook-op", "book", "--webhook-op-args", JSON.stringify({ date: far, time: "20:00", partySize: 2, name: "Conformance hook" }), "--webhook-port", "4101"] : [])], { ...process.env, NAVWEBMCP_TOKEN: bob.token });
   let report = null;
   try { report = JSON.parse(kit.stdout); } catch { /* reported below */ }
   check("the kit ran and exited 0", kit.status === 0 && report !== null, { status: kit.status, stderr: kit.stderr?.slice(0, 300) });
   const notPass = (report?.results ?? []).filter((r) => r.status !== "pass");
-  check(`every one of the ${report?.results?.length ?? "?"} checks passes, the opt-in write, paging, asking and webhook checks included`, report?.summary?.pass === report?.results?.length, notPass);
+  check(`every one of the ${report?.results?.length ?? "?"} checks passes, the opt-in write, paging, asking, push and webhook checks included`, report?.summary?.pass === report?.results?.length, notPass);
   const spec = await fetch(`${BASE}/spec/SPEC.md`);
   check("the server serves its spec at the path getCapabilities names", spec.status === 200 && (await spec.text()).includes(`**Version ${VERSION}.**`), spec.status);
 }
@@ -806,6 +810,116 @@ console.log("3.3.0: the server asks for what's missing");
     check("legacy era: no form; INPUT_REQUIRED for the agent instead", forms.length === 0 && r4.isError && text(r4).code === "INPUT_REQUIRED", { forms, r: r4.content });
   }
   await e.close();
+}
+
+console.log("3.5.0: events by push (events/stream)");
+{
+  const AnyR = (await import("zod")).z.object({}).passthrough();
+  const SUB = "io.modelcontextprotocol/subscriptionId";
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (cond, ms) => { const end = Date.now() + ms; while (!cond() && Date.now() < end) await sleep(50); return cond(); };
+  const listen = async () => {
+    const client = await mcp(alice.token);
+    const notes = [];
+    client.fallbackNotificationHandler = async (n) => { notes.push({ ...n, at: Date.now() }); };
+    const kind = (k) => notes.filter((n) => n.method === "notifications/events/" + k);
+    const open = (params, opts = {}) => client.request({ method: "events/stream", params: { name: "reservation.created", arguments: {}, ...params } }, AnyR, { timeout: 90_000, ...opts });
+    return { client, notes, kind, open };
+  };
+  const pc = await mcp(alice.token);
+  const today = text(await pc.callTool({ name: "getContext", arguments: {} })).today;
+  const bookOne = async (name) => {
+    for (let i = 5; i < 25; i++) {
+      const d = new Date(today + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + i);
+      const iso = d.toISOString().slice(0, 10);
+      for (const sl of (await pc.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: iso, partySize: 2 } } })).structuredContent?.slots ?? []) {
+        const b = await pc.callTool({ name: "invoke", arguments: { name: "book", args: { date: iso, time: sl.time, partySize: 2, name } } });
+        if (!b.isError) return b.structuredContent.reservation;
+      }
+    }
+    return null;
+  };
+
+  // The wire: a POST answered with an SSE stream whose first frame is active.
+  const ac0 = new AbortController();
+  const envelope = ERA === "modern"
+    ? { "io.modelcontextprotocol/protocolVersion": MODERN, "io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/events": {} } }, "io.modelcontextprotocol/clientInfo": { name: "e2e-raw", version: "1.0.0" } }
+    : undefined;
+  const raw = await fetch(BASE + "/api/mcp", {
+    method: "POST", signal: ac0.signal,
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: "Bearer " + alice.token,
+      "MCP-Protocol-Version": ERA === "modern" ? MODERN : "2025-11-25", "Mcp-Method": "events/stream", "Mcp-Name": "reservation.created" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 41, method: "events/stream", params: { name: "reservation.created", arguments: {}, cursor: null, ...(envelope && { _meta: envelope }) } }),
+  });
+  let firstFrame = null;
+  try {
+    const reader = raw.body.getReader();
+    let buf = "";
+    while (!firstFrame) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += new TextDecoder().decode(value);
+      const line = buf.split("\n").find((l) => l.startsWith("data:"));
+      if (line) firstFrame = JSON.parse(line.slice(5));
+    }
+  } catch { /* checked below */ }
+  ac0.abort();
+  check("on the wire: an SSE response whose first frame is notifications/events/active, tagged with the request id",
+    raw.status === 200 && /text\/event-stream/.test(raw.headers.get("content-type") ?? "") && firstFrame?.method === "notifications/events/active" && firstFrame.params?._meta?.[SUB] === 41 && typeof firstFrame.params.cursor === "string",
+    { status: raw.status, type: raw.headers.get("content-type"), firstFrame });
+
+  // Through the SDK client: open, book, receive; the server's own close; resume.
+  const L = await listen();
+  const opened = Date.now();
+  const first = L.open({ cursor: null, heartbeatMs: 5000 });
+  await until(() => L.kind("active").length > 0, 10_000);
+  const active = L.kind("active")[0];
+  check("active first: cursor, truncated false, the granted heartbeat (5 s)", L.notes[0]?.method === "notifications/events/active" && active?.params?.truncated === false && active.params.heartbeatMs === 5000 && typeof active.params.cursor === "string", L.notes[0]);
+  const r1 = await bookOne("E2E push 1");
+  const booked1 = Date.now();
+  await until(() => L.kind("event").length > 0, 10_000);
+  const e1 = L.kind("event")[0];
+  check("a booking on this instance arrives on the stream within 2 s, with a cursor and the subscription id",
+    e1?.params?.data?.reservationId === r1?.id && e1.at - booked1 < 2000 && typeof e1.params.cursor === "string" && e1.params._meta?.[SUB] === active.params._meta?.[SUB], e1 ? { ms: e1.at - booked1, p: e1.params } : "none");
+  const result = await first.catch((e) => ({ error: e?.code ?? String(e) }));
+  const held = Date.now() - opened;
+  check("the server closes the stream itself (after " + Math.round(held / 1000) + " s, under 60) with the final result", held < 60_000 && !result.error && result._meta?.[SUB] !== undefined, result);
+  check("heartbeats with a cursor in the quiet", L.kind("heartbeat").length > 0 && L.kind("heartbeat").every((h) => typeof h.params.cursor === "string"), L.kind("heartbeat").length);
+  const lastCursor = [...L.notes].reverse().find((n) => typeof n.params?.cursor === "string")?.params.cursor;
+  const r2 = await bookOne("E2E push 2");
+  L.notes.length = 0;
+  const ac1 = new AbortController();
+  const second = L.open({ cursor: lastCursor }, { signal: ac1.signal }).catch(() => null);
+  await until(() => L.kind("event").length > 0, 10_000);
+  await sleep(500);
+  const ids = L.kind("event").map((e) => e.params.data.reservationId);
+  check("resuming from the last cursor: the booking made while closed, and not the one already seen", ids.length === 1 && ids[0] === r2?.id, { ids, r1: r1?.id, r2: r2?.id });
+  ac1.abort();
+  await second;
+
+  // Five streams held open don't block the agent's other calls; a sixth is refused.
+  const held5 = await Promise.all([1, 2, 3, 4, 5].map(() => listen()));
+  const acs = held5.map(() => new AbortController());
+  const runs = held5.map((h, i) => h.open({ cursor: null }, { signal: acs[i].signal }).catch(() => null));
+  await until(() => held5.every((h) => h.kind("active").length > 0), 10_000);
+  const t0 = Date.now();
+  const callWhile = await pc.callTool({ name: "getContext", arguments: {} });
+  const callMs = Date.now() - t0;
+  check("while 5 streams are open, a tools/call from the same agent answers at once (" + callMs + " ms)", held5.every((h) => h.kind("active").length > 0) && !callWhile.isError && callMs < 2000, { callMs, active: held5.map((h) => h.kind("active").length), notes: held5.map((h) => h.notes.map((n) => n.method.split("/").pop())) });
+  const sixth = await L.open({ cursor: null }).then(() => "resolved", (e) => ({ code: e?.code, data: e?.data }));
+  check("a sixth stream from the same agent client → -32025, data.limit streams", sixth?.code === -32025 && sixth.data?.limit === "streams", sixth);
+  acs.forEach((a) => a.abort());
+  await Promise.all(runs);
+  await Promise.all(held5.map((h) => h.client.close()));
+  await L.client.close();
+  await pc.close();
+
+  const batch = await fetch(BASE + "/api/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: "Bearer " + alice.token },
+    body: JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "events/stream", params: { name: "reservation.created" } }, { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }]),
+  }).then((x) => x.json()).catch(() => null);
+  check("events/stream in a batch → -32602", Array.isArray(batch) && batch.find((m) => m.id === 1)?.error?.code === -32602, batch);
 }
 
 // 3.4.0: events by webhook. Needs the server started with
