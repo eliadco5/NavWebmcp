@@ -458,10 +458,10 @@ Since 3.0.0 this is the default on MCP; a connection that sends `?untrusted=plai
 
 The server offers the MCP [Events](https://modelcontextprotocol.io/extensions/events/overview)
 extension (`io.modelcontextprotocol/events`, advertised in `server/discover`), so an agent
-can wait for something to happen without re-reading a list. Two delivery modes: **poll**
-(`events/poll`, below), which keeps no state per client, and since 3.4.0 **webhook**
-(`events/subscribe`, see *Webhooks* below), for hosts that can't poll. `events/stream`
-(push) answers `-32601` for now.
+can wait for something to happen without re-reading a list. Three delivery modes: **poll**
+(`events/poll`, below), which keeps no state per client; since 3.4.0 **webhook**
+(`events/subscribe`, see *Webhooks* below), for hosts that can't poll; and since 3.5.0
+**push** (`events/stream`, see *Push* below), for hosts that hold a stream open.
 
 | Event | Who may subscribe | Arguments (all optional) | Payload |
 |---|---|---|---|
@@ -537,6 +537,36 @@ events/unsubscribe { name: "reservation.created", arguments: {}, delivery: { url
   requests, and a daily Cron (`/api/cron/webhooks`, `CRON_SECRET`) sweeps the rest.
 - **For admins:** `listWebhookSubscriptions` shows each subscription and its delivery
   health.
+
+**Push (≥ 3.5.0).** The client holds one request open per subscription, and the events
+arrive as notifications on its SSE response (MCP Events push delivery, SEP-3415):
+
+```js
+events/stream { name: "reservation.created", arguments: {}, cursor: null, heartbeatMs: 15000 }
+// ← notifications/events/active    { cursor: "e1.…", truncated: false, heartbeatMs: 15000, _meta: { "io.modelcontextprotocol/subscriptionId": 7 } }
+// ← notifications/events/event     { eventId, name, timestamp, data, cursor: "e1.…", _meta: { … : 7 } }
+// ← notifications/events/heartbeat { cursor: "e1.…", _meta: { … : 7 } }   (after heartbeatMs of quiet)
+// ← { resultType: "complete", _meta: { … : 7 } }                          (after ~50 s: resume with the last cursor)
+```
+
+- **Same as polling:** the log, the filters, the RBAC and the cursors. A poll cursor
+  resumes a stream and the other way round; `maxAgeMs` and `truncated` work the same.
+- **The server ends the stream** after 50 s (`EVENTS_STREAM_MAX_MS`; a Vercel function
+  lives at most 60 s) with the empty final result. Every cursor it sent is safe to persist;
+  reconnect with the last one, after a short random wait.
+- **Latency:** an event written on the same instance arrives at once; from another
+  instance within 5 s (`EVENTS_STREAM_POLL_MS`).
+- **Heartbeat:** the granted `heartbeatMs` is 5–30 s (30 s by default). A heartbeat
+  carries a cursor too, so a quiet stream still moves the client's position on.
+- **Re-checked while open**, every 5 s: a revoked agent client or session, or a role that
+  no longer allows the type, gets `notifications/events/terminated` and the stream ends.
+- **Bounds:** at most 5 open streams per agent client per instance (`EVENTS_MAX_STREAMS`)
+  and 200 per instance; `-32025` with `data.limit: "streams"` past that. A stream doesn't
+  count against the request gate. It is charged once when it opens, like a poll. Send it
+  on its own, never in a batch.
+- **Cancelling:** abort the request. A 2025-era SDK client sends `notifications/cancelled`
+  instead; that stops the stream when it reaches the same instance, and otherwise the
+  stream runs to its 50 s close.
 
 ## 6c. The agent skill over MCP (≥ 2.9.0)
 
@@ -793,6 +823,7 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 3.1.0 | MCP Apps: views for availability and booking, reservations and reports, and `show_dashboard`, on hosts that declare `io.modelcontextprotocol/ui` |
 | 3.1.1 | Zod 4 inside (no schema change); `INVALID_INPUT` messages use Zod 4's wording, "Required" for a missing field |
 | 3.2.0 | MCP Apps on the official SDK: the views in React (Preact compat) with the site's components; `review_action` and its approval view; full screen, links to the site, follow-up messages and a placeholder while the call is written |
+| 3.5.0 | Events by push: `events/stream` with `active`, `event`, `heartbeat` and `terminated` notifications, the server's own close at 50 s and resume from the cursor, same-instance wake-ups and a 5 s cross-instance check, stream slots outside the request gate |
 | 3.4.0 | Events by webhook: `events/subscribe` and `events/unsubscribe`, endpoint verification, Standard Webhooks signing, retries from the event log, re-authorisation at every delivery, SSRF checks at connect time; `listWebhookSubscriptions` for admins |
 | 3.3.0 | The server asks for what's missing: `asks` on an operation, `INPUT_REQUIRED` with the questions and choices, a form per round over MCP elicitation, `INPUT_DECLINED`; `book` asks and offers the free times |
 

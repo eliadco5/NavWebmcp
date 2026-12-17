@@ -79,8 +79,8 @@ function descriptor(t: EventType): Record<string, unknown> {
     d = {
       name: t.name,
       description: t.description,
-      // Webhook delivery (3.4.0): events/subscribe, lib/events/webhooks/.
-      delivery: ["poll", "webhook"],
+      // Push (3.5.0): events/stream, ./stream.ts. Webhook (3.4.0): events/subscribe, ./webhooks/.
+      delivery: ["poll", "push", "webhook"],
       inputSchema: jsonSchema(t.args, true),
       payloadSchema: jsonSchema(t.payload, false),
     };
@@ -209,30 +209,61 @@ export function visible(type: EventType, viewer: Viewer, owner: string | undefin
   return true;
 }
 
-export async function pollEvents(raw: unknown, viewer: Viewer, now = Date.now()): Promise<PollResult> {
-  const p = PollParams.safeParse(raw ?? {});
-  if (!p.success) throw new EventsError(EVENTS_ERRORS.InvalidParams, "Invalid events/poll params.", { details: issues(p.error, "") });
-  const params = p.data;
-  const { type, args } = checkSubscription(params.name, params.arguments, viewer);
+/** One delivered occurrence, as poll returns it and push sends it. */
+export type DeliveredEvent = PollResult["events"][number];
+
+/** Where a subscription starts: the log head for no cursor, else the cursor's
+ *  position, moved up to the retention or `maxAgeMs` floor (`truncated`). */
+export interface StartPoint {
+  bind: Omit<CursorBody, "p" | "t">;
+  pos: LogPosition;
+  /** Read no entry older than this (ms); 0 for none. */
+  fromMs: number;
+  truncated: boolean;
+  /** No cursor was given: nothing to replay. */
+  fresh: boolean;
+  /** The cursor's own position, when one was given. */
+  given?: LogPosition;
+  /** Seen the whole log up to this time: now when fresh, the floor when truncated. */
+  t: number;
+  floor: number;
+}
+
+/** The start point shared by events/poll and events/stream (3.5.0). */
+export async function startPoint(
+  type: EventType, args: Record<string, unknown>, viewer: Viewer,
+  cursor: string | null | undefined, maxAgeMs: number | undefined, now: number
+): Promise<StartPoint> {
   const bind = { n: type.name, u: viewer.userId, c: viewer.clientId, h: await argsHash(args) };
-  const log = eventLog();
-  const base = { resultType: "complete" as const, nextPollMs: nextPollMs() };
-
-  // No cursor: start from now. No events, and a cursor at the log's end.
-  if (params.cursor === null || params.cursor === undefined) {
-    return { ...base, events: [], cursor: await mintCursor({ ...bind, p: await log.head(type.name), t: now }), truncated: false, hasMore: false };
-  }
-
-  const opened = await openCursor(params.cursor, bind);
-  // Replay starts at the later of the retention floor and the client's own maxAgeMs.
   let floor = now - eventsRetentionMs();
-  if (params.maxAgeMs !== undefined) floor = Math.max(floor, now - params.maxAgeMs);
+  if (cursor === null || cursor === undefined) {
+    return { bind, pos: await eventLog().head(type.name), fromMs: 0, truncated: false, fresh: true, t: now, floor };
+  }
+  const opened = await openCursor(cursor, bind);
+  // Replay starts at the later of the retention floor and the client's own maxAgeMs.
+  if (maxAgeMs !== undefined) floor = Math.max(floor, now - maxAgeMs);
   const truncated = opened.t < floor;
-  const fromMs = truncated ? floor : 0;
+  return { bind, pos: opened.p, fromMs: truncated ? floor : 0, truncated, fresh: false, given: opened.p, t: truncated ? floor : opened.t, floor };
+}
 
-  const max = Math.min(params.maxEvents ?? DEFAULT_MAX_EVENTS, MAX_MAX_EVENTS);
-  const events: PollResult["events"] = [];
-  let pos = opened.p;
+export interface ReadResult {
+  events: DeliveredEvent[];
+  /** The position after the last entry looked at, matched or not. */
+  pos: LogPosition;
+  /** Each event's own position, in step with `events`. */
+  positions: LogPosition[];
+  /** The log ran out: everything up to now has been seen. */
+  exhausted: boolean;
+}
+
+/** Read entries after `pos` that this viewer may see and the arguments match,
+ *  up to `max` events and SCAN_LIMIT entries. Shared by poll and push. */
+export async function readFrom(
+  type: EventType, args: Record<string, unknown>, viewer: Viewer, pos: LogPosition, fromMs: number, max: number
+): Promise<ReadResult> {
+  const log = eventLog();
+  const events: DeliveredEvent[] = [];
+  const positions: LogPosition[] = [];
   let scanned = 0;
   let exhausted = false;
   while (events.length < max && scanned < SCAN_LIMIT) {
@@ -247,17 +278,39 @@ export async function pollEvents(raw: unknown, viewer: Viewer, now = Date.now())
       const e = entry.event;
       if (visible(type, viewer, e.owner) && type.matches(args, e.data)) {
         events.push({ eventId: e.eventId, name: e.name, timestamp: e.timestamp, data: wrapUntrusted(z.object(type.payload), e.data) as Record<string, unknown> });
+        positions.push(entry.pos);
         if (events.length >= max) break;
       }
     }
   }
+  return { events, pos, positions, exhausted };
+}
+
+export async function pollEvents(raw: unknown, viewer: Viewer, now = Date.now()): Promise<PollResult> {
+  const p = PollParams.safeParse(raw ?? {});
+  if (!p.success) throw new EventsError(EVENTS_ERRORS.InvalidParams, "Invalid events/poll params.", { details: issues(p.error, "") });
+  const params = p.data;
+  const { type, args } = checkSubscription(params.name, params.arguments, viewer);
+  const start = await startPoint(type, args, viewer, params.cursor, params.maxAgeMs, now);
+  const { bind, fromMs, truncated } = start;
+  const base = { resultType: "complete" as const, nextPollMs: nextPollMs() };
+
+  // No cursor: start from now. No events, and a cursor at the log's end.
+  if (start.fresh) {
+    return { ...base, events: [], cursor: await mintCursor({ ...bind, p: start.pos, t: now }), truncated: false, hasMore: false };
+  }
+
+  const max = Math.min(params.maxEvents ?? DEFAULT_MAX_EVENTS, MAX_MAX_EVENTS);
+  const read = await readFrom(type, args, viewer, start.pos, fromMs, max);
+  const { events } = read;
+  let pos = read.pos;
   // Stopped early (a full batch or the scan limit): there may be more. Check
   // cheaply, so a client isn't told to poll again for nothing.
   let hasMore = false;
-  if (!exhausted) hasMore = (await log.read(type.name, pos, fromMs, 1)).length > 0;
+  if (!read.exhausted) hasMore = (await eventLog().read(type.name, pos, fromMs, 1)).length > 0;
   // Seen everything up to now if the log ran out; otherwise up to the last entry read.
   const t = hasMore ? posMs(pos) : now;
   // A truncated poll that found nothing still moves the position past the gap.
-  if (truncated && comparePos(pos, opened.p) === 0 && events.length === 0) pos = `${Math.max(posMs(opened.p), floor)}-0`;
+  if (truncated && comparePos(pos, start.given!) === 0 && events.length === 0) pos = `${Math.max(posMs(start.given!), start.floor)}-0`;
   return { ...base, events, cursor: await mintCursor({ ...bind, p: pos, t }), truncated, hasMore };
 }

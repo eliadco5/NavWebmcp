@@ -19,10 +19,9 @@
 // A lease per subscription keeps two instances from delivering the same one at once.
 import { z } from "zod";
 import { eventLog, eventsRetentionMs, posMs, wrapUntrusted, comparePos, type LogPosition } from "@navwebmcp/server";
-import { getUserById } from "@/lib/auth";
-import { getEnd } from "@/lib/management/sessions";
 import { EVENT_TYPE_BY_NAME } from "../types";
-import { argsHash, checkSubscription, EventsError, EVENTS_ERRORS, mintCursor, visible, type Viewer } from "../poll";
+import { argsHash, mintCursor, visible, type Viewer } from "../poll";
+import { currentViewer, revocation as accessRevocation, terminationError, type Revocation } from "../access";
 import { backend, openSecret, type PendingDelivery, type WebhookRecord } from "./store";
 import { newWebhookId, postSigned, MAX_BODY_BYTES } from "./sign";
 
@@ -46,8 +45,7 @@ type Record_ = Omit<WebhookRecord, "pending"> & { pending: PendingEvent[]; ackPo
 export function viewerOf(rec: Pick<WebhookRecord, "subscriber">): Viewer {
   const s = rec.subscriber;
   // The role as it is now, where the user still exists; else as it was.
-  const role = getUserById(s.userId)?.role ?? s.role;
-  return { userId: s.userId, role, clientId: s.clientId, ...(s.scope && { scope: s.scope }) };
+  return currentViewer({ userId: s.userId, role: s.role, clientId: s.clientId, ...(s.scope && { scope: s.scope }) });
 }
 
 /** The webhook cursors are bound to the user, the type and the arguments (not
@@ -67,29 +65,15 @@ function secretsOf(rec: WebhookRecord, now: number): string[] {
   return out;
 }
 
-/** Why the subscriber may no longer receive this event type, or null. */
-async function revocation(rec: WebhookRecord): Promise<{ code: number; message: string; reason: string } | null> {
-  const s = rec.subscriber;
-  const [clientEnd, sessionEnd] = await Promise.all([getEnd(s.clientId), s.sid ? getEnd(s.sid) : Promise.resolve(null)]);
-  if (clientEnd || sessionEnd?.reason === "revoked") return { code: EVENTS_ERRORS.Forbidden, message: "Forbidden", reason: "Access revoked" };
-  try {
-    checkSubscription(rec.name, rec.arguments, viewerOf(rec));
-  } catch (err) {
-    if (err instanceof EventsError) {
-      return err.code === EVENTS_ERRORS.NotFound
-        ? { code: EVENTS_ERRORS.NotFound, message: "Event type removed", reason: "event" }
-        : { code: EVENTS_ERRORS.Forbidden, message: "Forbidden", reason: "Access revoked" };
-    }
-    throw err;
-  }
-  return null;
+/** Why the subscriber may no longer receive this event type, or null (../access.ts). */
+function revocation(rec: WebhookRecord): Promise<Revocation | null> {
+  return accessRevocation(rec.name, rec.arguments, viewerOf(rec), rec.subscriber.sid);
 }
 
-async function terminate(rec: WebhookRecord, why: { code: number; message: string; reason: string }, now: number): Promise<void> {
-  const data = why.code === EVENTS_ERRORS.NotFound ? { kind: "event" } : { reason: why.reason };
+async function terminate(rec: WebhookRecord, why: Revocation, now: number): Promise<void> {
   await postSigned({
     url: rec.url, secrets: secretsOf(rec, now), webhookId: newWebhookId("terminated"), subscriptionId: rec.id,
-    body: JSON.stringify({ type: "terminated", error: { code: why.code, message: why.message, data } }),
+    body: JSON.stringify({ type: "terminated", error: terminationError(why) }),
   }).catch(() => undefined);
   await (await backend()).del(rec.id);
 }

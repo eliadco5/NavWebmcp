@@ -20,6 +20,7 @@ import { declaredTooLarge, readTextCapped } from "@/lib/http-limits";
 import { gateHint, withResponseGate } from "@/lib/credits/gate";
 import { quickRefusal } from "@/lib/credits";
 import { fail } from "@navwebmcp/server";
+import { cancelStream } from "@/lib/events/stream";
 
 // mcp-handler needs the Node runtime (lib/adapters/mcp.ts uses AsyncLocalStorage
 // from async_hooks) — don't let this get inferred to edge.
@@ -53,7 +54,8 @@ const mcpHandler = createMcpHandler(
     },
     instructions: AGENT_INSTRUCTIONS,
     // No subscriptions/listen streams: a held-open stream would pin a serverless
-    // function for its lifetime. Events are delivered by polling (events/poll).
+    // function for its lifetime. (Events push, events/stream, is separate and
+    // bounded on its own: lib/events/stream.ts.)
     maxSubscriptions: 0,
   }
 );
@@ -125,6 +127,16 @@ async function gatedMcp(req: Request): Promise<Response> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const auth = (req as any).auth as AuthInfo | undefined;
   const key = `a:${auth?.clientId ?? (auth?.extra?.userId as string | undefined) ?? "anonymous"}`;
+  const first = await bodyMessages(req);
+  if (first.some((m) => m.method === "events/stream")) return streamMcp(req, first, key, auth);
+  // A 2025-era client cancels a push stream with notifications/cancelled, on a
+  // request of its own: stop that stream if it is open on this instance.
+  for (const m of first) {
+    const requestId = (m.params as { requestId?: unknown } | undefined)?.requestId;
+    if (m.method === "notifications/cancelled" && (typeof requestId === "string" || typeof requestId === "number")) {
+      cancelStream(auth?.clientId ?? (auth?.extra?.userId as string | undefined) ?? "", requestId);
+    }
+  }
   return withResponseGate(
     key,
     "agent",
@@ -152,6 +164,29 @@ async function gatedMcp(req: Request): Promise<Response> {
     },
     async (limit) => refusal(await bodyMessages(req), gateHint(limit), 1000, formatFromRequest(req))
   );
+}
+
+// 3.5.0: events/stream holds its request open for up to ~50 s. The spec exempts
+// it from general caps on concurrent requests, so it skips the response gate (it
+// has its own stream slots, lib/events/stream.ts), and it skips the shared-state
+// lock and hydrate: it reads only the event log, and must not hold this
+// instance's state lock for its lifetime. Credits still refuse it at the door.
+async function streamMcp(req: Request, messages: RpcMessage[], key: string, auth: AuthInfo | undefined): Promise<Response> {
+  const format = formatFromRequest(req);
+  if (messages.length !== 1) {
+    return Response.json(messages.filter((m) => m.id !== undefined && m.id !== null).map((m) => ({
+      jsonrpc: "2.0", id: m.id,
+      error: m.method === "events/stream"
+        ? { code: -32602, message: "Send events/stream on its own, not in a batch.", data: { field: "batch" } }
+        : { code: -32600, message: "This batch was refused: it holds an events/stream request, which must be sent on its own." },
+    })), { status: 200 });
+  }
+  const unavailable = auth?.extra?.unavailable as string | undefined;
+  if (unavailable) return refusal(messages, unavailable, 5000, format, "UNAUTHENTICATED");
+  const refused = await quickRefusal(key, "agent");
+  if (refused) return refusal(messages, refused.hint ?? "Out of credits; retry later.", refused.retryAfterMs, format);
+  setSiteOrigin(appOrigin(req));
+  return mcpHandler(req);
 }
 
 type RpcMessage = { id?: unknown; method?: unknown; params?: unknown };
@@ -185,8 +220,8 @@ function refusal(
         },
       };
     }
-    // events/poll: the Events extension's ResourceExhausted, which clients back off on.
-    if (msg.method === "events/poll" && code === "INSUFFICIENT_CREDITS") {
+    // events/poll and events/stream: the Events extension's ResourceExhausted, which clients back off on.
+    if ((msg.method === "events/poll" || msg.method === "events/stream") && code === "INSUFFICIENT_CREDITS") {
       return { jsonrpc: "2.0", id: msg.id, error: { code: -32025, message, data: { limit: "credits", ...(retryAfterMs !== undefined && { retryAfterMs }) } } };
     }
     return { jsonrpc: "2.0", id: msg.id, error: { code: -32000, message } };

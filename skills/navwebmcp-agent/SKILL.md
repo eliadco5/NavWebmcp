@@ -1,6 +1,6 @@
 ---
 name: navwebmcp-agent
-version: 3.4.0
+version: 3.5.0
 protocol: ">=2.0.0 <4.0.0"
 description: >
   How to drive a NavWebMcp server efficiently. Use when connected to a server
@@ -17,7 +17,7 @@ description: >
 
 # NavWebMcp agent guide
 
-NavWebMcp 2.x and 3.x · skill revision 3.4.0. This document is valid for any server whose
+NavWebMcp 2.x and 3.x · skill revision 3.5.0. This document is valid for any server whose
 `protocolVersion` satisfies `>=2.0.0 <4.0.0`. 3.0.0 changed two defaults, marked below:
 people's free text arrives wrapped (§ 8b), and a bare `confirm: true` is refused (§ 10). (On a 1.x server, a single `invoke` wraps
 the result twice and bad input may be `INVALID_ARGS`; see the 2.0.0 changelog.) If the server reports a version outside
@@ -469,12 +469,13 @@ The user can change the same component while you work. Pass the `version` you re
 When the task is "tell me when a new booking comes in" or "seat them when a table frees
 up", don't re-read a list every few seconds. A server that advertises
 `io.modelcontextprotocol/events` in `server/discover` offers MCP Events, delivered by
-polling (and, ≥ 3.4.0, by webhook for hosts that have a callback endpoint: your client
-SDK runs `events/subscribe`; you just react to the events it hands you):
+polling (and, ≥ 3.4.0, by webhook for hosts that have a callback endpoint, and ≥ 3.5.0 by
+push for hosts that hold a stream open: your client SDK runs `events/subscribe` or
+`events/stream`; you just react to the events it hands you):
 
 ```js
 events/list {}
-// → { events: [{ name: "reservation.created", description, delivery: ["poll", "webhook"], inputSchema, payloadSchema }, …] }
+// → { events: [{ name: "reservation.created", description, delivery: ["poll", "push", "webhook"], inputSchema, payloadSchema }, …] }
 events/poll { name: "reservation.created", arguments: { date: "2026-12-01" }, cursor: null }
 // → { events: [], cursor: "e1.…", truncated: false, hasMore: false, nextPollMs: 5000 }
 // later, with the cursor from the last poll:
@@ -497,6 +498,9 @@ events/poll { name: "reservation.created", arguments: { date: "2026-12-01" }, cu
   its own reservations. Errors: `-32023` unknown event type, `-32024` your role may not
   subscribe (or no longer may), `-32602` bad arguments or a cursor from another
   subscription, `-32025` out of credits (wait `retryAfterMs`).
+- If you run the stream yourself (`events/stream`): the server closes it after about 50 s;
+  reconnect with the last cursor you got (an event's or a heartbeat's). Poll and stream
+  cursors are interchangeable.
 
 ## 11b. Views in the chat: MCP Apps (≥ 3.1.0)
 
