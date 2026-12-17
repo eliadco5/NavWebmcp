@@ -48,7 +48,7 @@
     "access": "public"
   },
   "navwebmcp": {
-    "gzipBudgetBytes": 65000,
+    "gzipBudgetBytes": 68000,
     "runsInBrowser": true
   },
   "dependencies": {

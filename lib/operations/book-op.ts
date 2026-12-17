@@ -3,6 +3,7 @@ import { defineOperation, fail, ok } from "@navwebmcp/server";
 import type { InputOption, OperationContext } from "@navwebmcp/server";
 import { bookOrchestration } from "@/lib/core/book";
 import { makeDispatch } from "@navwebmcp/server";
+import { getUserById } from "@/lib/auth";
 import { IsoDate, TimeHHMM, ShortText, ReservationSchema } from "./schemas";
 
 export const bookOp = defineOperation({
@@ -37,7 +38,8 @@ export const bookOp = defineOperation({
   asks: {
     date: { prompt: "Which date? (YYYY-MM-DD)" },
     partySize: { prompt: "How many guests?" },
-    name: { prompt: "Whose name is the booking under?" },
+    // 3.6.0: the signed-in person's own name, offered pre-filled.
+    name: { prompt: "Whose name is the booking under?", suggest: (_known, ctx) => getUserById(ctx.userId)?.displayName },
     time: { prompt: "Which time?", dependsOn: ["date", "partySize"], options: freeTimes },
   },
   async handler(input, ctx) {

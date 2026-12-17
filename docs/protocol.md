@@ -1,6 +1,6 @@
 # NavWebMcp protocol guide
 
-How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.14.0** (`packages/server/src/protocol.ts`). The normative rules are in [`spec/SPEC.md`](../spec/SPEC.md); this guide explains them. What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
+How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **3.6.0** (`packages/server/src/protocol.ts`). The normative rules are in [`spec/SPEC.md`](../spec/SPEC.md); this guide explains them. What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
 
 ```
 WebMCP          W3C Web Machine Learning CG draft standard (document.modelContext)
@@ -731,7 +731,30 @@ A call without approval runs nothing and answers `CONFIRMATION_REQUIRED` with wh
 - **`confirm: true`** from an agent is refused (3.0.0) with `CONFIRMATION_REQUIRED`, preview and token; a person in the UI is not affected. A server that sets `REQUIRE_CONFIRMATION_TOKEN=false` accepts it, as 2.x did by default, and audits the approval as `asserted`.
 - **MCP elicitation**: when the client declares the `elicitation` capability, the server asks the user itself. The tool call answers `input_required` with an `elicitation/create` form (the preview text and an *Approve* checkbox) and the tokens as `requestState`; the client re-sends the call with the answer. Nothing is held open between the two requests, so it works on serverless. Declining gives `CONFIRMATION_DENIED`. A batch with several destructive calls asks once, listing each; a batch that has already written something in the same round isn't re-run for this, and gets the tokens back instead.
 - **WebMCP**: the in-page dialog (`app/providers.tsx`) shows the server's preview; approving re-sends the call with the token. An in-page agent that passes `confirm: true` gets the dialog too (3.0.0), unless the server sets `REQUIRE_CONFIRMATION_TOKEN=false`.
-- **Audit**: each approved destructive call records `approvedBy`: `human` (a person in the UI), `asserted` (`confirm: true` from anyone else), `confirmation-token`, or `user-elicitation`, the one case where the server itself asked the person. That answer is reported by the MCP client that showed the form, so it is as trustworthy as that client.
+- **Audit**: each approved destructive call records `approvedBy`: `human` (a person in the UI), `asserted` (`confirm: true` from anyone else), `confirmation-token`, `user-elicitation` (the server asked the person through the client's form, so the answer is as trustworthy as that client), or `user-site` (≥ 3.6.0: the person approved on the server's own page, below).
+
+**Who approves (≥ 3.6.0).** `describe_tool` says it for every confirmed write:
+`approval: "client"` or `"site"`.
+
+- **`client`** (cancel, delete): the user's answer through the client is enough. A client
+  that declares form elicitation gets an "Are you sure?" form; otherwise the agent relays
+  the preview and sends the `confirmationToken`, as before.
+- **`site`** (refunds, fees, check-out, revoking access, credit policy): only an approval
+  the signed-in user gives on the server's own page counts. A client that declares URL
+  elicitation is sent there; every other client gets the link:
+
+```js
+invoke({ name: "issueRefund", args: { paymentId: "pay_001", reason: "Cold food", amount: 12 } })
+// → CONFIRMATION_REQUIRED { confirmation: { preview, token, expiresAt,
+//      approvalUrl: "https://<site>/approve/3f9c…" } }
+// Give the user the link. Once they approved there:
+invoke({ name: "issueRefund", args: { …same, confirmationToken: "c1.…" } })   // → runs
+// Before they have: CONFIRMATION_REQUIRED again, same token and link. Declined: CONFIRMATION_DENIED.
+```
+
+  The page shows the preview to the person the agent acts for (signed in, the same
+  account), takes one decision, and expires with the token (10 minutes). A retried call
+  waits up to 20 s for the decision.
 
 ### `dryRun` (≥ 2.6.0)
 
@@ -823,6 +846,7 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 3.1.0 | MCP Apps: views for availability and booking, reservations and reports, and `show_dashboard`, on hosts that declare `io.modelcontextprotocol/ui` |
 | 3.1.1 | Zod 4 inside (no schema change); `INVALID_INPUT` messages use Zod 4's wording, "Required" for a missing field |
 | 3.2.0 | MCP Apps on the official SDK: the views in React (Preact compat) with the site's components; `review_action` and its approval view; full screen, links to the site, follow-up messages and a placeholder while the call is written |
+| 3.6.0 | Elicitation in both modes: `approval: "client" \| "site"` on confirmed writes, an "Are you sure?" form for cancel and delete, approval on the site's own page (URL elicitation, or `approvalUrl` in `CONFIRMATION_REQUIRED`) for money and access, modes read from the client, date pickers, defaults and multi-select in forms |
 | 3.5.0 | Events by push: `events/stream` with `active`, `event`, `heartbeat` and `terminated` notifications, the server's own close at 50 s and resume from the cursor, same-instance wake-ups and a 5 s cross-instance check, stream slots outside the request gate |
 | 3.4.0 | Events by webhook: `events/subscribe` and `events/unsubscribe`, endpoint verification, Standard Webhooks signing, retries from the event log, re-authorisation at every delivery, SSRF checks at connect time; `listWebhookSubscriptions` for admins |
 | 3.3.0 | The server asks for what's missing: `asks` on an operation, `INPUT_REQUIRED` with the questions and choices, a form per round over MCP elicitation, `INPUT_DECLINED`; `book` asks and offers the free times |

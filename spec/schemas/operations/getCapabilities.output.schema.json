@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:3.5.0:operations/getCapabilities.output",
+  "$id": "urn:navwebmcp:spec:3.6.0:operations/getCapabilities.output",
   "title": "getCapabilities output (the success data)",
   "type": "object",
   "properties": {
@@ -42,6 +42,14 @@
           },
           "requiresConfirmation": {
             "type": "boolean"
+          },
+          "approval": {
+            "type": "string",
+            "enum": [
+              "client",
+              "site"
+            ],
+            "description": "On a write that requires confirmation: client = the user approves through you (a form, a confirmationToken); site = only on this server's approval page (approvalUrl)"
           },
           "idempotent": {
             "type": "boolean",

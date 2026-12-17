@@ -23,6 +23,39 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.6.0
+
+Elicitation in both modes, roadmap step 3.x A4. Form mode was used since 2.6.0
+(confirmations) and 3.3.0 (missing input); URL mode, where the user approves on the
+server's own page outside the chat, is new.
+
+- **Who approves:** every confirmed write says `approval: "client"` or `"site"` in
+  `describe_tool` and `getCapabilities`. Cancel and delete are `client`. Money and access
+  (`issueRefund`, `applyNoShowFee`, `checkOutGuest`, `revokeAgentClient`,
+  `revokeSession`, `setClientCreditPolicy`) are `site`.
+- **`client`:** a client that declares form mode gets an "Are you sure?" form ("Yes,
+  cancel reservation"). A client that only opens URLs gets the site approval instead.
+- **`site`:** a client that declares URL mode is sent to `/approve/<id>` on the server
+  (an MCP URL elicitation). The signed-in user approves or declines there; the agent's
+  retry waits up to 20 s for the decision (`CONFIRMATION_SITE_WAIT_MS`) and then runs,
+  audited `approvedBy: "user-site"`, or answers `CONFIRMATION_DENIED`. Every other client
+  gets `CONFIRMATION_REQUIRED` with `confirmation.approvalUrl`, for the agent to give the
+  user; the token runs the write only once the user approved there. Tokens for these
+  writes live 10 minutes (`CONFIRMATION_SITE_TTL_SECONDS`).
+- **Behaviour change for agents:** a `confirmationToken`, a form answer or `confirm: true`
+  alone no longer runs a `site` write, even with `REQUIRE_CONFIRMATION_TOKEN=false`.
+  People in the UI and the in-page agent's dialog approve as before.
+- **The page** checks that the signed-in user is the one the approval was made for,
+  takes one decision before it expires, and only from its own origin. With `REDIS_URL`
+  approvals are shared, so the page and the retry can be on different instances.
+- **Modes:** the server reads `elicitation.form` and `elicitation.url`; an empty object
+  is form only, and a URL-only client never gets a form (before, any `elicitation` got one).
+- **Forms:** every form says `mode: "form"`; date fields are `format: "date"`; an `ask`
+  may carry `default` (`book` offers the signed-in user's name); a list with choices is a
+  multi-select.
+- `review_action`'s view links to the approval page for a `site` write.
+- **Spec:** § 9.2.4–9.2.5 and 9.4.7; conformance check `confirm.modes` (38 checks).
+
 ## 3.5.0
 
 Events by push, part B2 of the 3.x line, for hosts that only take a pushed stream

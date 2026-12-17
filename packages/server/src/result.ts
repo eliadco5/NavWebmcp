@@ -78,6 +78,8 @@ export interface InputAsk {
   schema: Record<string, unknown>;
   /** The values the server can offer; when present, the answer is one of them. */
   options?: InputOption[];
+  /** A suggested answer (3.6.0): pre-filled in a form, the user may change it. */
+  default?: string | number | boolean;
 }
 
 /** What INPUT_REQUIRED carries (NavWebMcp ≥ 3.3.0). Re-call the same operation
@@ -106,6 +108,10 @@ export interface ConfirmationInfo {
   preview: ActionPreview;
   token: string;
   expiresAt: string;
+  /** 3.6.0: on a write that needs approval on this server's own page, where
+   *  the user approves it (a path; absolute on MCP). The token runs the write
+   *  only after they have. */
+  approvalUrl?: string;
 }
 
 /** On a Result that was replayed from an earlier call with the same

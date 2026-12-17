@@ -1,6 +1,6 @@
 ---
 name: navwebmcp-agent
-version: 3.5.0
+version: 3.6.0
 protocol: ">=2.0.0 <4.0.0"
 description: >
   How to drive a NavWebMcp server efficiently. Use when connected to a server
@@ -17,7 +17,7 @@ description: >
 
 # NavWebMcp agent guide
 
-NavWebMcp 2.x and 3.x · skill revision 3.5.0. This document is valid for any server whose
+NavWebMcp 2.x and 3.x · skill revision 3.6.0. This document is valid for any server whose
 `protocolVersion` satisfies `>=2.0.0 <4.0.0`. 3.0.0 changed two defaults, marked below:
 people's free text arrives wrapped (§ 8b), and a bare `confirm: true` is refused (§ 10). (On a 1.x server, a single `invoke` wraps
 the result twice and bad input may be `INVALID_ARGS`; see the 2.0.0 changelog.) If the server reports a version outside
@@ -334,9 +334,24 @@ operations. On these, the server is the gate, and it tells you what the action w
    `confirmationToken: confirmation.token`.
 
 ```js
+invoke({ name: "cancelReservation", args: { reservationId: "r_12" } })
+// → CONFIRMATION_REQUIRED, confirmation: { preview: { summary: "Cancel reservation r_12 (Dana, 2 guests, 2026-12-24 18:00)." }, token: "c1.…" }
+invoke({ name: "cancelReservation", args: { reservationId: "r_12", confirmationToken: "c1.…" } })
+```
+
+**Approval on the site (≥ 3.6.0).** When `confirmation` carries `approvalUrl`
+(`describe_tool` says `approval: "site"`: refunds, fees, revoking access), you can't
+approve it for the user, and neither can a form. Give the user the link, say what it
+will do (the preview), and wait for them to say they've approved; then send the same
+call with the `confirmationToken`. If they haven't yet, you get the same link back.
+Never ask them to paste anything from the page.
+
+```js
 invoke({ name: "issueRefund", args: { paymentId: "pay_12", reason: "Cold food" } })
-// → CONFIRMATION_REQUIRED, confirmation: { preview: { summary: "Refund 42 of 42 on payment pay_12 (in full): …" }, token: "c1.…" }
-invoke({ name: "issueRefund", args: { paymentId: "pay_12", reason: "Cold food", confirmationToken: "c1.…" } })
+// → CONFIRMATION_REQUIRED, confirmation: { preview: { summary: "Refund 42 of 42 on payment pay_12 (in full): …" },
+//      token: "c1.…", approvalUrl: "https://<site>/approve/3f9c…" }
+// You: "To refund 42 on pay_12, approve it here: https://<site>/approve/3f9c… and tell me when it's done."
+invoke({ name: "issueRefund", args: { paymentId: "pay_12", reason: "Cold food", confirmationToken: "c1.…" } })   // after they approved
 ```
 
 - The token is bound to you, the operation and these exact arguments. It works once and
@@ -349,8 +364,9 @@ invoke({ name: "issueRefund", args: { paymentId: "pay_12", reason: "Cold food", 
   `CONFIRMATION_REQUIRED` (plus the preview and token), unless its operator turned that
   off. Some 2.x servers accept it, but it proves nothing. The flow above always works.
 - **MCP elicitation:** if your client supports elicitation, the server asks the user
-  itself, showing the preview, and the call completes (or returns `CONFIRMATION_DENIED`)
-  without you relaying anything.
+  itself ("Are you sure?" as a form, or the approval page by URL for an `approval: "site"`
+  write), and the call completes (or returns `CONFIRMATION_DENIED`) without you relaying
+  anything.
 - `CONFIRMATION_DENIED` means the user (or a UI-side confirmation dialog) explicitly
   refused. Stop. Do not retry the same call.
 

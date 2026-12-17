@@ -199,7 +199,7 @@ export function registerAppsTools(server: McpServer, deps: AppsDeps): void {
       // handler. It mints the token bound to exactly these arguments.
       const ran = await runInvoke({ name, args: { ...args, dryRun: true } }, sdkCtx);
       if (ran?.isError) return ran;
-      const data = ran?.structuredContent as { preview?: { summary: string; data?: Record<string, unknown> }; confirmation?: { token: string; expiresAt: string } } | undefined;
+      const data = ran?.structuredContent as { preview?: { summary: string; data?: Record<string, unknown> }; confirmation?: { token: string; expiresAt: string; approvalUrl?: string } } | undefined;
       if (!data?.preview || !data.confirmation) return refusal(fail("INTERNAL_ERROR", `${name} returned no preview to approve.`).error);
       const review = {
         name,
@@ -207,7 +207,11 @@ export function registerAppsTools(server: McpServer, deps: AppsDeps): void {
         args,
         preview: data.preview,
         expiresAt: data.confirmation.expiresAt,
-        status: "awaiting the user's approval in the view; nothing has run yet",
+        // 3.6.0: a write approved only on the site; the view sends the user there.
+        ...(data.confirmation.approvalUrl && { approvalUrl: data.confirmation.approvalUrl }),
+        status: data.confirmation.approvalUrl
+          ? "awaiting the user's approval on the site (the view links to it); nothing has run yet"
+          : "awaiting the user's approval in the view; nothing has run yet",
       };
       // The token goes to the view, in the result's _meta, and not in the
       // content or structuredContent the model reads: approving is the user's click.

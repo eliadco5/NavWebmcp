@@ -250,6 +250,13 @@ console.log("confirmation previews, tokens and dry-run (2.6.0)");
     check(`${k.op}: dryRun → preview, charged as a read`, !dry.isError && dry.structuredContent?.dryRun === true && k.re.test(dry.structuredContent?.preview?.summary ?? "") && dry._meta?.["navwebmcp/credits"]?.charged <= 3, dry.structuredContent ?? text(dry));
     const again = await inv(k.cl, k.op, k.args);
     check(`${k.op}: dryRun wrote nothing (still asks)`, err(again).code === "CONFIRMATION_REQUIRED", err(again));
+    // 3.6.0: a write approved on the site waits for the user there; approve it on its page first.
+    const approvalId = String(e.confirmation?.approvalUrl ?? "").match(/\/approve\/([0-9a-f]{32})$/)?.[1];
+    if (approvalId) {
+      const cookie = k.cl === cc ? carolM.cookie : bob.cookie;
+      const d = await fetch(`${BASE}/api/approvals/${approvalId}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE, Cookie: cookie }, body: JSON.stringify({ decision: "approved" }) });
+      check(`${k.op}: approved on the site (3.6.0)`, d.status === 200, d.status);
+    }
     const run2 = await inv(k.cl, k.op, { ...k.args, confirmationToken: e.confirmation?.token });
     check(`${k.op}: the token runs it`, !run2.isError, run2.structuredContent ?? text(run2));
     const reuse = await inv(k.cl, k.op, { ...k.args, confirmationToken: e.confirmation?.token });
@@ -712,6 +719,7 @@ console.log("2.14.0: the conformance kit against this server (spec/SPEC.md)");
     "--write-op", "createReservation", "--write-args", JSON.stringify({ slotId: slot?.id, name: "Conformance", partySize: 2 }), "--allow-write",
     "--list-op", "listAllReservations", "--list-args", "{}",
     "--gather-op", "book", "--gather-args", JSON.stringify({ date: far, partySize: 2, name: "Conformance" }),
+    "--site-op", "issueRefund", "--site-args", JSON.stringify({ paymentId: "pay_001", reason: "Conformance check", amount: 1 }),
     "--push-event", "reservation.created", "--push-op", "book", "--push-op-args", JSON.stringify({ date: far, time: "14:00", partySize: 2, name: "Conformance push" }),
     ...(process.env.E2E_WEBHOOKS === "1" ? ["--webhook-event", "reservation.created", "--webhook-op", "book", "--webhook-op-args", JSON.stringify({ date: far, time: "20:00", partySize: 2, name: "Conformance hook" }), "--webhook-port", "4101"] : [])], { ...process.env, NAVWEBMCP_TOKEN: bob.token });
   let report = null;
@@ -920,6 +928,90 @@ console.log("3.5.0: events by push (events/stream)");
     body: JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "events/stream", params: { name: "reservation.created" } }, { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }]),
   }).then((x) => x.json()).catch(() => null);
   check("events/stream in a batch → -32602", Array.isArray(batch) && batch.find((m) => m.id === 1)?.error?.code === -32602, batch);
+}
+
+console.log("3.6.0: elicitation in both modes (Are you sure? forms, approval on the site)");
+{
+  const refundArgs = { paymentId: "pay_001", reason: "E2E approval check", amount: 1 };
+  const idOf = (u) => String(u ?? "").match(/\/approve\/([0-9a-f]{32})$/)?.[1];
+  const page = (id, cookie) => fetch(BASE + "/approve/" + id, { redirect: "manual", headers: cookie ? { Cookie: cookie } : {} });
+  const decideOn = (id, decision, cookie) => fetch(BASE + "/api/approvals/" + id, {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: BASE, Cookie: cookie }, body: JSON.stringify({ decision }),
+  });
+  const elicitClient = async (token, elicitation, onElicit) => {
+    const t = new StreamableHTTPClientTransport(new URL(BASE + "/api/mcp"), { requestInit: { headers: { Authorization: "Bearer " + token } } });
+    const e = new Client({ name: "e2e-approvals", version: "1.0.0" }, { capabilities: { elicitation }, ...(ERA === "modern" ? { versionNegotiation: { mode: { pin: MODERN } } } : {}) });
+    e.setRequestHandler("elicitation/create", async (req) => onElicit(req.params));
+    await e.connect(t);
+    return e;
+  };
+  const inv = async (cl, name, args) => cl.callTool({ name: "invoke", arguments: { name, args } });
+  const plain = await mcp(bob.token);
+  const desc = text(await plain.callTool({ name: "describe_tool", arguments: { name: ["issueRefund", "cancelReservation"] } }));
+  const byName = Object.fromEntries((desc.tools ?? []).map((t) => [t.name, t.approval]));
+  check("describe_tool: issueRefund is approved on the site, cancelReservation through the client", byName.issueRefund === "site" && byName.cancelReservation === "client", byName);
+
+  // The token flow, on any client: the link, then the token waits for the site.
+  const first = text(await inv(plain, "issueRefund", refundArgs));
+  const link = first.confirmation?.approvalUrl;
+  check("a refund: CONFIRMATION_REQUIRED with an absolute approvalUrl that names only an id", first.code === "CONFIRMATION_REQUIRED" && link?.startsWith(BASE + "/approve/") && Boolean(idOf(link)), first);
+  const early = text(await inv(plain, "issueRefund", { ...refundArgs, confirmationToken: first.confirmation?.token }));
+  check("...its token alone doesn't run it: the same link comes back", early.code === "CONFIRMATION_REQUIRED" && early.confirmation?.approvalUrl === link, early.code);
+  const out = await page(idOf(link));
+  check("the page, signed out: to the login page, and back here after", out.status >= 300 && out.status < 400 && /\/login\?returnTo=%2Fapprove%2F/.test(out.headers.get("location") ?? ""), { status: out.status, location: out.headers.get("location") });
+  const theirs = await (await page(idOf(link), alice.cookie)).text();
+  check("another user opening it sees it isn't theirs", /Not your approval/.test(theirs));
+  const mine = await (await page(idOf(link), bob.cookie)).text();
+  check("the user it's for sees the preview, with Approve and Decline", /Approval needed/.test(mine) && /Refund 1 of/.test(mine) && /approval-approve/.test(mine));
+  const cross = await fetch(BASE + "/api/approvals/" + idOf(link), { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://evil.example", Cookie: bob.cookie }, body: JSON.stringify({ decision: "approved" }) });
+  check("a decision posted from another origin is refused", cross.status === 403, cross.status);
+  const ok = await decideOn(idOf(link), "approved", bob.cookie);
+  check("Approve on the page", ok.status === 200, ok.status);
+  const ran = await inv(plain, "issueRefund", { ...refundArgs, confirmationToken: first.confirmation?.token });
+  check("...then the same token runs it", !ran.isError, ran.isError ? text(ran) : "ok");
+  check("a second decision is refused", (await decideOn(idOf(link), "declined", bob.cookie)).status === 409);
+
+  if (ERA === "modern") {
+    // URL elicitation: the client is sent to the page; "the user" approves there.
+    const urls = [];
+    const u = await elicitClient(bob.token, { form: {}, url: {} }, async (p) => {
+      urls.push(p);
+      if (p.mode === "url") await decideOn(idOf(p.url), "approved", bob.cookie);
+      return { action: "accept" };
+    });
+    const r = await inv(u, "issueRefund", refundArgs);
+    check("a URL client is sent to the page (mode url), and the refund runs once the user approved there", urls.length === 1 && urls[0].mode === "url" && idOf(urls[0].url) && !r.isError, { asked: urls.map((x) => x.mode), r: r.isError ? text(r) : "ok" });
+    await u.close();
+
+    // "Are you sure?" for a cancel, on a form client.
+    const pc = await mcp(alice.token);
+    const today = text(await pc.callTool({ name: "getContext", arguments: {} })).today;
+    const bookOne = async () => {
+      for (let i = 6; i < 30; i++) {
+        const d = new Date(today + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + i);
+        const iso = d.toISOString().slice(0, 10);
+        for (const sl of (await pc.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: iso, partySize: 2 } } })).structuredContent?.slots ?? []) {
+          const b = await pc.callTool({ name: "invoke", arguments: { name: "book", args: { date: iso, time: sl.time, partySize: 2, name: "E2E approve" } } });
+          if (!b.isError) return b.structuredContent.reservation.id;
+        }
+      }
+      return null;
+    };
+    const forms = [];
+    const f = await elicitClient(alice.token, { form: {} }, (p) => { forms.push(p); return { action: "accept", content: { approve: true } }; });
+    const res1 = await bookOne();
+    const c1 = await inv(f, "cancelReservation", { reservationId: res1 });
+    check("a cancel on a form client: \"Are you sure?\", Yes, cancel reservation; it runs", forms.length === 1 && /^Are you sure\?/.test(forms[0].message) && forms[0].requestedSchema?.properties?.approve?.title === "Yes, cancel reservation" && !c1.isError, { forms, c1: c1.isError ? text(c1) : "ok" });
+    await f.close();
+    const asked = [];
+    const uo = await elicitClient(alice.token, { url: {} }, async (p) => { asked.push(p); if (p.mode === "url") await decideOn(idOf(p.url), "approved", alice.cookie); return { action: "accept" }; });
+    const res2 = await bookOne();
+    const c2 = await inv(uo, "cancelReservation", { reservationId: res2 });
+    check("a client that only opens URLs never gets a form: the cancel goes to the page, and runs", asked.length === 1 && asked[0].mode === "url" && !asked[0].requestedSchema && !c2.isError, { asked: asked.map((x) => x.mode ?? "form"), c2: c2.isError ? text(c2) : "ok" });
+    await uo.close();
+    await pc.close();
+  }
+  await plain.close();
 }
 
 // 3.4.0: events by webhook. Needs the server started with
