@@ -7,8 +7,7 @@
 // - Dynamic Client Registration (RFC 7591; deprecated by 2026-07-28 but still
 //   what many clients use): POST /api/oauth/register stores a client record.
 import crypto from "node:crypto";
-import dns from "node:dns/promises";
-import net from "node:net";
+import { GuardedFetchError, guardedRequest } from "@/lib/net/guarded-fetch";
 import { z } from "zod";
 import { getRecord, putRecord } from "@/lib/management/records";
 import { trustedClientHosts } from "./config";
@@ -74,18 +73,8 @@ export function redirectUriMatches(registered: readonly string[], presented: str
 }
 
 // ── SSRF guard ───────────────────────────────────────────────────────────────
-
-function privateAddress(ip: string): boolean {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split(".").map(Number);
-    return a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
-  }
-  const v = ip.toLowerCase();
-  if (v.startsWith("::ffff:")) return privateAddress(v.slice(7));
-  return v === "::1" || v === "::" || v.startsWith("fc") || v.startsWith("fd") || v.startsWith("fe8") || v.startsWith("fe9")
-    || v.startsWith("fea") || v.startsWith("feb") || v.startsWith("ff");
-}
+// lib/net/guarded-fetch.ts: https, public addresses only (checked on the very
+// address the socket connects to), no redirects, 3 s.
 
 declare global {
   // eslint-disable-next-line no-var
@@ -96,19 +85,13 @@ declare global {
 
 async function guardedFetch(url: URL): Promise<Response> {
   if (globalThis.__cimdFetch) return globalThis.__cimdFetch(url);
-  if (net.isIP(url.hostname)) {
-    if (privateAddress(url.hostname)) throw new ClientError("invalid_client", "The client_id host is not a public address.");
-  } else {
-    const addrs = await dns.lookup(url.hostname, { all: true }).catch(() => []);
-    if (!addrs.length) throw new ClientError("invalid_client", "The client_id host doesn't resolve.");
-    if (addrs.some((a) => privateAddress(a.address))) throw new ClientError("invalid_client", "The client_id host is not a public address.");
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
-    return await fetch(url, { redirect: "error", signal: controller.signal, headers: { Accept: "application/json" }, cache: "no-store" });
-  } finally {
-    clearTimeout(timer);
+    const r = await guardedRequest(url, { headers: { Accept: "application/json" }, timeoutMs: FETCH_TIMEOUT_MS, maxBytes: MAX_DOC_BYTES + 1 });
+    return new Response(r.body, { status: r.status, headers: r.headers });
+  } catch (err) {
+    if (err instanceof GuardedFetchError && err.reason === "blocked") throw new ClientError("invalid_client", "The client_id host is not a public address.");
+    if (err instanceof GuardedFetchError && err.reason === "connection_refused") throw new ClientError("invalid_client", "The client_id host doesn't resolve.");
+    throw err;
   }
 }
 

@@ -7,14 +7,14 @@ npm run conformance -- https://your-server.example --token "$TOKEN"
 ```
 
 ```
-NavWebMcp conformance: https://your-server.example/api/mcp (modern era, 35 checks)
+NavWebMcp conformance: https://your-server.example/api/mcp (modern era, 36 checks)
   ok   auth.no-token          §3.2
   ok   conn.connect           §3.1
   ok   list.always-on         §4.1
   …
   skip write.dry-run          §9.3.1       needs --write-op
 
-31 passed, 0 failed, 0 warnings, 4 skipped
+31 passed, 0 failed, 0 warnings, 5 skipped
 ```
 
 Each check names the spec rule it tests (Appendix B of the spec). A broken MUST fails the run (exit code 1); a broken SHOULD is a warning. Every error the server returns during the run is checked against the error schema and the `retryable` value in the error-code catalogue.
@@ -29,6 +29,7 @@ Each check names the spec rule it tests (Appendix B of the spec). A broken MUST 
 | `--write-op <name>` `--write-args <json>` | A write for the `dryRun` check. With `dryRun: true` nothing is written |
 | `--allow-write` | Also run the idempotent-replay check, which really runs that write **once** (twice with one `idempotencyKey`) |
 | `--list-op <name>` `--list-args <json>` | A paged list operation for the paging check (`limit`, `cursor`, a tampered cursor) |
+| `--webhook-event <name>` `--webhook-op <name>` `--webhook-op-args <json>` `--webhook-port <n>` | Events by webhook (≥ 3.4.0): the kit runs a receiver on 127.0.0.1, subscribes it, checks the signed verification challenge, runs the write once and checks the signed delivery, then unsubscribes. The server must be allowed to reach the receiver (a local server: `NAVWEBMCP_INSECURE_OUTBOUND_ORIGINS=http://127.0.0.1:<port>`, never honoured in production) |
 | `--gather-op <name>` `--gather-args <json>` | An operation that asks for missing input (≥ 3.3.0; `describe_tool` lists `asks`). The first field it asks for is left out of the arguments, and the answer must be `INPUT_REQUIRED` with a valid `input`. Nothing runs |
 | `--json` | Print `{ url, summary, results }` as JSON |
 

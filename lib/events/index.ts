@@ -8,6 +8,8 @@
 // trade-off as the rest of shared state.
 import { getRedis } from "@/lib/shared-state/redis";
 import { EVENT_SOURCES } from "./sources";
+import { drainForTypes } from "./webhooks/deliver";
+import { inBackground } from "./webhooks/background";
 import {
   eventsMaxPerType, eventsRetentionMs, installEvents, memoryEventLog,
   type EventLog, type LogEntry, type StoredEvent,
@@ -50,6 +52,17 @@ function warn(what: string, err: unknown) {
 
 export const serverEventLog: EventLog = {
   async append(event) {
+    await appendToLog(event);
+    // 3.4.0: the webhook subscriptions to this type get their first attempt now,
+    // after the response (lib/events/webhooks/deliver.ts).
+    inBackground(() => drainForTypes([event.name]));
+  },
+  head: (name) => readers.head(name),
+  read: (name, after, fromMs, count) => readers.read(name, after, fromMs, count),
+};
+
+async function appendToLog(event: StoredEvent): Promise<void> {
+  {
     const r = await getRedis().catch(() => null);
     if (r) {
       const key = streamKey(event.name);
@@ -67,7 +80,10 @@ export const serverEventLog: EventLog = {
       }
     }
     await memoryEventLog.append(event);
-  },
+  }
+}
+
+const readers: Pick<EventLog, "head" | "read"> = {
   async head(name) {
     const r = await getRedis().catch(() => null);
     if (r) {

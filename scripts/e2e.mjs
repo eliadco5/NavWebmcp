@@ -482,8 +482,8 @@ console.log("2.9.0: events, the skill over MCP, untrusted text, load_tools inlin
 
   const la = await ext(ca, "events/list");
   const lb = await ext(cb, "events/list");
-  check("events/list is role-scoped (customer 2, admin 4), poll delivery",
-    la.events?.length === 2 && lb.events?.length === 4 && lb.events.every((e) => e.delivery?.join() === "poll" && e.inputSchema && e.payloadSchema), { a: la.events?.map((e) => e.name), b: lb.events?.map((e) => e.name) });
+  check("events/list is role-scoped (customer 2, admin 4), poll and webhook delivery (3.4.0)",
+    la.events?.length === 2 && lb.events?.length === 4 && lb.events.every((e) => e.delivery?.join() === "poll,webhook" && e.inputSchema && e.payloadSchema), { a: la.events?.map((e) => e.name), b: lb.events?.map((e) => e.name) });
 
   const startA = await ext(ca, "events/poll", { name: "reservation.created", arguments: {}, cursor: null });
   const startB = await ext(cb, "events/poll", { name: "reservation.created", arguments: {}, cursor: null });
@@ -530,7 +530,7 @@ console.log("2.9.0: events, the skill over MCP, untrusted text, load_tools inlin
   check("an unknown event type → -32023 NotFound", (await code(ext(cb, "events/poll", { name: "no.such" }))) === -32023);
   check("bad arguments → -32602", (await code(ext(cb, "events/poll", { name: "reservation.created", arguments: { colour: "red" } }))) === -32602);
   check("another caller's cursor → -32602", (await code(ext(cb, "events/poll", { name: "reservation.created", arguments: {}, cursor: pa.cursor }))) === -32602);
-  check("push and webhook delivery aren't offered → -32601", (await code(ext(cb, "events/stream", { name: "reservation.created" }))) === -32601 && (await code(ext(cb, "events/subscribe", { name: "reservation.created" }))) === -32601);
+  check("push isn't offered yet → -32601; events/subscribe exists (3.4.0): no delivery → -32602", (await code(ext(cb, "events/stream", { name: "reservation.created" }))) === -32601 && (await code(ext(cb, "events/subscribe", { name: "reservation.created" }))) === -32602);
 
   // The agent skill, served by the server.
   const sk = await ext(ca, "skills/list");
@@ -708,12 +708,13 @@ console.log("2.14.0: the conformance kit against this server (spec/SPEC.md)");
   const kit = spawnSync(process.execPath, ["lib/conformance/cli.mjs", BASE, "--json", "--era", ERA,
     "--write-op", "createReservation", "--write-args", JSON.stringify({ slotId: slot?.id, name: "Conformance", partySize: 2 }), "--allow-write",
     "--list-op", "listAllReservations", "--list-args", "{}",
-    "--gather-op", "book", "--gather-args", JSON.stringify({ date: far, partySize: 2, name: "Conformance" })], { env: { ...process.env, NAVWEBMCP_TOKEN: bob.token }, encoding: "utf8" });
+    "--gather-op", "book", "--gather-args", JSON.stringify({ date: far, partySize: 2, name: "Conformance" }),
+    ...(process.env.E2E_WEBHOOKS === "1" ? ["--webhook-event", "reservation.created", "--webhook-op", "book", "--webhook-op-args", JSON.stringify({ date: far, time: "20:00", partySize: 2, name: "Conformance hook" }), "--webhook-port", "4101"] : [])], { env: { ...process.env, NAVWEBMCP_TOKEN: bob.token }, encoding: "utf8" });
   let report = null;
   try { report = JSON.parse(kit.stdout); } catch { /* reported below */ }
   check("the kit ran and exited 0", kit.status === 0 && report !== null, { status: kit.status, stderr: kit.stderr?.slice(0, 300) });
   const notPass = (report?.results ?? []).filter((r) => r.status !== "pass");
-  check(`every one of the ${report?.results?.length ?? "?"} checks passes, the opt-in write, paging and asking checks included`, report?.summary?.pass === report?.results?.length, notPass);
+  check(`every one of the ${report?.results?.length ?? "?"} checks passes, the opt-in write, paging, asking and webhook checks included`, report?.summary?.pass === report?.results?.length, notPass);
   const spec = await fetch(`${BASE}/spec/SPEC.md`);
   check("the server serves its spec at the path getCapabilities names", spec.status === 200 && (await spec.text()).includes(`**Version ${VERSION}.**`), spec.status);
 }
@@ -805,6 +806,63 @@ console.log("3.3.0: the server asks for what's missing");
     check("legacy era: no form; INPUT_REQUIRED for the agent instead", forms.length === 0 && r4.isError && text(r4).code === "INPUT_REQUIRED", { forms, r: r4.content });
   }
   await e.close();
+}
+
+// 3.4.0: events by webhook. Needs the server started with
+// NAVWEBMCP_INSECURE_OUTBOUND_ORIGINS=http://127.0.0.1:4100 (test-only; never in
+// production), so it may POST to this script's receiver; set E2E_WEBHOOKS=1.
+if (process.env.E2E_WEBHOOKS === "1") {
+  console.log("3.4.0: events by webhook");
+  const http = await import("node:http");
+  const crypto = await import("node:crypto");
+  const secret = "whsec_" + crypto.randomBytes(32).toString("base64");
+  const key = Buffer.from(secret.slice(6), "base64");
+  const got = [];
+  const recv = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => { raw += c; });
+    req.on("end", () => {
+      const body = JSON.parse(raw || "{}");
+      const h = req.headers;
+      const want = "v1," + crypto.createHmac("sha256", key).update(`${h["webhook-id"]}.${h["webhook-timestamp"]}.${raw}`).digest("base64");
+      got.push({ body, h, signed: String(h["webhook-signature"]).split(" ").includes(want) });
+      if (body.type === "verification") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ challenge: body.challenge })); }
+      else { res.writeHead(200); res.end(); }
+    });
+  });
+  await new Promise((r) => recv.listen(4100, "127.0.0.1", r));
+  const url = "http://127.0.0.1:4100/hook";
+  const w = await mcp(alice.token);
+  const AnyR = (await import("zod")).z.object({}).passthrough();
+  const req = (method, params) => w.request({ method, params }, AnyR);
+  const list = await req("events/list", {});
+  check("events/list offers webhook delivery", list.events.find((e) => e.name === "reservation.created")?.delivery?.includes("webhook"), list.events[0]);
+  const s = await req("events/subscribe", { name: "reservation.created", arguments: {}, delivery: { mode: "webhook", url, secret }, cursor: null });
+  check("subscribe: a signed verification challenge, then id, refreshBefore, cursor", got[0]?.body?.type === "verification" && got[0].signed && /^sub_/.test(s.id) && s.refreshBefore && s.cursor, { s, v: got[0] });
+  const today = text(await w.callTool({ name: "getContext", arguments: {} })).today;
+  let booked = null;
+  for (let i = 3; i < 14 && !booked; i++) {
+    const d = new Date(`${today}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + i);
+    const iso = d.toISOString().slice(0, 10);
+    const sl = (await w.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: iso, partySize: 2 } } })).structuredContent?.slots?.[0];
+    if (!sl) continue;
+    const b = await w.callTool({ name: "invoke", arguments: { name: "book", args: { date: iso, time: sl.time, partySize: 2, name: "E2E webhook" } } });
+    if (!b.isError) booked = b.structuredContent.reservation;
+  }
+  const until = Date.now() + 15_000;
+  while (!got.some((g) => !g.body.type) && Date.now() < until) await new Promise((r) => setTimeout(r, 200));
+  const ev = got.find((g) => !g.body.type);
+  check("the booking arrives by webhook within seconds: signed, with the subscription id", ev?.signed && ev.h["x-mcp-subscription-id"] === s.id && ev.body.name === "reservation.created" && ev.body.data?.reservationId === booked?.id && typeof ev.body.cursor === "string", ev ? { b: ev.body, signed: ev.signed } : "nothing arrived");
+  await req("events/unsubscribe", { name: "reservation.created", arguments: {}, delivery: { url } });
+  const before = got.length;
+  await w.callTool({ name: "invoke", arguments: { name: "cancelReservation", args: { reservationId: booked?.id } } });
+  await new Promise((r) => setTimeout(r, 2000));
+  check("after unsubscribe, nothing more is delivered", got.length === before, got.slice(before).map((g) => g.body));
+  let refused = null;
+  try { await req("events/subscribe", { name: "reservation.created", arguments: {}, delivery: { mode: "webhook", url: "https://127.0.0.1/hook", secret }, cursor: null }); } catch (e) { refused = e; }
+  check("a private https address is refused (InvalidParams)", refused?.code === -32602, refused?.code);
+  await w.close();
+  recv.close();
 }
 
 console.log(`\n${pass} passed, ${failCount} failed`);

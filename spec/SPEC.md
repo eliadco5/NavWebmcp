@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 3.3.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.4.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
@@ -168,6 +168,17 @@ An operation can name fields the server asks for when a caller doesn't know them
 
 - **13.1** A server MAY offer the MCP Events extension (`io.modelcontextprotocol/events`), Skills over MCP (`io.modelcontextprotocol/skills`), MCP Apps (`io.modelcontextprotocol/ui`, ≥ 3.1.0) and enterprise-managed authorization; it MUST advertise each one it offers in `server/discover` capabilities.
 
+### 13.4 Events by webhook (optional feature, ≥ 3.4.0)
+A server that offers Events MAY offer webhook delivery, as in the Events extension (SEP-3415, `specification/beta/events`); these rules are the parts this protocol adds or pins down.
+- **13.4.1** `events/list` MUST list `"webhook"` in an event type's `delivery` exactly when `events/subscribe` accepts it. **Check:** `events.webhook` (needs `--webhook-event`)
+- **13.4.2** `events/subscribe` MUST require an authenticated principal, an `https` `delivery.url` and a `whsec_` `delivery.secret` (24–64 bytes), and MUST apply the same role, token scope and argument checks as `events/poll`.
+- **13.4.3** Before the first delivery to a `(principal, url)`, the server MUST verify the endpoint with a signed `verification` challenge the endpoint echoes; a failure is `-32027` with `data.reason`. **Check:** `events.webhook`
+- **13.4.4** Every POST MUST carry `webhook-id`, `webhook-timestamp`, `webhook-signature` (Standard Webhooks, HMAC-SHA256 with the client's secret) and `X-MCP-Subscription-Id`. An event's body MUST be an `EventOccurrence` whose `cursor` is a safe watermark. **Check:** `events.webhook`
+- **13.4.5** The server MUST re-check the subscriber before every delivery (grant unexpired, agent client and authorising session not revoked, role and scope still allow the type, a customer only its own records), and MUST end a subscription that fails with a signed `terminated` envelope.
+- **13.4.6** The server MUST validate the destination address at delivery time and connect to the address it validated, and MUST NOT follow redirects.
+- **13.4.7** A grant is always finite: `refreshBefore` is never `null` (between 1 minute and 24 hours; 1 hour by default).
+- **13.4.8** Each event is retried on its own with backoff, at most 5 attempts within 15 minutes; `410` and `413` are not retried. Delivery is at least once: receivers drop duplicates by `webhook-id`, and by `eventId` within a subscription.
+
 ### 13.3 MCP Apps (optional feature, ≥ 3.1.0)
 - **13.3.1** A client is an Apps host when it declares `io.modelcontextprotocol/ui` with `text/html;profile=mcp-app` among its `mimeTypes`: in a request's client capabilities (2026-07-28), or in `initialize` (2025-era clients; a stateless server SHOULD remember that per bearer token). Only Apps hosts MAY be given the tools below; every other client's `tools/list` MUST be unchanged.
 - **13.3.2** A tool whose result has a view MUST carry `_meta.ui.resourceUri`, a `ui://` URI the server serves through `resources/read` as `text/html;profile=mcp-app`. A tool only a view calls MUST carry `_meta.ui.visibility: ["app"]`.
@@ -217,3 +228,4 @@ An operation can name fields the server asks for when a caller doesn't know them
 | `write.idempotent` | 9.1.2 | `--write-op`, an operation marked `idempotent` |
 | `list.paging` | 10.1.2 | `--list-op` |
 | `input.gather` | 9.4.2 | `--gather-op`, an operation that lists `asks` |
+| `events.webhook` | 13.4.1, 13.4.3, 13.4.4 | `--webhook-event`, `--webhook-op` (a write that emits it); the kit runs a receiver on `--webhook-port`, which the server must be allowed to reach |

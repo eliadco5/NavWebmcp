@@ -79,7 +79,8 @@ describe('events over MCP', () => {
     await expect(rpc('events/poll', { name: 'reservation.created', arguments: { x: 1 } })).rejects.toMatchObject({ code: -32602 })
     // Only poll delivery is offered.
     await expect(rpc('events/stream', { name: 'reservation.created' })).rejects.toMatchObject({ code: -32601 })
-    await expect(rpc('events/subscribe', { name: 'reservation.created' })).rejects.toMatchObject({ code: -32601 })
+    // 3.4.0: events/subscribe exists now; without a delivery it is a bad request, not an unknown method.
+    await expect(rpc('events/subscribe', { name: 'reservation.created' })).rejects.toMatchObject({ code: -32602 })
   })
 })
 
