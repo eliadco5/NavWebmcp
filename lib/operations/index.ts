@@ -67,6 +67,7 @@ import {
   listUserSessions, listAgentClients, revokeAgentClient, revokeSession,
   getCreditLedgers, setClientCreditPolicy,
 } from "./management";
+import { listWebhookSubscriptions } from "./listWebhookSubscriptions";
 
 // What the always-on operations say about this platform (@navwebmcp/server).
 // The roles are the package's default ladder: customer < support < admin.
@@ -114,7 +115,7 @@ registerOperations(
   // Admin / management
   queryAuditOp, getEntityHistory, verifyAuditChain, getUsageMetrics,
   listUserSessions, listAgentClients, revokeAgentClient, revokeSession,
-  getCreditLedgers, setClientCreditPolicy,
+  getCreditLedgers, setClientCreditPolicy, listWebhookSubscriptions,
 );
 
 export { registry };

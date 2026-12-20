@@ -9,6 +9,7 @@ import { installList, type ListInfo, type ListSpec } from "./paging.js";
 import type { TokenScope } from "./scope.js";
 import type { IdpIdentity, Principal } from "./access.js";
 import { REASON_FIELD, ReasonSchema, markReasonInjected } from "./reason.js";
+import { installAsks, type AskInfo, type AsksSpec } from "./asks.js";
 
 export type { Role };
 export type Permission = "read" | "write";
@@ -85,7 +86,14 @@ export interface CallMeta {
    *  confirmation tokens it was about. Set by the MCP adapter; inherited by
    *  nested calls, and each token still only matches the one call it was
    *  minted for. */
-  elicitation?: { approved: boolean; tokens: readonly string[] };
+  elicitation?: {
+    approved: boolean;
+    tokens: readonly string[];
+    /** 3.6.0: tokens the user was sent to approve on this server's page (URL
+     *  elicitation); `siteDeclined` lists those whose page they declined to open. */
+    siteTokens?: readonly string[];
+    siteDeclined?: readonly string[];
+  };
   /** "wrap" when the MCP connection asked for people's free text as
    *  { untrusted } (2.9.0); describe_tool then shows that shape. */
   untrusted?: "plain" | "wrap";
@@ -125,6 +133,12 @@ export interface Operation<
   permission: Permission;
   roles: Role[];                  // which roles may call this operation
   requiresConfirmation?: boolean;
+  /** Who must approve a requiresConfirmation call made by an agent (3.6.0):
+   *  "client" (default) accepts the user's answer through the client (an MCP
+   *  form, a confirmationToken); "site" only an approval the signed-in user
+   *  gives on this server's own page (MCP URL elicitation, or the link in
+   *  CONFIRMATION_REQUIRED), which no client or model can answer for them. */
+  approval?: "client" | "site";
   /** Output contains free text written by users/staff (WebMCP untrustedContentHint). */
   untrustedOutput?: boolean;
   /** Runs other operations by name (invoke). Its annotations must not claim read-only,
@@ -174,6 +188,13 @@ export interface Operation<
   list?: ListSpec;
   /** Filled by defineOperation from `list`; read by execute(). */
   listInfo?: ListInfo;
+  /** Fields the server may ask for (3.3.0): published as optional; a call
+   *  that leaves them out answers INPUT_REQUIRED with the questions and, where
+   *  the operation can work them out, the choices. The handler still only
+   *  runs with every field. Keys are input field names, in asking order. */
+  asks?: AsksSpec;
+  /** Filled by defineOperation from `asks`; read by execute(). */
+  askInfo?: AskInfo;
 }
 
 /** Writes that accept dryRun: every write that runs on the server (the same
@@ -206,6 +227,10 @@ export function defineOperation<
   // Optional pagination and field selection (2.7.0).
   if (op.list && !op.listInfo) {
     op.listInfo = installList(op.name, op.list, op.inputSchema, op.outputSchema);
+  }
+  // Fields the server asks for (3.3.0): optional where they are published.
+  if (op.asks && !op.askInfo) {
+    op.askInfo = installAsks(op.name, op.asks, op.inputSchema);
   }
   return op;
 }

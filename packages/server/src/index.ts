@@ -17,6 +17,7 @@ export * from "./dispatch.js";
 export * from "./paging.js";
 export * from "./refs.js";
 export * from "./reason.js";
+export * from "./asks.js";
 
 // Who may call what
 export * from "./access.js";
@@ -38,6 +39,7 @@ export * from "./ports/telemetry.js";
 export * from "./ports/credits.js";
 export * from "./ports/idempotency.js";
 export * from "./ports/confirmation.js";
+export * from "./ports/approvals.js";
 export * from "./ports/call-limit.js";
 export * from "./ports/events.js";
 export * from "./ports/ui-relay.js";

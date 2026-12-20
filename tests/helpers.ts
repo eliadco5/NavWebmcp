@@ -29,8 +29,14 @@ export async function executeApproved(
   args: Record<string, unknown>,
   ctx: OperationContext,
 ): Promise<any> {
-  const ask = (await execute(name, args, ctx)) as { success: boolean; error?: { code?: string; confirmation?: { token?: string } } }
+  const ask = (await execute(name, args, ctx)) as { success: boolean; error?: { code?: string; confirmation?: { token?: string; approvalUrl?: string } } }
   if (ask.success || ask.error?.code !== 'CONFIRMATION_REQUIRED' || !ask.error.confirmation?.token) return ask
+  // 3.6.0: a write approved on the site: the user approves it on its page first.
+  const approvalId = ask.error.confirmation.approvalUrl?.match(/\/approve\/([0-9a-f]{32})$/)?.[1]
+  if (approvalId) {
+    const { approvalsPort } = await import('@navwebmcp/server')
+    await approvalsPort().decide(approvalId, { userId: ctx.userId }, 'approved')
+  }
   return execute(name, { ...args, confirmationToken: ask.error.confirmation.token }, ctx)
 }
 

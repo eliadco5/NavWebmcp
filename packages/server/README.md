@@ -13,7 +13,7 @@ The core of a [NavWebMcp](../../spec/SPEC.md) server. You write operations; it s
 - **The result and error types:** the `Result` envelope, `ProtocolError` with `retryable` and `hint`, and the protocol's error codes.
 - **`UntrustedText()`**, for fields that hold text a person wrote: agents get it wrapped as `{ untrusted: "…" }`.
 
-It implements NavWebMcp protocol **3.2.0** (`PROTOCOL_VERSION`). The package's own version is separate.
+It implements NavWebMcp protocol **3.3.0** (`PROTOCOL_VERSION`). The package's own version is separate.
 
 ```bash
 npm install @navwebmcp/server zod
@@ -74,6 +74,32 @@ const result = await execute("listNotes", {}, { userId: "u_1", role: "viewer", t
 ### Confirmation
 
 An operation with `requiresConfirmation: true` doesn't run on the first call. It answers `CONFIRMATION_REQUIRED` with a preview and a `confirmationToken` bound to those exact arguments; the same call with the token runs it. An agent's bare `confirm: true` is no approval. `REQUIRE_CONFIRMATION_TOKEN=false` restores the older behaviour, where it was. On MCP, a client that supports elicitation is asked directly instead.
+
+### Asking for missing input (≥ 3.3.0)
+
+An operation can name fields the server asks for, so a caller that doesn't know them yet still calls it:
+
+```ts
+defineOperation({
+  name: "sendGift", /* … */
+  inputSchema: { to: z.string(), item: z.string() },
+  asks: {
+    to: { prompt: "Who is the gift for?" },
+    item: {
+      prompt: "Which gift?",
+      dependsOn: ["to"],   // asked once `to` is known
+      options: async ({ to }, ctx) => ok((await wishesOf(to, ctx)).map((w) => ({ value: w, label: w }))),
+    },
+  },
+  handler: async ({ to, item }) => /* runs only with both */,
+});
+```
+
+- The asked fields are published as optional, and `describe_tool` lists them in `asks`.
+- A call without them doesn't run. It answers `INPUT_REQUIRED` with `input: { known, ask, later }`: what it got, the questions to ask now (with `options` where you provide them), and the fields the next round asks for. The caller re-calls with `known` plus the answers.
+- `options` runs with the caller's context, so other operations it calls through `makeDispatch(ctx)` get the same role, scope and audit. Return a `fail(...)` when there's nothing to offer.
+- On MCP, a 2026-07-28 client that supports elicitation gets one form per round instead, and the call continues with the answers. Declining is `INPUT_DECLINED`.
+- `missingAsks(op, args)` tells a credits policy that a call is an asking round, so it can charge it as a read.
 
 ### MCP (Next.js with `mcp-handler`)
 

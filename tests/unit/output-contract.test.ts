@@ -37,6 +37,13 @@ beforeEach(async () => {
   // admin.* ops: install the management service (server entry points do this)
   // and give it an audit event, a session, an agent client and some metrics.
   await import('@/lib/management/service')
+  // 3.4.0: the webhook admin view, with one subscription behind it.
+  await import('@/lib/events/webhooks/install')
+  const wh = await import('@/lib/events/webhooks/store')
+  wh.resetMemoryWebhooks()
+  const whKey = { id: 'sub_contract00000000', principal: 'user:u_alice', name: 'reservation.created', arguments: {}, url: 'https://hooks.example.com/mcp' }
+  const op = await wh.prepare(whKey)
+  await wh.upsert({ ...whKey, subscriber: { userId: 'u_alice', role: 'customer', clientId: 'c_contract' }, secret: 'whsec_' + Buffer.alloc(32, 7).toString('base64'), refreshBefore: Date.now() + 3_600_000, start: { pos: '0-0', t: Date.now() } }, op)
   const { auditOperation } = await import('@/lib/audit')
   const { recordSession, recordClient, touch } = await import('@/lib/management/sessions')
   const { recordCallMetrics } = await import('@/lib/telemetry/metrics')
@@ -187,6 +194,7 @@ const CASES: Record<string, Case[]> = {
   getUsageMetrics: [{ args: () => ({}) }],
   listUserSessions: [{ args: () => ({}) }, { args: () => ({ connectedOnly: true }) }],
   listAgentClients: [{ args: () => ({}) }],
+  listWebhookSubscriptions: [{ args: () => ({}) }, { args: () => ({ failingOnly: true }) }],
   revokeAgentClient: [{ args: () => ({ clientId: 'c_contract', confirm: true }) }],
   revokeSession: [{ args: () => ({ sessionId: 's_contract', confirm: true }) }],
   getCreditLedgers: [{ args: () => ({}) }, { args: () => ({ kind: 'agent', limit: 5 }) }],

@@ -30,6 +30,8 @@ export const issueRefund = defineOperation({
     "confirmationToken.",
   permission: "write",
   requiresConfirmation: true,
+  // 3.6.0: money moves only after the user approves on this site.
+  approval: "site",
   roles: ["admin"],
   module: "finance.adjustments",
   tags: ["refund", "money back", "payment", "reimburse"],

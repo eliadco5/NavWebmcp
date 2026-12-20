@@ -55,6 +55,7 @@ function opFingerprint(op: Operation<any, any>): string {
     module: op.module ?? null,
     parallelSafe: op.parallelSafe ?? null,
     requiresConfirmation: op.requiresConfirmation ?? false,
+    approval: op.requiresConfirmation ? op.approval ?? "client" : null,
     untrustedOutput: op.untrustedOutput ?? false,
     dispatchesOps: op.dispatchesOps ?? false,
     alwaysOn: op.alwaysOn ?? false,
@@ -91,6 +92,8 @@ export interface CapabilityManifestTool {
   permission: "read" | "write";
   roles: Role[];
   requiresConfirmation: boolean;
+  /** On a requiresConfirmation op (3.6.0): who must approve an agent's call. */
+  approval?: "client" | "site";
   /** Present (true) on writes that accept idempotencyKey (NavWebMcp 2.1.0). */
   idempotent?: true;
   /** Credit cost of one call on its own (creditCost in credits-cost.ts). */
@@ -127,6 +130,7 @@ export function capabilityManifest(access: Access, registry: Operation<any, any>
       permission: op.permission,
       roles: op.roles,
       requiresConfirmation: op.requiresConfirmation ?? false,
+      ...(op.requiresConfirmation && { approval: op.approval ?? "client" }),
       ...(isIdempotentOp(op) && { idempotent: true as const }),
       credits: creditCost(op),
     })),

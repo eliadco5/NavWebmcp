@@ -30,7 +30,9 @@ export type ApprovedBy =
   /** A confirmationToken from the preview, for these exact arguments. */
   | "confirmation-token"
   /** The user answered an MCP elicitation showing the preview. */
-  | "user-elicitation";
+  | "user-elicitation"
+  /** The signed-in user approved on this server's own approval page (3.6.0). */
+  | "user-site";
 
 export interface ConfirmationBinding {
   userId: string;
@@ -121,6 +123,13 @@ export function confirmationTtlMs(): number {
   return (Number.isFinite(n) && n > 0 ? n : 300) * 1000;
 }
 
+/** How long a token for a site-approved write stays valid (3.6.0):
+ *  CONFIRMATION_SITE_TTL_SECONDS, default 10 min; a trip to the browser takes longer. */
+export function siteConfirmationTtlMs(): number {
+  const n = Number(env("CONFIRMATION_SITE_TTL_SECONDS"));
+  return (Number.isFinite(n) && n > 0 ? n : 600) * 1000;
+}
+
 /** Since 3.0.0 an agent's bare confirm: true is refused unless the server opts
  *  out with REQUIRE_CONFIRMATION_TOKEN=false. */
 export function confirmationTokenRequired(): boolean {
@@ -139,8 +148,8 @@ interface TokenBody {
 }
 
 /** Mint a token for one call. */
-export async function mintConfirmationToken(b: ConfirmationBinding): Promise<{ token: string; expiresAt: string }> {
-  const exp = Date.now() + confirmationTtlMs();
+export async function mintConfirmationToken(b: ConfirmationBinding, ttlMs = confirmationTtlMs()): Promise<{ token: string; expiresAt: string }> {
+  const exp = Date.now() + ttlMs;
   const body: TokenBody = { u: b.userId, c: b.clientId, o: b.operation, h: b.argsHash, exp, n: globalThis.crypto.randomUUID() };
   const encoded = b64url(new TextEncoder().encode(JSON.stringify(body)));
   const mac = await confirmationPort().sign(`${VERSION}.${encoded}`);

@@ -15,6 +15,8 @@ export const applyNoShowFee = defineOperation({
     "and a confirmationToken.",
   permission: "write",
   requiresConfirmation: true,
+  // 3.6.0: money moves only after the user approves on this site.
+  approval: "site",
   roles: ["admin"],
   module: "finance.adjustments",
   tags: ["no-show", "fee", "charge", "penalty", "didn't show", "missed"],

@@ -125,7 +125,7 @@ const capBook = cap.structuredContent.tools.find((t) => t.name === "book");
 const capRead = cap.structuredContent.tools.find((t) => t.name === "getReservation");
 check("getCapabilities: idempotent on writes only", capBook?.idempotent === true && capRead?.idempotent === undefined, { capBook, capRead });
 const dBook = (await c.callTool({ name: "describe_tool", arguments: { name: "book" } })).structuredContent;
-check("describe_tool: idempotent + optional idempotencyKey in the input schema", dBook.idempotent === true && "idempotencyKey" in dBook.inputSchema.properties && !dBook.inputSchema.required.includes("idempotencyKey"), dBook);
+check("describe_tool: idempotent + optional idempotencyKey in the input schema", dBook.idempotent === true && "idempotencyKey" in dBook.inputSchema.properties && !(dBook.inputSchema.required ?? []).includes("idempotencyKey"), dBook);
 const slot2 = av.structuredContent.slots.filter((s) => s.available).at(-1);
 const keyed = { date, time: slot2?.time ?? "20:00", partySize: 2, name: `E2E idem ${run}`, idempotencyKey: `e2e-${run}` };
 const k1 = await c.callTool({ name: "invoke", arguments: { name: "book", args: keyed } });
@@ -250,6 +250,13 @@ console.log("confirmation previews, tokens and dry-run (2.6.0)");
     check(`${k.op}: dryRun → preview, charged as a read`, !dry.isError && dry.structuredContent?.dryRun === true && k.re.test(dry.structuredContent?.preview?.summary ?? "") && dry._meta?.["navwebmcp/credits"]?.charged <= 3, dry.structuredContent ?? text(dry));
     const again = await inv(k.cl, k.op, k.args);
     check(`${k.op}: dryRun wrote nothing (still asks)`, err(again).code === "CONFIRMATION_REQUIRED", err(again));
+    // 3.6.0: a write approved on the site waits for the user there; approve it on its page first.
+    const approvalId = String(e.confirmation?.approvalUrl ?? "").match(/\/approve\/([0-9a-f]{32})$/)?.[1];
+    if (approvalId) {
+      const cookie = k.cl === cc ? carolM.cookie : bob.cookie;
+      const d = await fetch(`${BASE}/api/approvals/${approvalId}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: BASE, Cookie: cookie }, body: JSON.stringify({ decision: "approved" }) });
+      check(`${k.op}: approved on the site (3.6.0)`, d.status === 200, d.status);
+    }
     const run2 = await inv(k.cl, k.op, { ...k.args, confirmationToken: e.confirmation?.token });
     check(`${k.op}: the token runs it`, !run2.isError, run2.structuredContent ?? text(run2));
     const reuse = await inv(k.cl, k.op, { ...k.args, confirmationToken: e.confirmation?.token });
@@ -482,8 +489,8 @@ console.log("2.9.0: events, the skill over MCP, untrusted text, load_tools inlin
 
   const la = await ext(ca, "events/list");
   const lb = await ext(cb, "events/list");
-  check("events/list is role-scoped (customer 2, admin 4), poll delivery",
-    la.events?.length === 2 && lb.events?.length === 4 && lb.events.every((e) => e.delivery?.join() === "poll" && e.inputSchema && e.payloadSchema), { a: la.events?.map((e) => e.name), b: lb.events?.map((e) => e.name) });
+  check("events/list is role-scoped (customer 2, admin 4), poll, push and webhook delivery (3.5.0)",
+    la.events?.length === 2 && lb.events?.length === 4 && lb.events.every((e) => e.delivery?.join() === "poll,push,webhook" && e.inputSchema && e.payloadSchema), { a: la.events?.map((e) => e.name), b: lb.events?.map((e) => e.name) });
 
   const startA = await ext(ca, "events/poll", { name: "reservation.created", arguments: {}, cursor: null });
   const startB = await ext(cb, "events/poll", { name: "reservation.created", arguments: {}, cursor: null });
@@ -530,7 +537,7 @@ console.log("2.9.0: events, the skill over MCP, untrusted text, load_tools inlin
   check("an unknown event type → -32023 NotFound", (await code(ext(cb, "events/poll", { name: "no.such" }))) === -32023);
   check("bad arguments → -32602", (await code(ext(cb, "events/poll", { name: "reservation.created", arguments: { colour: "red" } }))) === -32602);
   check("another caller's cursor → -32602", (await code(ext(cb, "events/poll", { name: "reservation.created", arguments: {}, cursor: pa.cursor }))) === -32602);
-  check("push and webhook delivery aren't offered → -32601", (await code(ext(cb, "events/stream", { name: "reservation.created" }))) === -32601 && (await code(ext(cb, "events/subscribe", { name: "reservation.created" }))) === -32601);
+  check("events/stream exists (3.5.0): a forbidden type → -32024 before any stream; events/subscribe (3.4.0): no delivery → -32602", (await code(ext(ca, "events/stream", { name: "task.assigned" }))) === -32024 && (await code(ext(cb, "events/subscribe", { name: "reservation.created" }))) === -32602);
 
   // The agent skill, served by the server.
   const sk = await ext(ca, "skills/list");
@@ -701,18 +708,25 @@ check("audit log received the calls", Array.isArray(entries) && entries.length >
 
 console.log("2.14.0: the conformance kit against this server (spec/SPEC.md)");
 {
-  const { spawnSync } = await import("node:child_process");
+  // Asynchronously: a blocking spawnSync froze this script's event loop for the kit's
+  // whole run, and the next fetch reused a keep-alive socket the server had closed.
+  const { execFile } = await import("node:child_process");
+  const runKit = (args, env) => new Promise((resolve) => execFile(process.execPath, args, { env, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ status: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout, stderr })));
   const kc = await mcp(bob.token);
   const far = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
   const slot = (await kc.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: far, partySize: 2 } } })).structuredContent?.slots?.[0];
-  const kit = spawnSync(process.execPath, ["lib/conformance/cli.mjs", BASE, "--json", "--era", ERA,
+  const kit = await runKit(["lib/conformance/cli.mjs", BASE, "--json", "--era", ERA,
     "--write-op", "createReservation", "--write-args", JSON.stringify({ slotId: slot?.id, name: "Conformance", partySize: 2 }), "--allow-write",
-    "--list-op", "listAllReservations", "--list-args", "{}"], { env: { ...process.env, NAVWEBMCP_TOKEN: bob.token }, encoding: "utf8" });
+    "--list-op", "listAllReservations", "--list-args", "{}",
+    "--gather-op", "book", "--gather-args", JSON.stringify({ date: far, partySize: 2, name: "Conformance" }),
+    "--site-op", "issueRefund", "--site-args", JSON.stringify({ paymentId: "pay_001", reason: "Conformance check", amount: 1 }),
+    "--push-event", "reservation.created", "--push-op", "book", "--push-op-args", JSON.stringify({ date: far, time: "14:00", partySize: 2, name: "Conformance push" }),
+    ...(process.env.E2E_WEBHOOKS === "1" ? ["--webhook-event", "reservation.created", "--webhook-op", "book", "--webhook-op-args", JSON.stringify({ date: far, time: "20:00", partySize: 2, name: "Conformance hook" }), "--webhook-port", "4101"] : [])], { ...process.env, NAVWEBMCP_TOKEN: bob.token });
   let report = null;
   try { report = JSON.parse(kit.stdout); } catch { /* reported below */ }
   check("the kit ran and exited 0", kit.status === 0 && report !== null, { status: kit.status, stderr: kit.stderr?.slice(0, 300) });
-  const notPass = (report?.results ?? []).filter((r) => r.status !== "pass");
-  check(`every one of the ${report?.results?.length ?? "?"} checks passes, the opt-in write and paging checks included`, report?.summary?.pass === report?.results?.length, notPass);
+  const notPass = (report?.results ?? []).filter((r) => r.status !== "pass" && !(r.id === "events.webhook" && r.status === "skip" && process.env.E2E_WEBHOOKS !== "1"));
+  check(`every one of the ${report?.results?.length ?? "?"} checks passes (events.webhook is skipped unless E2E_WEBHOOKS=1), the opt-in write, paging, asking and push checks included`, notPass.length === 0 && (process.env.E2E_WEBHOOKS === "1" ? report?.summary?.skip === 0 : report?.summary?.skip === 1 && report?.results?.some((r) => r.id === "events.webhook" && r.status === "skip")), notPass);
   const spec = await fetch(`${BASE}/spec/SPEC.md`);
   check("the server serves its spec at the path getCapabilities names", spec.status === 200 && (await spec.text()).includes(`**Version ${VERSION}.**`), spec.status);
 }
@@ -760,6 +774,301 @@ console.log("3.1.0: MCP Apps (io.modelcontextprotocol/ui)");
   const approved = await host2.callTool({ name: "invoke", arguments: { name: "cancelReservation", args: { reservationId: booked.id, confirmationToken: reviewToken } } });
   check("...the view's Approve (invoke with the token) cancels it", !approved.isError, approved.content);
   await Promise.all([host.close(), plainClient.close(), adminHost.close()]);
+}
+
+console.log("3.3.0: the server asks for what's missing");
+{
+  const a = await mcp(alice.token);
+  const today = text(await a.callTool({ name: "getContext", arguments: {} })).today;
+  let date;
+  for (let i = 1; i < 14 && !date; i++) {
+    const d = new Date(`${today}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + i);
+    const iso = d.toISOString().slice(0, 10);
+    const s = await a.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: iso, partySize: 2 } } });
+    if (!s.isError && s.structuredContent?.slots?.length) date = iso;
+  }
+  const d1 = text(await a.callTool({ name: "describe_tool", arguments: { name: "book" } }));
+  check("describe_tool lists what book asks for", JSON.stringify(d1.asks) === JSON.stringify(["date", "partySize", "name", "time"]) && !(d1.inputSchema.required ?? []).includes("date"), d1.asks);
+  const r1 = text(await a.callTool({ name: "invoke", arguments: { name: "book", args: {} } }));
+  check("book({}) → INPUT_REQUIRED: date, party size and name now, time later", r1.code === "INPUT_REQUIRED" && r1.input.ask.map((q) => q.field).join() === "date,partySize,name" && r1.input.later.join() === "time", r1);
+  const r2 = text(await a.callTool({ name: "invoke", arguments: { name: "book", args: { date, partySize: 2, name: "E2E asks" } } }));
+  const times = r2.input?.ask?.[0]?.options ?? [];
+  check("...with them, the free times as choices", r2.code === "INPUT_REQUIRED" && r2.input.ask[0].field === "time" && times.length > 0, r2);
+  const r3 = await a.callTool({ name: "invoke", arguments: { name: "book", args: { ...r2.input.known, time: times[0]?.value } } });
+  check("...and with a time it offered, booked", !r3.isError && r3.structuredContent?.reservation?.time === times[0]?.value, r3.structuredContent ?? r3.content);
+  const bad = text(await a.callTool({ name: "invoke", arguments: { name: "book", args: { date: "soon" } } }));
+  check("a field sent but wrong is still INVALID_INPUT", bad.code === "INVALID_INPUT", bad);
+  await a.close();
+
+  // A client that can elicit: the server asks the user, one form per round.
+  const t = new StreamableHTTPClientTransport(new URL(`${BASE}/api/mcp`), { requestInit: { headers: { Authorization: `Bearer ${alice.token}` } } });
+  const e = new Client({ name: "e2e-elicit", version: "1.0.0" }, { capabilities: { elicitation: {} }, ...(ERA === "modern" ? { versionNegotiation: { mode: { pin: MODERN } } } : {}) });
+  const forms = [];
+  e.setRequestHandler("elicitation/create", async (req) => {
+    forms.push(Object.keys(req.params.requestedSchema.properties));
+    const p = req.params.requestedSchema.properties;
+    return "time" in p ? { action: "accept", content: { time: p.time.oneOf[0].const } } : { action: "accept", content: { date, partySize: 2, name: "E2E form" } };
+  });
+  await e.connect(t);
+  const r4 = await e.callTool({ name: "invoke", arguments: { name: "book", args: {} } });
+  if (ERA === "modern") {
+    check("with elicitation: two forms (details, then the times), then booked", forms.length === 2 && forms[1].join() === "time" && !r4.isError && r4.structuredContent?.reservation?.name === "E2E form", { forms, r: r4.structuredContent ?? r4.content });
+  } else {
+    // The 2025 handshake has no stateless elicitation (as for confirmation, above): the agent is asked instead.
+    check("legacy era: no form; INPUT_REQUIRED for the agent instead", forms.length === 0 && r4.isError && text(r4).code === "INPUT_REQUIRED", { forms, r: r4.content });
+  }
+  await e.close();
+}
+
+console.log("3.5.0: events by push (events/stream)");
+{
+  const AnyR = (await import("zod")).z.object({}).passthrough();
+  const SUB = "io.modelcontextprotocol/subscriptionId";
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (cond, ms) => { const end = Date.now() + ms; while (!cond() && Date.now() < end) await sleep(50); return cond(); };
+  const listen = async () => {
+    const client = await mcp(alice.token);
+    const notes = [];
+    client.fallbackNotificationHandler = async (n) => { notes.push({ ...n, at: Date.now() }); };
+    const kind = (k) => notes.filter((n) => n.method === "notifications/events/" + k);
+    const open = (params, opts = {}) => client.request({ method: "events/stream", params: { name: "reservation.created", arguments: {}, ...params } }, AnyR, { timeout: 90_000, ...opts });
+    return { client, notes, kind, open };
+  };
+  const pc = await mcp(alice.token);
+  const today = text(await pc.callTool({ name: "getContext", arguments: {} })).today;
+  const bookOne = async (name) => {
+    for (let i = 5; i < 25; i++) {
+      const d = new Date(today + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + i);
+      const iso = d.toISOString().slice(0, 10);
+      for (const sl of (await pc.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: iso, partySize: 2 } } })).structuredContent?.slots ?? []) {
+        const b = await pc.callTool({ name: "invoke", arguments: { name: "book", args: { date: iso, time: sl.time, partySize: 2, name } } });
+        if (!b.isError) return b.structuredContent.reservation;
+      }
+    }
+    return null;
+  };
+
+  // The wire: a POST answered with an SSE stream whose first frame is active.
+  const ac0 = new AbortController();
+  const envelope = ERA === "modern"
+    ? { "io.modelcontextprotocol/protocolVersion": MODERN, "io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/events": {} } }, "io.modelcontextprotocol/clientInfo": { name: "e2e-raw", version: "1.0.0" } }
+    : undefined;
+  const raw = await fetch(BASE + "/api/mcp", {
+    method: "POST", signal: ac0.signal,
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: "Bearer " + alice.token,
+      "MCP-Protocol-Version": ERA === "modern" ? MODERN : "2025-11-25", "Mcp-Method": "events/stream", "Mcp-Name": "reservation.created" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 41, method: "events/stream", params: { name: "reservation.created", arguments: {}, cursor: null, ...(envelope && { _meta: envelope }) } }),
+  });
+  let firstFrame = null;
+  try {
+    const reader = raw.body.getReader();
+    let buf = "";
+    while (!firstFrame) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += new TextDecoder().decode(value);
+      const line = buf.split("\n").find((l) => l.startsWith("data:"));
+      if (line) firstFrame = JSON.parse(line.slice(5));
+    }
+  } catch { /* checked below */ }
+  ac0.abort();
+  check("on the wire: an SSE response whose first frame is notifications/events/active, tagged with the request id",
+    raw.status === 200 && /text\/event-stream/.test(raw.headers.get("content-type") ?? "") && firstFrame?.method === "notifications/events/active" && firstFrame.params?._meta?.[SUB] === 41 && typeof firstFrame.params.cursor === "string",
+    { status: raw.status, type: raw.headers.get("content-type"), firstFrame });
+
+  // Through the SDK client: open, book, receive; the server's own close; resume.
+  const L = await listen();
+  const opened = Date.now();
+  const first = L.open({ cursor: null, heartbeatMs: 5000 });
+  await until(() => L.kind("active").length > 0, 10_000);
+  const active = L.kind("active")[0];
+  check("active first: cursor, truncated false, the granted heartbeat (5 s)", L.notes[0]?.method === "notifications/events/active" && active?.params?.truncated === false && active.params.heartbeatMs === 5000 && typeof active.params.cursor === "string", L.notes[0]);
+  const r1 = await bookOne("E2E push 1");
+  const booked1 = Date.now();
+  await until(() => L.kind("event").length > 0, 10_000);
+  const e1 = L.kind("event")[0];
+  check("a booking on this instance arrives on the stream within 2 s, with a cursor and the subscription id",
+    e1?.params?.data?.reservationId === r1?.id && e1.at - booked1 < 2000 && typeof e1.params.cursor === "string" && e1.params._meta?.[SUB] === active.params._meta?.[SUB], e1 ? { ms: e1.at - booked1, p: e1.params } : "none");
+  const result = await first.catch((e) => ({ error: e?.code ?? String(e) }));
+  const held = Date.now() - opened;
+  check("the server closes the stream itself (after " + Math.round(held / 1000) + " s, under 60) with the final result", held < 60_000 && !result.error && result._meta?.[SUB] !== undefined, result);
+  check("heartbeats with a cursor in the quiet", L.kind("heartbeat").length > 0 && L.kind("heartbeat").every((h) => typeof h.params.cursor === "string"), L.kind("heartbeat").length);
+  const lastCursor = [...L.notes].reverse().find((n) => typeof n.params?.cursor === "string")?.params.cursor;
+  const r2 = await bookOne("E2E push 2");
+  L.notes.length = 0;
+  const ac1 = new AbortController();
+  const second = L.open({ cursor: lastCursor }, { signal: ac1.signal }).catch(() => null);
+  await until(() => L.kind("event").length > 0, 10_000);
+  await sleep(500);
+  const ids = L.kind("event").map((e) => e.params.data.reservationId);
+  check("resuming from the last cursor: the booking made while closed, and not the one already seen", ids.length === 1 && ids[0] === r2?.id, { ids, r1: r1?.id, r2: r2?.id });
+  ac1.abort();
+  await second;
+
+  // Five streams held open don't block the agent's other calls; a sixth is refused.
+  const held5 = await Promise.all([1, 2, 3, 4, 5].map(() => listen()));
+  const acs = held5.map(() => new AbortController());
+  const runs = held5.map((h, i) => h.open({ cursor: null }, { signal: acs[i].signal }).catch(() => null));
+  await until(() => held5.every((h) => h.kind("active").length > 0), 10_000);
+  const t0 = Date.now();
+  const callWhile = await pc.callTool({ name: "getContext", arguments: {} });
+  const callMs = Date.now() - t0;
+  check("while 5 streams are open, a tools/call from the same agent answers at once (" + callMs + " ms)", held5.every((h) => h.kind("active").length > 0) && !callWhile.isError && callMs < 2000, { callMs, active: held5.map((h) => h.kind("active").length), notes: held5.map((h) => h.notes.map((n) => n.method.split("/").pop())) });
+  const sixth = await L.open({ cursor: null }).then(() => "resolved", (e) => ({ code: e?.code, data: e?.data }));
+  check("a sixth stream from the same agent client → -32025, data.limit streams", sixth?.code === -32025 && sixth.data?.limit === "streams", sixth);
+  acs.forEach((a) => a.abort());
+  await Promise.all(runs);
+  await Promise.all(held5.map((h) => h.client.close()));
+  await L.client.close();
+  await pc.close();
+
+  const batch = await fetch(BASE + "/api/mcp", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: "Bearer " + alice.token },
+    body: JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "events/stream", params: { name: "reservation.created" } }, { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }]),
+  }).then((x) => x.json()).catch(() => null);
+  check("events/stream in a batch → -32602", Array.isArray(batch) && batch.find((m) => m.id === 1)?.error?.code === -32602, batch);
+}
+
+console.log("3.6.0: elicitation in both modes (Are you sure? forms, approval on the site)");
+{
+  const refundArgs = { paymentId: "pay_001", reason: "E2E approval check", amount: 1 };
+  const idOf = (u) => String(u ?? "").match(/\/approve\/([0-9a-f]{32})$/)?.[1];
+  const page = (id, cookie) => fetch(BASE + "/approve/" + id, { redirect: "manual", headers: cookie ? { Cookie: cookie } : {} });
+  const decideOn = (id, decision, cookie) => fetch(BASE + "/api/approvals/" + id, {
+    method: "POST", headers: { "Content-Type": "application/json", Origin: BASE, Cookie: cookie }, body: JSON.stringify({ decision }),
+  });
+  const elicitClient = async (token, elicitation, onElicit) => {
+    const t = new StreamableHTTPClientTransport(new URL(BASE + "/api/mcp"), { requestInit: { headers: { Authorization: "Bearer " + token } } });
+    const e = new Client({ name: "e2e-approvals", version: "1.0.0" }, { capabilities: { elicitation }, ...(ERA === "modern" ? { versionNegotiation: { mode: { pin: MODERN } } } : {}) });
+    e.setRequestHandler("elicitation/create", async (req) => onElicit(req.params));
+    await e.connect(t);
+    return e;
+  };
+  const inv = async (cl, name, args) => cl.callTool({ name: "invoke", arguments: { name, args } });
+  const plain = await mcp(bob.token);
+  const desc = text(await plain.callTool({ name: "describe_tool", arguments: { name: ["issueRefund", "cancelReservation"] } }));
+  const byName = Object.fromEntries((desc.tools ?? []).map((t) => [t.name, t.approval]));
+  check("describe_tool: issueRefund is approved on the site, cancelReservation through the client", byName.issueRefund === "site" && byName.cancelReservation === "client", byName);
+
+  // The token flow, on any client: the link, then the token waits for the site.
+  const first = text(await inv(plain, "issueRefund", refundArgs));
+  const link = first.confirmation?.approvalUrl;
+  check("a refund: CONFIRMATION_REQUIRED with an absolute approvalUrl that names only an id", first.code === "CONFIRMATION_REQUIRED" && link?.startsWith(BASE + "/approve/") && Boolean(idOf(link)), first);
+  const early = text(await inv(plain, "issueRefund", { ...refundArgs, confirmationToken: first.confirmation?.token }));
+  check("...its token alone doesn't run it: the same link comes back", early.code === "CONFIRMATION_REQUIRED" && early.confirmation?.approvalUrl === link, early.code);
+  const out = await page(idOf(link));
+  check("the page, signed out: to the login page, and back here after", out.status >= 300 && out.status < 400 && /\/login\?returnTo=%2Fapprove%2F/.test(out.headers.get("location") ?? ""), { status: out.status, location: out.headers.get("location") });
+  const theirs = await (await page(idOf(link), alice.cookie)).text();
+  check("another user opening it sees it isn't theirs", /Not your approval/.test(theirs));
+  const mine = await (await page(idOf(link), bob.cookie)).text();
+  check("the user it's for sees the preview, with Approve and Decline", /Approval needed/.test(mine) && /Refund 1 of/.test(mine) && /approval-approve/.test(mine));
+  const cross = await fetch(BASE + "/api/approvals/" + idOf(link), { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://evil.example", Cookie: bob.cookie }, body: JSON.stringify({ decision: "approved" }) });
+  check("a decision posted from another origin is refused", cross.status === 403, cross.status);
+  const ok = await decideOn(idOf(link), "approved", bob.cookie);
+  check("Approve on the page", ok.status === 200, ok.status);
+  const ran = await inv(plain, "issueRefund", { ...refundArgs, confirmationToken: first.confirmation?.token });
+  check("...then the same token runs it", !ran.isError, ran.isError ? text(ran) : "ok");
+  check("a second decision is refused", (await decideOn(idOf(link), "declined", bob.cookie)).status === 409);
+
+  if (ERA === "modern") {
+    // URL elicitation: the client is sent to the page; "the user" approves there.
+    const urls = [];
+    const u = await elicitClient(bob.token, { form: {}, url: {} }, async (p) => {
+      urls.push(p);
+      if (p.mode === "url") await decideOn(idOf(p.url), "approved", bob.cookie);
+      return { action: "accept" };
+    });
+    const r = await inv(u, "issueRefund", refundArgs);
+    check("a URL client is sent to the page (mode url), and the refund runs once the user approved there", urls.length === 1 && urls[0].mode === "url" && idOf(urls[0].url) && !r.isError, { asked: urls.map((x) => x.mode), r: r.isError ? text(r) : "ok" });
+    await u.close();
+
+    // "Are you sure?" for a cancel, on a form client.
+    const pc = await mcp(alice.token);
+    const today = text(await pc.callTool({ name: "getContext", arguments: {} })).today;
+    const bookOne = async () => {
+      for (let i = 6; i < 30; i++) {
+        const d = new Date(today + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + i);
+        const iso = d.toISOString().slice(0, 10);
+        for (const sl of (await pc.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: iso, partySize: 2 } } })).structuredContent?.slots ?? []) {
+          const b = await pc.callTool({ name: "invoke", arguments: { name: "book", args: { date: iso, time: sl.time, partySize: 2, name: "E2E approve" } } });
+          if (!b.isError) return b.structuredContent.reservation.id;
+        }
+      }
+      return null;
+    };
+    const forms = [];
+    const f = await elicitClient(alice.token, { form: {} }, (p) => { forms.push(p); return { action: "accept", content: { approve: true } }; });
+    const res1 = await bookOne();
+    const c1 = await inv(f, "cancelReservation", { reservationId: res1 });
+    check("a cancel on a form client: \"Are you sure?\", Yes, cancel reservation; it runs", forms.length === 1 && /^Are you sure\?/.test(forms[0].message) && forms[0].requestedSchema?.properties?.approve?.title === "Yes, cancel reservation" && !c1.isError, { forms, c1: c1.isError ? text(c1) : "ok" });
+    await f.close();
+    const asked = [];
+    const uo = await elicitClient(alice.token, { url: {} }, async (p) => { asked.push(p); if (p.mode === "url") await decideOn(idOf(p.url), "approved", alice.cookie); return { action: "accept" }; });
+    const res2 = await bookOne();
+    const c2 = await inv(uo, "cancelReservation", { reservationId: res2 });
+    check("a client that only opens URLs never gets a form: the cancel goes to the page, and runs", asked.length === 1 && asked[0].mode === "url" && !asked[0].requestedSchema && !c2.isError, { asked: asked.map((x) => x.mode ?? "form"), c2: c2.isError ? text(c2) : "ok" });
+    await uo.close();
+    await pc.close();
+  }
+  await plain.close();
+}
+
+// 3.4.0: events by webhook. Needs the server started with
+// NAVWEBMCP_INSECURE_OUTBOUND_ORIGINS=http://127.0.0.1:4100 (test-only; never in
+// production), so it may POST to this script's receiver; set E2E_WEBHOOKS=1.
+if (process.env.E2E_WEBHOOKS === "1") {
+  console.log("3.4.0: events by webhook");
+  const http = await import("node:http");
+  const crypto = await import("node:crypto");
+  const secret = "whsec_" + crypto.randomBytes(32).toString("base64");
+  const key = Buffer.from(secret.slice(6), "base64");
+  const got = [];
+  const recv = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => { raw += c; });
+    req.on("end", () => {
+      const body = JSON.parse(raw || "{}");
+      const h = req.headers;
+      const want = "v1," + crypto.createHmac("sha256", key).update(`${h["webhook-id"]}.${h["webhook-timestamp"]}.${raw}`).digest("base64");
+      got.push({ body, h, signed: String(h["webhook-signature"]).split(" ").includes(want) });
+      if (body.type === "verification") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ challenge: body.challenge })); }
+      else { res.writeHead(200); res.end(); }
+    });
+  });
+  await new Promise((r) => recv.listen(4100, "127.0.0.1", r));
+  const url = "http://127.0.0.1:4100/hook";
+  const w = await mcp(alice.token);
+  const AnyR = (await import("zod")).z.object({}).passthrough();
+  const req = (method, params) => w.request({ method, params }, AnyR);
+  const list = await req("events/list", {});
+  check("events/list offers webhook delivery", list.events.find((e) => e.name === "reservation.created")?.delivery?.includes("webhook"), list.events[0]);
+  const s = await req("events/subscribe", { name: "reservation.created", arguments: {}, delivery: { mode: "webhook", url, secret }, cursor: null });
+  check("subscribe: a signed verification challenge, then id, refreshBefore, cursor", got[0]?.body?.type === "verification" && got[0].signed && /^sub_/.test(s.id) && s.refreshBefore && s.cursor, { s, v: got[0] });
+  const today = text(await w.callTool({ name: "getContext", arguments: {} })).today;
+  let booked = null;
+  for (let i = 3; i < 14 && !booked; i++) {
+    const d = new Date(`${today}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + i);
+    const iso = d.toISOString().slice(0, 10);
+    const sl = (await w.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: iso, partySize: 2 } } })).structuredContent?.slots?.[0];
+    if (!sl) continue;
+    const b = await w.callTool({ name: "invoke", arguments: { name: "book", args: { date: iso, time: sl.time, partySize: 2, name: "E2E webhook" } } });
+    if (!b.isError) booked = b.structuredContent.reservation;
+  }
+  const until = Date.now() + 15_000;
+  while (!got.some((g) => !g.body.type) && Date.now() < until) await new Promise((r) => setTimeout(r, 200));
+  const ev = got.find((g) => !g.body.type);
+  check("the booking arrives by webhook within seconds: signed, with the subscription id", ev?.signed && ev.h["x-mcp-subscription-id"] === s.id && ev.body.name === "reservation.created" && ev.body.data?.reservationId === booked?.id && typeof ev.body.cursor === "string", ev ? { b: ev.body, signed: ev.signed } : "nothing arrived");
+  await req("events/unsubscribe", { name: "reservation.created", arguments: {}, delivery: { url } });
+  const before = got.length;
+  await w.callTool({ name: "invoke", arguments: { name: "cancelReservation", args: { reservationId: booked?.id } } });
+  await new Promise((r) => setTimeout(r, 2000));
+  check("after unsubscribe, nothing more is delivered", got.length === before, got.slice(before).map((g) => g.body));
+  let refused = null;
+  try { await req("events/subscribe", { name: "reservation.created", arguments: {}, delivery: { mode: "webhook", url: "https://127.0.0.1/hook", secret }, cursor: null }); } catch (e) { refused = e; }
+  check("a private https address is refused (InvalidParams)", refused?.code === -32602, refused?.code);
+  await w.close();
+  recv.close();
 }
 
 console.log(`\n${pass} passed, ${failCount} failed`);
