@@ -185,6 +185,26 @@ describe('money and access: approval on the site', { timeout: 20_000 }, () => {
     expect(textOf(r).code).toBe('CONFIRMATION_DENIED')
   })
 
+  it('a batch of two site approvals: declining to open one page does not deny the other', async () => {
+    await signIn('u_bob')
+    const urls: string[] = []
+    await connect('admin', 'u_bob', { url: {} }, async (req) => {
+      const url = req.params.url as string
+      if (!urls.includes(url)) urls.push(url)
+      // The first page is opened and approved; the second is not opened.
+      if (url === urls[0]) { await decide(idOf(url)!, 'approved'); return { action: 'accept' } }
+      return { action: 'decline' }
+    })
+    const r = (await client!.callTool({ name: 'invoke', arguments: { calls: [
+      { name: 'issueRefund', args: { ...refund, reason: 'First' } },
+      { name: 'issueRefund', args: { ...refund, reason: 'Second' } },
+    ] } })) as { content: { text: string }[] }
+    const results = textOf(r).results as { success: boolean; error?: { code: string } }[]
+    expect(urls).toHaveLength(2)
+    expect(results[0].success).toBe(true)
+    expect(results[1].error?.code).toBe('CONFIRMATION_DENIED')
+  })
+
   it('the user won\'t open the page: CONFIRMATION_DENIED', async () => {
     await connect('admin', 'u_bob', { url: {} }, () => ({ action: 'cancel' }))
     const r = await invoke('issueRefund', refund)
@@ -281,6 +301,20 @@ describe('form polish', { timeout: 20_000 }, () => {
     expect(form.requestedSchema.properties.date).toMatchObject({ type: 'string', format: 'date' })
     const { getUserById } = await import('@/lib/auth')
     expect(form.requestedSchema.properties.name.default).toBe(getUserById('u_alice')!.displayName)
+  })
+
+  it('a multi-select of numbers or booleans gets them back as numbers or booleans; a list of anything else is not offered as a form', async () => {
+    const { inputForm, coerce } = await import('@navwebmcp/server/mcp')
+    const ask = (items: Record<string, unknown>) => inputForm({
+      known: {}, later: [],
+      ask: [{ field: 'sizes', prompt: 'Which sizes?', schema: { type: 'array', items }, options: [{ value: 1, label: 'One' }, { value: 2, label: 'Two' }] }],
+    })
+    const nums = ask({ type: 'integer' })!
+    expect(nums.types.sizes).toBe('array:integer')
+    expect(coerce(['1', '2'], nums.types.sizes)).toEqual([1, 2])
+    expect(coerce(['true', 'false'], 'array:boolean')).toEqual([true, false])
+    expect(coerce(['vip'], ask({ type: 'string' })!.types.sizes)).toEqual(['vip'])
+    expect(ask({ type: 'object' })).toBeUndefined()
   })
 
   it('a list with choices is a multi-select', async () => {

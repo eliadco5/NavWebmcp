@@ -588,7 +588,7 @@ async function confirmationGate(
 
   for (const t of elicited?.siteTokens ?? []) {
     if ((await checkConfirmationToken(t, binding)) !== "ok") continue;
-    if (elicited!.siteAccepted === false) return denied();
+    if (elicited!.siteDeclined?.includes(t)) return denied();
     const decided = await bySite(t);
     if (decided) return decided;
   }

@@ -7,7 +7,7 @@
 // MCP endpoint authenticate through here.
 import { SESSION_COOKIE } from "@/lib/constants";
 import {
-  getOrProvisionUser, claimsForToken, COOKIE_OPTS, type TokenClaims,
+  getOrProvisionUser, claimsForToken, sessionForCookie, COOKIE_OPTS, type TokenClaims,
 } from "@/lib/auth-tokens";
 import type { User } from "@/lib/auth";
 import { endRecord, getEnd, recordClient, recordSession, revokeRecord, touch } from "./sessions";
@@ -178,3 +178,19 @@ export async function authenticateAgentToken(
 }
 
 export { COOKIE_OPTS };
+
+/**
+ * Read-only counterpart of authenticateSession(), for Server Components (the
+ * approval page): Next.js forbids setting or deleting cookies while rendering
+ * one. It never provisions a demo session, clears a cookie, records or touches
+ * a session; a visitor without a live session simply isn't signed in (the page
+ * sends them to /login, a Route Handler, which can set cookies).
+ */
+export async function readSession(cookieStore: Pick<CookieStore, "get">): Promise<{ user: User; sid: string } | null> {
+  const raw = cookieStore.get(SESSION_COOKIE)?.value;
+  const session = raw ? sessionForCookie(raw) : null;
+  if (!session) return null;
+  if (await getEnd(session.sid)) return null;
+  const resolved = await resolveUser(session.user);
+  return resolved.ok ? { user: resolved.user, sid: session.sid } : null;
+}

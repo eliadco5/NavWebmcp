@@ -7,7 +7,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { experimental_registerMcpEvents, type ExperimentalMcpEventDefinition, type ExperimentalMcpEventsOptions } from "mcp-handler";
 import { z } from "zod";
 import { inputObject, type TokenScope } from "@navwebmcp/server";
-import { getUserById, roleSatisfies, type Role } from "@/lib/auth";
+import { roleSatisfies, type Role } from "@/lib/auth";
 import { EVENT_TYPES } from "../types";
 import { checkSubscription, EventsError, type Viewer } from "../poll";
 import { prepare, remove, upsert, type SubscriberInfo } from "./store";
@@ -37,9 +37,9 @@ function definitions(viewer: Viewer): ExperimentalMcpEventDefinition[] {
     // Called at subscribe time and by delivery validation, with the principal only.
     authorize: (args: Record<string, unknown>, ctx: { principal: string }) => {
       const userId = ctx.principal.replace(/^user:/, "");
-      const role = getUserById(userId)?.role ?? viewer.role;
+      // The role the caller's token carries: a user id doesn't say it (lib/events/access.ts).
       try {
-        checkSubscription(t.name, args, { ...viewer, userId, role });
+        checkSubscription(t.name, args, { ...viewer, userId });
         return true;
       } catch (err) {
         if (err instanceof EventsError) return false;
