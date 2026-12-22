@@ -7,6 +7,8 @@ export interface BookInput {
   time: string;
   partySize: number;
   name: string;
+  /** 3.7.0: the guest's comment for the restaurant. */
+  comment?: string;
 }
 
 export interface BookResult {
@@ -18,7 +20,7 @@ export async function bookOrchestration(
   input: BookInput,
   call: (name: string, params: Record<string, unknown>) => Promise<unknown>
 ): Promise<Result<BookResult>> {
-  const { date, time, partySize, name } = input;
+  const { date, time, partySize, name, comment } = input;
 
   // 1. AVAILABILITY — find the slot matching date/time/partySize
   const availResult = await call("searchAvailability", { date, partySize }) as {
@@ -42,6 +44,7 @@ export async function bookOrchestration(
     slotId: slot.id,
     name,
     partySize,
+    ...(comment && { comment }),
   }) as {
     success: boolean;
     data?: { reservation: Reservation };

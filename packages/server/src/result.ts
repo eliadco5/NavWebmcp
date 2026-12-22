@@ -92,6 +92,9 @@ export interface InputRequest {
   /** Fields still missing whose questions depend on the answers to `ask`:
    *  the next round asks for them. */
   later: string[];
+  /** Optional fields to show the user (3.7.0): they may fill them in or skip
+   *  them. Absent when there are none. `known` then has `offersShown: true`. */
+  offer?: InputAsk[];
 }
 
 /** What a write would do, said before it runs (NavWebMcp ≥ 2.6.0). */
@@ -137,7 +140,7 @@ export const PROTOCOL_ERROR_CODES = {
   CONFIRMATION_STALE:    { retryable: false, hint: "The token doesn't match this call: the arguments changed, or it expired or was used. Show the user the new confirmation.preview, then use the new token." },
   CONFIRMATION_DENIED:   { retryable: false, hint: "The user refused. Stop; do not retry." },
   CANCELLED:             { retryable: false, hint: "You cancelled the call; nothing was done." },
-  INPUT_REQUIRED:        { retryable: false, hint: "Ask the user for every field in input.ask in one message (offer input.ask[].options when present), then re-call with input.known plus the answers. Nothing was done yet." },
+  INPUT_REQUIRED:        { retryable: false, hint: "In one message, ask the user for every field in input.ask (offer input.ask[].options when present) and mention each input.offer field as optional, then re-call with input.known plus the answers (leave out offered fields the user skips). Nothing was done yet." },
   INPUT_DECLINED:        { retryable: false, hint: "The user didn't give the details. Stop; do not retry." },
   VALIDATION_FAILED:     { retryable: false, hint: "The write could not be confirmed afterwards. Read the current state before retrying, so you don't repeat a write that did land." },
   INSUFFICIENT_CREDITS:  { retryable: true,  hint: "Out of credits. Wait credits.retryAfterMs, then retry; batch calls with invoke({ calls }) to spend less." },

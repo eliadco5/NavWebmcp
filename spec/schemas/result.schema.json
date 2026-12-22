@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:3.6.0:result",
+  "$id": "urn:navwebmcp:spec:3.7.0:result",
   "title": "NavWebMcp Result",
   "anyOf": [
     {
@@ -243,6 +243,41 @@
                     "type": "string"
                   },
                   "description": "Fields the next round asks for, once these are answered"
+                },
+                "offer": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "field": {
+                        "type": "string"
+                      },
+                      "prompt": {
+                        "type": "string",
+                        "description": "The question to put to the user"
+                      },
+                      "schema": {
+                        "type": "object",
+                        "additionalProperties": {},
+                        "description": "The field's JSON Schema"
+                      },
+                      "default": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ],
+                        "description": "A suggested answer, to offer pre-filled"
+                      }
+                    },
+                    "required": [
+                      "field",
+                      "prompt",
+                      "schema"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "3.7.0: optional fields to show the user, who may fill them in or skip them"
                 }
               },
               "required": [

@@ -26,7 +26,7 @@ import { captureEvents } from "./ports/events.js";
 import { accessOf, canAccess, principalRefusal, scopeRefusal, type Access } from "./scope.js";
 import { REASON_FIELD, hasInjectedReason, reasonOf } from "./reason.js";
 import { CALL_WINDOW_MS, callCounter, callWindow } from "./ports/call-limit.js";
-import { gatherInput, missingAsks } from "./asks.js";
+import { OFFERS_SHOWN_FIELD, gatherInput, missingAsks, missingOffers } from "./asks.js";
 
 /**
  * The single execution path for every operation call, whatever surface it came
@@ -179,6 +179,7 @@ export async function executeDetailed(
     childKeySeq: new Map(),
     approvedBy: undefined,
     dryRun: undefined,
+    dispatches: undefined,
     reason: undefined,
   };
   const callCtx: OperationContext = { ...ctx, actor, meta };
@@ -296,18 +297,25 @@ export async function executeDetailed(
     // 3.3.0: an asked-for field left out. Answer with the questions (and the
     // choices, from the operation's own reads) instead of running: no
     // handler, no idempotency claim, no confirmation token.
+    // 3.7.0: optional fields the server offers an agent's caller once, in the
+    // same round as the questions when there are any. Only the agent's own
+    // calls (top level, or dispatched for it by invoke), never a composite's.
+    meta.dispatches = op.dispatchesOps === true || undefined;
+    const ownCall = !nested || parentMeta.dispatches === true;
+    const offered = ownCall ? missingOffers(op, data, actor) : [];
     const missing = missingAsks(op, data);
-    if (missing.length > 0) {
-      return finish("input", await withDeadline(gatherInput(op, data, missing, callCtx), deadlineMs));
+    if (missing.length > 0 || offered.length > 0) {
+      return finish("input", await withDeadline(gatherInput(op, data, missing, callCtx, offered), deadlineMs));
     }
 
     // 2.6.0 control fields: they steer execute() and never reach the handler.
     const dryRun = acceptsDryRun(op) && data[DRY_RUN_FIELD] === true;
     const presentedToken = op.requiresConfirmation ? data[CONFIRMATION_TOKEN_FIELD] : undefined;
-    if (DRY_RUN_FIELD in data || CONFIRMATION_TOKEN_FIELD in data) {
+    if (DRY_RUN_FIELD in data || CONFIRMATION_TOKEN_FIELD in data || OFFERS_SHOWN_FIELD in data) {
       data = { ...data };
       delete data[DRY_RUN_FIELD];
       delete data[CONFIRMATION_TOKEN_FIELD];
+      delete data[OFFERS_SHOWN_FIELD];
     }
     // 2.10.0 audit reason: recorded for the call; the injected field never
     // reaches the handler (an op's own `reason` input does). A write inside a

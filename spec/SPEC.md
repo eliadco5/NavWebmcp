@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 3.6.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.7.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
@@ -78,7 +78,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 ### 5.6 `describe_tool`
 - **5.6.1** It MUST accept one name or an array of names (the array form answers `{ tools }`). For each name it MUST return the operation's `inputSchema` and `outputSchema` as JSON Schema, its `permission`, `requiresConfirmation` and `credits`, or, per name, an `error` (`UNKNOWN_TOOL` with `suggestions`, or `FORBIDDEN`). **Check:** `describe.schema`, `describe.unknown`
 - **5.6.2** It SHOULD return `sideEffects` for every write, and MAY return `preconditions`, `nextSteps`, `compensatedBy` and, on request, `examples`.
-- **5.6.3** For an operation that asks for missing input (§ 9.4, ≥ 3.3.0), it MUST return `asks`: the fields a caller may leave out.
+- **5.6.3** For an operation that asks for missing input (§ 9.4, ≥ 3.3.0), it MUST return `asks`: the fields a caller may leave out. For an operation that offers optional fields (§ 9.4.8, ≥ 3.7.0), it MUST return `offers`.
 
 ## 6. Invocation
 
@@ -146,6 +146,11 @@ An operation can name fields the server asks for when a caller doesn't know them
 - **9.4.5** A call with `known` plus an answer for each field in `ask` MUST behave as any call with those arguments: it runs, or answers `INPUT_REQUIRED` for the next round.
 - **9.4.6** Where the MCP client declares `elicitation` with form mode, the server MAY ask the user itself, one form per round, and continue the call with the answers; a refusal MUST be `INPUT_DECLINED`. Inside an `invoke` batch, an item's `INPUT_REQUIRED` MUST be returned as is.
 - **9.4.7** (≥ 3.6.0) An `ask` item MAY carry `default`, a suggested answer to offer pre-filled; the caller may send another.
+- **9.4.8** (≥ 3.7.0) An operation MAY name optional fields to **offer**: ones a person sees on the site's own form (a comment) but an agent would only ask about if the user raised them. They MUST stay optional, MUST NOT also be asked fields, and `describe_tool` MUST list them in `offers` (5.6.3). The operation MUST also accept the boolean control field `offersShown`, which never reaches the handler.
+- **9.4.9** A call from an agent that leaves out an offered field, without `offersShown: true` and not a `dryRun`, MUST answer `INPUT_REQUIRED` as in 9.4.2 (and MUST NOT run, claim a key or mint a token), with `input.offer`: each missing offered field as `{ field, prompt, schema, default? }`. `ask` MAY be empty. `known` MUST include `offersShown: true`, so a re-call with `known` plus the answers is never offered again. When the call also leaves out asked fields, the offers MUST come in the same round. Calls a person makes in the site's own UI, and calls an operation makes for itself (not `invoke`), MUST NOT be offered.
+
+  **Check:** `input.offer` (needs `--offer-op`)
+- **9.4.10** With form-mode elicitation (9.4.6), offered fields MUST be in the same form but not required; a field left empty MUST be treated as left out.
 
 ## 10. Lists and output options
 
@@ -246,6 +251,7 @@ A server that offers Events MAY offer push delivery (`events/stream`), as in the
 | `write.idempotent` | 9.1.2 | `--write-op`, an operation marked `idempotent` |
 | `list.paging` | 10.1.2 | `--list-op` |
 | `input.gather` | 9.4.2 | `--gather-op`, an operation that lists `asks` |
+| `input.offer` | 9.4.9 | `--offer-op`, an operation that lists `offers`, and its other arguments in `--offer-args` |
 | `events.webhook` | 13.4.1, 13.4.3, 13.4.4 | `--webhook-event`, `--webhook-op` (a write that emits it); the kit runs a receiver on `--webhook-port`, which the server must be allowed to reach |
 | `events.push` | 13.5.1, 13.5.2 | runs by default; `--push-op` (a write that emits the event) also checks a delivery |
 | `confirm.modes` | 9.2.4, 9.2.5 | runs by default (no form to a URL-only client); `--site-op`, `--site-args` (a write with `approval: "site"`) also check its token waits for the site |

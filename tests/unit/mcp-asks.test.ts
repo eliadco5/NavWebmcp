@@ -63,7 +63,9 @@ describe('asking for missing input over MCP (3.3.0)', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const r = (await client.callTool({ name: 'invoke', arguments: { name: 'book', args: {} } })) as any
     expect(forms).toHaveLength(2)
-    expect(Object.keys(forms[0].requestedSchema.properties)).toEqual(['date', 'partySize', 'name'])
+    // 3.7.0: the offered comment rides along in the first form, not required.
+    expect(Object.keys(forms[0].requestedSchema.properties)).toEqual(['date', 'partySize', 'name', 'comment'])
+    expect(forms[0].message).toMatch(/Optional:/)
     expect(forms[0].requestedSchema.properties.partySize.type).toBe('integer')
     expect(forms[0].requestedSchema.required).toEqual(['date', 'partySize', 'name'])
     expect(forms[0].message).toMatch(/book a table/i)
@@ -72,6 +74,9 @@ describe('asking for missing input over MCP (3.3.0)', () => {
     expect(time.oneOf[0].title).toMatch(/seats/)
     expect(r.isError).toBeFalsy()
     expect(r.structuredContent.reservation).toMatchObject({ date, partySize: 2, name: 'Form Filler', time: time.oneOf[0].const })
+    // Left empty, so not stored; and not offered again in the second form.
+    expect(r.structuredContent.reservation.comment).toBeUndefined()
+    expect(Object.keys(forms[1].requestedSchema.properties)).toEqual(['time'])
   })
 
   it('works on the native tool too, not only through invoke', async () => {
@@ -108,6 +113,8 @@ describe('asking for missing input over MCP (3.3.0)', () => {
     expect(err.code).toBe('INPUT_REQUIRED')
     expect(err.input.ask.map((a: { field: string }) => a.field)).toEqual(['date', 'partySize', 'name'])
     expect(err.input.later).toEqual(['time'])
+    expect(err.input.offer.map((a: { field: string }) => a.field)).toEqual(['comment'])
+    expect(err.input.known.offersShown).toBe(true)
   })
 
   it('inside an invoke batch, the item carries INPUT_REQUIRED and no form is shown', async () => {
@@ -124,6 +131,74 @@ describe('asking for missing input over MCP (3.3.0)', () => {
     const book = (await client.listTools()).tools.find((t) => t.name === 'book')!
     expect(book.inputSchema.required ?? []).toEqual([])
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect((book.inputSchema.properties as any).time.description).toMatch(/server asks for it/)
+    expect((book.inputSchema.properties as any).time.description).toMatch(/server asks/)
+  })
+})
+
+describe('offering optional fields over MCP (3.7.0)', () => {
+  async function fullBook() {
+    const date = await dateWithSlots(2)
+    const { execute } = await import('@navwebmcp/server')
+    const { customerCtx } = await import('@/tests/helpers')
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const avail = (await execute('searchAvailability', { date, partySize: 2 }, customerCtx)) as any
+    return { date, time: avail.data.slots[0].time, partySize: 2, name: 'Offer Test' }
+  }
+
+  it('a complete call gets one form with only the optional comment; what the user writes is stored', async () => {
+    const args = await fullBook()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const forms: any[] = []
+    await connect({ elicit: (req) => { forms.push(req.params); return { action: 'accept', content: { comment: 'Anniversary' } } } })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const r = (await client.callTool({ name: 'invoke', arguments: { name: 'book', args } })) as any
+    expect(forms).toHaveLength(1)
+    expect(Object.keys(forms[0].requestedSchema.properties)).toEqual(['comment'])
+    expect(forms[0].requestedSchema.required).toEqual([])
+    expect(forms[0].message).toMatch(/optional/i)
+    expect(r.isError, r.content[0].text).toBeFalsy()
+    expect(r.structuredContent.reservation.comment).toEqual({ untrusted: 'Anniversary' })
+  })
+
+  it('a comment left empty is skipped: the booking runs without one', async () => {
+    const args = await fullBook()
+    await connect({ elicit: () => ({ action: 'accept', content: { comment: '' } }) })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const r = (await client.callTool({ name: 'invoke', arguments: { name: 'book', args } })) as any
+    expect(r.isError, r.content[0].text).toBeFalsy()
+    expect(r.structuredContent.reservation.comment).toBeUndefined()
+  })
+
+  it('declining the optional form is INPUT_DECLINED, and nothing is booked', async () => {
+    const args = await fullBook()
+    await connect({ elicit: () => ({ action: 'decline' }) })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const r = (await client.callTool({ name: 'invoke', arguments: { name: 'book', args } })) as any
+    expect(JSON.parse(r.content[0].text).code).toBe('INPUT_DECLINED')
+  })
+
+  it('a client without elicitation gets INPUT_REQUIRED with input.offer and nothing to ask', async () => {
+    const args = await fullBook()
+    await connect()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const r = (await client.callTool({ name: 'invoke', arguments: { name: 'book', args } })) as any
+    const err = JSON.parse(r.content[0].text)
+    expect(err.code).toBe('INPUT_REQUIRED')
+    expect(err.input.ask).toEqual([])
+    expect(err.input.offer).toEqual([expect.objectContaining({ field: 'comment', schema: expect.objectContaining({ type: 'string', maxLength: 500 }) })])
+    expect(err.input.known).toMatchObject({ ...args, offersShown: true })
+    // Re-calling with known runs it.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const again = (await client.callTool({ name: 'invoke', arguments: { name: 'book', args: err.input.known } })) as any
+    expect(again.isError, again.content[0].text).toBeFalsy()
+  })
+
+  it('describe_tool lists the offers', async () => {
+    await connect()
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const r = (await client.callTool({ name: 'describe_tool', arguments: { name: 'book' } })) as any
+    const d = r.structuredContent?.tools?.[0] ?? r.structuredContent
+    expect(d.offers).toEqual(['comment'])
+    expect(d.inputSchema.properties.offersShown.type).toBe('boolean')
   })
 })

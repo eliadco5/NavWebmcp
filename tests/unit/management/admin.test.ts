@@ -69,7 +69,7 @@ describe('access control', () => {
 describe('"who created this reservation?" — asked by an admin\'s agent', () => {
   it('getEntityHistory names the agent that created it and through which surface', async () => {
     await signIn('u_alice')
-    const booked = await call('book', { date: '2026-07-07', time: '18:00', partySize: 2, name: 'Dana' }, { 'x-navwebmcp-channel': 'webmcp', 'x-navwebmcp-agent': 'Gemini' })
+    const booked = await call('book', { date: '2026-07-07', time: '18:00', partySize: 2, name: 'Dana', offersShown: true }, { 'x-navwebmcp-channel': 'webmcp', 'x-navwebmcp-agent': 'Gemini' })
     const resId = booked.data.reservation.id
 
     await signIn('u_bob')

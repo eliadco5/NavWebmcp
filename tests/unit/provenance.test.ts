@@ -44,7 +44,7 @@ describe('stamp()', () => {
 describe('records carry who created them', () => {
   it('a reservation booked by clicking says human; one booked by the in-page agent says agent', async () => {
     const byHand = await callAs('u_alice', 'book', BOOK, { 'x-navwebmcp-channel': 'ui' })
-    const byAgent = await callAs('u_alice', 'book', { ...BOOK, time: '20:00' }, { 'x-navwebmcp-channel': 'webmcp', 'x-navwebmcp-agent': 'Gemini' })
+    const byAgent = await callAs('u_alice', 'book', { ...BOOK, time: '20:00', offersShown: true }, { 'x-navwebmcp-channel': 'webmcp', 'x-navwebmcp-agent': 'Gemini' })
     expect(byHand.data.reservation.createdBy).toMatchObject({ actorType: 'human', userId: 'u_alice', channel: 'ui' })
     expect(byAgent.data.reservation.createdBy).toMatchObject({ actorType: 'agent', userId: 'u_alice', channel: 'webmcp', agentName: 'Gemini' })
 

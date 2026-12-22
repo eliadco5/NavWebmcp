@@ -127,7 +127,7 @@ describe('execute() enforces every scope dimension after RBAC', () => {
     // book is in reservation.booking; createReservation, which it calls, too.
     // A token for book alone can't reach createReservation through it.
     const bookOnly = scoped(customerCtx, { operations: ['book'] })
-    const r = await execute('book', { date: DATE, time: '18:00', partySize: 2, name: 'Nested' }, bookOnly)
+    const r = await execute('book', { date: DATE, time: '18:00', partySize: 2, name: 'Nested', offersShown: true }, bookOnly)
     expect(JSON.stringify(r)).toMatch(/scope doesn't include '(searchAvailability|createReservation)'/)
   })
 

@@ -23,6 +23,35 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.7.0
+
+Offers, roadmap step 3.x A5. `asks` (3.3.0) covers the fields an operation needs; offers
+cover the optional ones a person sees on the site's own form but an agent only asks about
+if the user brings them up.
+
+- **`offers`** on an operation names optional input fields to show the user.
+  `describe_tool` lists them in `offers`; the field's description ends "Omit: offered to
+  the user once."; the operation accepts a new control field, `offersShown`.
+- **The round:** an agent's call that leaves an offered field out answers `INPUT_REQUIRED`
+  once, with `input.offer: [{ field, prompt, schema, default? }]` (`ask` may be empty) and
+  `offersShown: true` in `input.known`, so the re-call runs. When asked fields are missing
+  too, the offers come in the same round. Nothing runs; it costs a read.
+- **Not offered:** a person's calls from the site's UI, a composite's own nested calls,
+  `dryRun`, and any call with `offersShown: true`. `invoke` relays the round as for asks.
+- **Elicitation:** offered fields join the same form, not required; a field left empty is
+  left out.
+- **First use:** reservations gain an optional `comment` (free text, `{ untrusted }` in
+  results): on `book` (offered) and `createReservation`, in the booking form, the
+  reservation lists, and the availability view, which sends `offersShown: true` because the
+  user sees the box.
+- **Behaviour change for agents:** a complete `book` call without `comment` now takes one
+  more round. To skip it, send `offersShown: true` once the user has said there's nothing to
+  add.
+- **Wording:** the note on asked fields is now "Omit: server asks." (was "Optional: if
+  left out, the server asks for it."), and `book`'s descriptions are shorter, so
+  `describe_tool(book)` stays inside one 4 KB credit size unit.
+- **Spec:** § 5.6.3 and 9.4.8–9.4.10; conformance check `input.offer` (`--offer-op`).
+
 ## 3.6.0
 
 Elicitation in both modes, roadmap step 3.x A4. Form mode was used since 2.6.0
