@@ -58,6 +58,7 @@ const CHANNEL_LABEL: Record<Channel, string> = {
   webmcp: "in-page agent",
   mcp: "MCP",
   internal: "system",
+  service: "another service",
 };
 
 /** "Alice · via Claude (MCP)", "Alice (the app)", "System". */

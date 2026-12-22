@@ -40,7 +40,7 @@ export const ProvenanceSchema = (described = true) => {
     actorType: d(z.enum(["human", "agent", "system"]), "human = a person in the app; agent = an AI agent acting for userId"),
     userId: d(z.string(), "Accountable user (for agents, the user who authorised it)"),
     role: z.enum(["customer", "support", "admin"]),
-    channel: z.enum(["ui", "webmcp", "mcp", "internal"]),
+    channel: z.enum(["ui", "webmcp", "mcp", "internal", "service"]),
     agentClientId: z.string().optional(),
     agentName: d(z.string().optional(), "Self-reported agent software name"),
     sessionId: z.string().optional(),

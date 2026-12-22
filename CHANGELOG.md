@@ -23,6 +23,39 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.9.0
+
+Public and internal operations. Some APIs are for the platform's own modules and
+services to call on each other, and outside agents should never see them. Additive:
+every existing operation is public and nothing about it changes.
+
+- **`visibility`** on an operation: `"public"` (default) or `"internal"`. An internal op
+  can't also be `alwaysOn` or `runsInPage`, or use `requiresConfirmation`, `asks` or
+  `offers`: `defineOperation` throws, because nobody is on the other end to ask.
+- **Hidden from every public caller:** an internal op is never in `tools/list`, `explore`,
+  `search`, `getCapabilities` or its `capabilityHash` (adding one leaves the hash as it
+  was), never suggested, and can't be named in an agent token's scope. `describe_tool`,
+  `load_tools` and a call to it (MCP, WebMCP, `/api/call`, `invoke` single or batch)
+  answer `UNKNOWN_TOOL` with the same message as a name that doesn't exist. Credits admit
+  it as an unknown name too.
+- **Composites still reach it:** a call a composite makes through `makeDispatch` may run
+  an internal op, with the composite caller's role checked against the op's `roles`.
+  `invoke` dispatches for its caller, so its calls are held to the caller's view.
+- **Service identity:** `OperationContext.service` (`{ id, operations }`, built with
+  `serviceContext()`) is another service calling. It may call exactly the operations it
+  lists, internal or public, plus the always-on tools it discovers them with, which list
+  only those. A listed composite runs whole, without listing what it calls. No role,
+  grant, deny or token scope applies to a service. Its calls aren't metered. Its actor is
+  `type: "system"` with `service: { id }`, accountable as `service:<id>`, on the new
+  channel `"service"`. Audit, input validation, idempotency, dryRun, fan-out limits and
+  deadlines apply as usual.
+- **Transport (the demo host):** `POST /api/service/call` with
+  `Authorization: Bearer svc.…` and `{ name, params }`. Service tokens are HMAC-signed in
+  their own domain, are never accepted as a session or agent token (nor those as a
+  service token), last 1 h by default and at most 24 h, and are minted by an admin with
+  `POST /api/admin/service-tokens` (`{ id, operations, expiresInS? }`; every name must be
+  registered). The demo has one internal op, `getStoreStats`.
+
 ## 3.8.0
 
 Secure input: payments the model never sees. Additive: ordinary asks are unchanged.

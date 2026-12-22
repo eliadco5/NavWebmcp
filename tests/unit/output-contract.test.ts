@@ -203,6 +203,7 @@ const CASES: Record<string, Case[]> = {
   listUserSessions: [{ args: () => ({}) }, { args: () => ({ connectedOnly: true }) }],
   listAgentClients: [{ args: () => ({}) }],
   listWebhookSubscriptions: [{ args: () => ({}) }, { args: () => ({ failingOnly: true }) }],
+  getStoreStats: [{ args: () => ({}) }],
   revokeAgentClient: [{ args: () => ({ clientId: 'c_contract', confirm: true }) }],
   revokeSession: [{ args: () => ({ sessionId: 's_contract', confirm: true }) }],
   getCreditLedgers: [{ args: () => ({}) }, { args: () => ({ kind: 'agent', limit: 5 }) }],

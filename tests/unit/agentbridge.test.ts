@@ -103,6 +103,16 @@ describe("register", () => {
     expect(tool).toBeDefined();
   });
 
+  it("never registers an internal op (3.9.0), whatever the role", async () => {
+    const { AgentBridge } = await import("@navwebmcp/server/webmcp");
+    const bridge = new AgentBridge({ getUserRole: () => "admin" });
+    bridge.register({ ...fakeOp, name: "internalOp", visibility: "internal" });
+    bridge.register({ ...fakeOp, name: "publicOp", visibility: "public" });
+    const names = document.modelContext!.getTools!().map((t) => t.name);
+    expect(names).toContain("publicOp");
+    expect(names).not.toContain("internalOp");
+  });
+
   it("does NOT register an op when the user's role is not in op.roles", async () => {
     const { AgentBridge } = await import("@navwebmcp/server/webmcp");
     const bridge = new AgentBridge({ getUserRole: () => "customer" });

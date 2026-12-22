@@ -23,6 +23,8 @@ export interface AgentBridgeRegistration {
   /** See Operation.openOutput. */
   openOutput?: boolean;
   tags?: string[];
+  /** See Operation.visibility (3.9.0): an internal one is ignored. */
+  visibility?: "public" | "internal";
   /** `signal` aborts when the WebMCP caller cancels the execution. */
   handler: (input: Record<string, unknown>, ctx: OperationContext, options?: { signal?: AbortSignal }) => Promise<unknown>;
 }
@@ -152,6 +154,8 @@ export class AgentBridge {
     // a native implementation's behavior there is unspecified — dedupe here
     // instead of leaning on that.
     if (this.registrations.some((r) => r.name === reg.name)) return;
+    // 3.9.0: an internal op is never an in-page tool, whoever registers it.
+    if (reg.visibility === "internal") return;
 
     const role = this.getUserRole();
     // Skip registration if the caller's role is not permitted

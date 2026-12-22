@@ -23,7 +23,9 @@ import {
   isIdempotentOp, scopeKey, sha256Hex, type IdempotencyRecord,
 } from "./ports/idempotency.js";
 import { captureEvents } from "./ports/events.js";
-import { accessOf, canAccess, principalRefusal, scopeRefusal, type Access } from "./scope.js";
+import { accessOf, canAccess, hiddenFrom, rbacRefusal, scopeRefusal, type Access } from "./scope.js";
+import { roles } from "./roles.js";
+import type { ServiceIdentity } from "./access.js";
 import { REASON_FIELD, hasInjectedReason, reasonOf } from "./reason.js";
 import { CALL_WINDOW_MS, callCounter, callWindow } from "./ports/call-limit.js";
 import { OFFERS_SHOWN_FIELD, deferredCallOf, gatherInput, invalidSecure, missingAsks, missingOffers, resolveSecureFields, secureFields } from "./asks.js";
@@ -81,6 +83,20 @@ export function requestMeta(channel: Channel, headers?: Headers): CallMeta {
     channel,
     ip: forwarded ? forwarded.split(",")[0].trim() : headers?.get("x-real-ip") ?? undefined,
     userAgent: headers?.get("user-agent") ?? undefined,
+  };
+}
+
+/** The context for a call from another service (3.9.0), once the host has
+ *  verified its service token. Its actor is "system", accountable as
+ *  `service:<id>`; it holds the lowest role only because a context needs one:
+ *  what it may call is its identity's list, not a role. */
+export function serviceContext(service: ServiceIdentity, token: string, headers?: Headers): OperationContext {
+  const userId = `service:${service.id}`;
+  const role = roles()[0];
+  return {
+    userId, role, token, service,
+    actor: { type: "system", userId, role, assurance: "verified", service: { id: service.id } },
+    meta: requestMeta("service", headers),
   };
 }
 
@@ -274,11 +290,19 @@ export async function executeDetailed(
     }
   }
 
+  // 3.9.0: a call a composite makes for its caller (nested, under a parent
+  // that doesn't dispatch for the caller as invoke does) may reach internal
+  // ops; every other call sees only what its caller's access does.
+  const viaComposite = nested && parentMeta.dispatches !== true;
+  const hidden = op !== undefined && !viaComposite && hiddenFrom(accessOf({ ...ctx, role: actor.role }), op);
+
   // Credits: only the top-level call pays, before anything runs, so a
   // composite can never run out halfway through its writes.
-  const meter = nested ? undefined : creditsPort();
+  // 3.9.0: another service's calls aren't metered (credits pace agents).
+  const meter = nested || ctx.service ? undefined : creditsPort();
   if (meter) {
-    const admission = await meter.admit({ operation: name, op, args, actor, meta });
+    // An op hidden from this caller is admitted (and charged) as an unknown name.
+    const admission = await meter.admit({ operation: name, op: hidden ? undefined : op, args, actor, meta });
     if (!admission.admitted) {
       const c = admission.credits;
       return finish("credits", { ...fail("INSUFFICIENT_CREDITS", c.hint ?? "Out of credits; retry later."), credits: c }, c);
@@ -292,13 +316,20 @@ export async function executeDetailed(
   // This call's idempotency claim, while it is open.
   let idem: { scope: string; token: string } | undefined;
   try {
-    if (!op) {
+    // 3.9.0: an internal op the caller can't reach answers exactly as a
+    // missing name, so nothing tells it the op exists.
+    if (!op || hidden) {
       return finish("lookup", fail("UNKNOWN_TOOL", `No operation named '${name}'.`, { suggestions: suggestOpNames(name, accessOf({ ...ctx, role: actor.role })) }));
     }
     // RBAC: the role, plus the principal's per-operation grants and denies (2.11.0).
-    const denied = principalRefusal(accessOf({ ...ctx, role: actor.role, scope: undefined }), op);
+    // 3.9.0: a service's list; but what a composite runs for its caller is
+    // the composite's business: a service needn't list it, a user's role still applies.
+    const rbacAccess = accessOf({ ...ctx, role: actor.role, scope: undefined });
+    const denied = viaComposite && ctx.service ? null : rbacRefusal(rbacAccess, op);
     if (denied) {
-      return finish("rbac", fail("FORBIDDEN", denied));
+      return finish("rbac", fail("FORBIDDEN", denied, ctx.service
+        ? { hint: "This service token doesn't list it. Don't retry; use a token that does." }
+        : undefined));
     }
     // 2.10.0: the agent token's scope, after the role (it can only narrow it).
     // Nested calls inherit ctx.scope, so invoke and composites are held to it too.

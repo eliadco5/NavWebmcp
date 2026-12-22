@@ -327,6 +327,59 @@ export function userForToken(token: string): User | null {
   return claimsForToken(token)?.user ?? null;
 }
 
+// ── Service tokens (NavWebMcp 3.9.0) ──────────────────────────────────────────
+//
+// Another service calling this one over /api/service/call. A service token
+// names the service and the operations it may call (internal or public); it is
+// no user's and no agent's, and has its own HMAC domain and prefix, so it is
+// never accepted as a session or an agent token, nor they as it.
+
+const DOMAIN_SERVICE = "v:";
+export const SERVICE_TOKEN_PREFIX = "svc";
+export const SERVICE_TOKEN_TTL_S = { default: 60 * 60, max: 24 * 60 * 60 } as const;
+const SERVICE_ID = /^[a-z][a-z0-9-]{0,47}$/;
+const OP_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
+export interface ServiceClaims {
+  id: string;
+  operations: string[];
+  exp: number;
+}
+
+/** Problems with a service id and operation list, as messages (empty: fine). */
+export function serviceTokenProblems(id: unknown, operations: unknown): string[] {
+  const problems: string[] = [];
+  if (typeof id !== "string" || !SERVICE_ID.test(id)) problems.push("id: lowercase letters, digits and dashes, starting with a letter (at most 48).");
+  if (!Array.isArray(operations) || operations.length === 0 || operations.length > 100) problems.push("operations: 1 to 100 operation names.");
+  else if (!operations.every((o) => typeof o === "string" && OP_NAME.test(o))) problems.push("operations: each must be an operation name.");
+  return problems;
+}
+
+/** Mint a service token. Throws on a malformed id or list (callers check first). */
+export function issueServiceToken(id: string, operations: readonly string[], expiresInS?: number, now = Date.now()): string {
+  const problems = serviceTokenProblems(id, operations);
+  if (problems.length) throw new Error(`issueServiceToken: ${problems.join(" ")}`);
+  const ttlS = Math.min(SERVICE_TOKEN_TTL_S.max, Math.max(60, Math.floor(expiresInS ?? SERVICE_TOKEN_TTL_S.default)));
+  const payload = JSON.stringify({ i: id, o: [...new Set(operations)].sort(), e: now + ttlS * 1000, a: djb2(MCP_RESOURCE) });
+  return `${SERVICE_TOKEN_PREFIX}.${signPayload(DOMAIN_SERVICE, payload)}`;
+}
+
+/** Decode + verify a service token: signature, audience and expiry. */
+export function claimsForServiceToken(token: string, now = Date.now()): ServiceClaims | null {
+  const prefix = `${SERVICE_TOKEN_PREFIX}.`;
+  if (!token.startsWith(prefix)) return null;
+  const payload = verifySigned(DOMAIN_SERVICE, token.slice(prefix.length));
+  if (!payload) return null;
+  try {
+    const { i, o, e, a } = JSON.parse(payload) as { i?: unknown; o?: unknown; e?: unknown; a?: unknown };
+    if (typeof e !== "number" || e <= now || a !== djb2(MCP_RESOURCE)) return null;
+    if (serviceTokenProblems(i, o).length) return null;
+    return { id: i as string, operations: o as string[], exp: e };
+  } catch {
+    return null;
+  }
+}
+
 // ── Auto-provisioning (demo mode only) ────────────────────────────────────────
 //
 // Login is required by default: a visitor with no valid session is sent to
