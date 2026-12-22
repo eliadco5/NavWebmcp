@@ -20,7 +20,9 @@ vi.mock('next/headers', () => ({
 const ENV = ['APP_BASE_URL', 'SECURE_INPUT_WAIT_MS', 'STRIPE_SECRET_KEY', 'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY']
 let client: Client | undefined
 
+let startedAt = 0
 beforeEach(async () => {
+  startedAt = Date.now()
   jar.clear()
   delete process.env.REDIS_URL
   for (const k of ENV) delete process.env[k]
@@ -67,6 +69,19 @@ async function enter(id: string, body: object, origin = 'http://localhost') {
 }
 
 const CARD = { number: '4242 4242 4242 4242', expMonth: 12, expYear: 2099, cvc: '123' }
+
+/** The action.completed events `userId`'s agent `clientId` may receive (3.7.0): the log, through delivery's own visibility check. */
+async function actionEvents(userId: string, clientId: string, role: 'customer' | 'support' | 'admin' = 'customer') {
+  await import('@/lib/events')
+  const { eventLog } = await import('@navwebmcp/server')
+  const { visible } = await import('@/lib/events/poll')
+  const { EVENT_TYPE_BY_NAME } = await import('@/lib/events/types')
+  const type = EVENT_TYPE_BY_NAME.get('action.completed')!
+  const entries = await eventLog().read('action.completed', '0-0', startedAt, 500)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return entries.map((e) => e.event).filter((e) => visible(type, { userId, role, clientId }, e.owner, e.audience)) as { data: Record<string, any> }[]
+}
+
 const idOf = (url: string) => url.match(/\/pay\/([0-9a-f]{32})$/)?.[1]
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -89,30 +104,67 @@ describe('secure input: payBill', () => {
     expect(JSON.stringify(ask)).not.toMatch(/cardNumber|cvc/i)
   })
 
-  it('the page tokenizes the card; the retry charges it and returns only brand and last 4', async () => {
-    const { execute } = await import('@navwebmcp/server')
+  it('the page tokenizes the card and the server runs the payment itself; a retry with the ref gets the same outcome', async () => {
+    const { execute, secureInputPort } = await import('@navwebmcp/server')
     const { reservationId, ask } = await startPayment('u_alice', { tip: 10 })
-    const { secureInputPort } = await import('@navwebmcp/server')
     expect((await secureInputPort().forRef(ask.ref))!.amount).toBe(94.5)
+    expect(ask.actionId).toBe(idOf(ask.url))
 
     await signIn('u_alice')
     const page = await enter(idOf(ask.url)!, { card: CARD })
-    expect(page).toMatchObject({ status: 200, body: { ok: true, brand: 'visa', last4: '4242' } })
-    expect(JSON.stringify(page.body)).not.toContain('4242424242424242')
+    expect(page).toMatchObject({ status: 200, body: { ok: true, brand: 'visa', last4: '4242', outcome: { status: 'succeeded' } } })
+    expect(page.body.outcome.result).toMatchObject({ reservationId, amount: 94.5, last4: '4242' })
+    expect(JSON.stringify(page.body)).not.toMatch(/4242424242424242|pm_sim_/)
 
+    // The agent never needed the ref: the event has the outcome.
+    const ev = await actionEvents('u_alice', 'c_u_alice')
+    expect(ev).toHaveLength(1)
+    expect(ev[0].data).toMatchObject({ actionId: ask.actionId, kind: 'payment', operation: 'payBill', status: 'succeeded', result: { amount: 94.5, brand: 'visa', last4: '4242' } })
+    expect(JSON.stringify(ev)).not.toMatch(/4242424242424242|pm_sim_/)
+    // Only that agent: another client of the same user, or another user, sees nothing.
+    expect(await actionEvents('u_alice', 'c_other')).toHaveLength(0)
+    expect(await actionEvents('u_bob', 'c_u_alice', 'admin')).toHaveLength(0)
+
+    // A retry with the ref (a client without events) gets the same payment, never a second one.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const r = (await execute('payBill', { reservationId, tip: 10, paymentMethod: ask.ref }, agentCtx('u_alice'))) as any
     expect(r.success).toBe(true)
-    expect(r.data).toMatchObject({ reservationId, amount: 94.5, brand: 'visa', last4: '4242', status: 'succeeded' })
-    expect(JSON.stringify(r)).not.toMatch(/pm_sim_|4242424242424242/)
-
-    // Paid once: the same ref again is used up, and the bill is paid.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const again = (await execute('payBill', { reservationId, tip: 10, paymentMethod: ask.ref }, agentCtx('u_alice'))) as any
-    expect(again.error.code).toBe('SECURE_INPUT_EXPIRED')
+    expect(r.data.paymentId).toBe(page.body.outcome.result.paymentId)
+    const { financePayments } = await import('@/lib/seed')
+    expect([...financePayments().values()].filter((p) => p.reservationId === reservationId)).toHaveLength(1)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const fresh = (await execute('payBill', { reservationId }, agentCtx('u_alice'))) as any
     expect(fresh.error.code).toBe('ALREADY_PAID')
+  })
+
+  it('cancelled on the page: action.completed says cancelled, nothing runs', async () => {
+    const { reservationId, ask } = await startPayment('u_alice')
+    await signIn('u_alice')
+    await enter(idOf(ask.url)!, { cancel: true })
+    const ev = await actionEvents('u_alice', 'c_u_alice')
+    expect(ev.map((e) => e.data)).toEqual([expect.objectContaining({ actionId: ask.actionId, status: 'cancelled' })])
+    const { store } = await import('@/lib/store')
+    expect(store.bills.get(reservationId)!.paidAt).toBeUndefined()
+  })
+
+  it('a charge declined by the gateway: action.completed says failed, with the code', async () => {
+    const { reservationId, ask } = await startPayment('u_alice')
+    await signIn('u_alice')
+    const page = await enter(idOf(ask.url)!, { card: { ...CARD, number: '4000 0000 0000 0341' } })
+    expect(page.body.outcome).toMatchObject({ status: 'failed', error: { code: 'CARD_DECLINED' } })
+    const [ev] = await actionEvents('u_alice', 'c_u_alice')
+    expect(ev.data).toMatchObject({ status: 'failed', error: { code: 'CARD_DECLINED' } })
+    const { store } = await import('@/lib/store')
+    expect(store.bills.get(reservationId)!.paidAt).toBeUndefined()
+  })
+
+  it('a revoked agent client: nothing runs, action.completed says failed', async () => {
+    const { ask } = await startPayment('u_alice')
+    const { revokeRecord } = await import('@/lib/management/sessions')
+    await revokeRecord('c_u_alice', 'u_bob')
+    await signIn('u_alice')
+    const page = await enter(idOf(ask.url)!, { card: CARD })
+    expect(page.body.outcome).toMatchObject({ status: 'failed', error: { code: 'FORBIDDEN' } })
   })
 
   it('before the user is done: SECURE_INPUT_PENDING with the same page', async () => {
@@ -172,18 +224,6 @@ describe('secure input: payBill', () => {
     const bad = await enter(idOf(ask.url)!, { card: { ...CARD, number: '4242 4242 4242 4241' } })
     expect(bad.body.error).toBe('CARD_INVALID')
     expect((await enter(idOf(ask.url)!, { card: CARD })).status).toBe(200)
-  })
-
-  it('a charge declined by the gateway: CARD_DECLINED, and the bill stays unpaid', async () => {
-    const { execute } = await import('@navwebmcp/server')
-    const { reservationId, ask } = await startPayment('u_alice')
-    await signIn('u_alice')
-    await enter(idOf(ask.url)!, { card: { ...CARD, number: '4000 0000 0000 0341' } })
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const r = (await execute('payBill', { reservationId, paymentMethod: ask.ref }, agentCtx('u_alice'))) as any
-    expect(r.error.code).toBe('CARD_DECLINED')
-    const { store } = await import('@/lib/store')
-    expect(store.bills.get(reservationId)!.paidAt).toBeUndefined()
   })
 
   it('the page: only the user it was made for, same origin, once; cancel ends it', async () => {

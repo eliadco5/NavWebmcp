@@ -26,8 +26,22 @@ import { captureEvents } from "./ports/events.js";
 import { accessOf, canAccess, principalRefusal, scopeRefusal, type Access } from "./scope.js";
 import { REASON_FIELD, hasInjectedReason, reasonOf } from "./reason.js";
 import { CALL_WINDOW_MS, callCounter, callWindow } from "./ports/call-limit.js";
-import { gatherInput, invalidSecure, missingAsks, resolveSecureFields, secureFields } from "./asks.js";
-import { SECURE_REF_PATTERN } from "./ports/secure-input.js";
+import { deferredCallOf, gatherInput, invalidSecure, missingAsks, resolveSecureFields, secureFields } from "./asks.js";
+import { SECURE_REF_PATTERN, secureInputPort } from "./ports/secure-input.js";
+import { announceAction, storedResult, waitForOutcome, type ActionKind, type DeferredCall } from "./ports/deferred.js";
+
+/** Store and announce how a page-backed action ended (3.7.0). Never throws. */
+function actionSettler(kind: ActionKind, a: { id: string; userId: string; clientId: string }, operation: string) {
+  return async (r: Result<unknown>) => {
+    const outcome = { status: r.success ? "succeeded" as const : "failed" as const, at: new Date().toISOString(), result: storedResult(r) };
+    try {
+      await (kind === "payment" ? secureInputPort().setOutcome(a.id, outcome) : approvalsPort().setOutcome(a.id, outcome));
+    } catch (err) {
+      console.warn("[deferred] could not store an outcome:", err);
+    }
+    await announceAction({ ...a, kind, operation }, outcome);
+  };
+}
 
 /** The call's input for the logs, with every secure field's value hidden (3.7.0). */
 function scrubSecure(op: Parameters<typeof secureFields>[0], args: Record<string, unknown>): Record<string, unknown> {
@@ -195,9 +209,17 @@ export async function executeDetailed(
 
   const op = getOpByName().get(name);
   let settleCredits: ((o: CallOutcome) => Promise<(CreditInfo & { hinted: boolean }) | null>) | undefined;
+  // 3.7.0: the page-backed action this call runs under (a redeemed payment, a
+  // claimed site approval): its outcome is stored and announced once it ends.
+  let settleAction: ((r: Result<unknown>) => Promise<void>) | undefined;
 
   const finish = async (stage: ExecuteStage, raw: Result<unknown>, creditsOut?: CreditInfo) => {
     const result0 = normaliseFailure(raw, meta);
+    if (settleAction) {
+      const s = settleAction;
+      settleAction = undefined;
+      await s(result0);
+    }
     let result = result0;
     let credits = creditsOut;
     if (settleCredits) {
@@ -319,7 +341,9 @@ export async function executeDetailed(
     // A dryRun opens no secure page: it never needs the secret.
     const previewOnly = acceptsDryRun(op) && data[DRY_RUN_FIELD] === true;
     const secure = secureFields(op);
-    const missing = missingAsks(op, data).filter((f) => !(previewOnly && secure.includes(f)));
+    // The page's route finishing a payment fills that field itself (3.7.0).
+    const filledByPage = meta.deferred?.kind === "payment" && meta.deferred.field ? meta.deferred.field : undefined;
+    const missing = missingAsks(op, data).filter((f) => !(previewOnly && secure.includes(f)) && f !== filledByPage);
     if (missing.length > 0) {
       return finish("input", await withDeadline(gatherInput(op, data, missing, callCtx), deadlineMs));
     }
@@ -409,6 +433,7 @@ export async function executeDetailed(
         return finish("confirmation", gate.result);
       }
       meta.approvedBy = gate.approvedBy;
+      if (gate.action) settleAction = actionSettler("approval", gate.action, op.name);
       // The handler's own `confirm` check stays as a second guard; satisfy it.
       if ("confirm" in op.inputSchema) data = { ...data, confirm: true };
     }
@@ -422,10 +447,12 @@ export async function executeDetailed(
           await settleIdempotency(idem, null);
           idem = undefined;
         }
-        return finish("input", resolved.failure);
+        return finish("input", resolved.result);
       }
       data = resolved.data;
       meta.approvedBy ??= "user-site";
+      const page = resolved.used.find((r) => r.call);
+      if (page) settleAction = actionSettler("payment", { id: page.id, userId: page.userId, clientId: page.clientId }, op.name);
     }
 
     // 2.9.0 events: what a write emits once it succeeded (the installed event sources).
@@ -551,21 +578,24 @@ async function mintFor(op: AnyOp, args: Record<string, unknown>, actor: Actor, s
 }
 
 /** The next step for a write the user approves on the site (3.6.0). */
-const SITE_HINT = "Give the user confirmation.approvalUrl and the summary. Once they say they approved it there, re-call with the same arguments plus confirmationToken: confirmation.token.";
+const SITE_HINT = "Give the user confirmation.approvalUrl and the summary. With confirmation.actionId the server runs it once they approve and sends an action.completed event: wait for it. Otherwise, once they say they approved it, re-call with the same arguments plus confirmationToken: confirmation.token.";
 
 function needsSite(op: AnyOp, channel: Channel | undefined): boolean {
   return op.approval === "site" && channel !== "ui" && channel !== "webmcp";
 }
 
-async function mintWithBinding(op: AnyOp, binding: ConfirmationBinding, actor: Actor, summary: string, channel?: Channel):
-  Promise<{ token: string; expiresAt: string; approvalUrl?: string }> {
+async function mintWithBinding(op: AnyOp, binding: ConfirmationBinding, actor: Actor, summary: string, channel?: Channel, call?: DeferredCall):
+  Promise<{ token: string; expiresAt: string; approvalUrl?: string; actionId?: string }> {
   if (!needsSite(op, channel)) return mintConfirmationToken(binding);
   const minted = await mintConfirmationToken(binding, siteConfirmationTtlMs());
   const rec = await approvalsPort().create({
     token: minted.token, expiresAt: minted.expiresAt, userId: actor.userId, clientId: binding.clientId,
     ...(actor.agent?.name && { clientName: actor.agent.name }), operation: op.name, summary,
+    argsHash: binding.argsHash,
+    // 3.7.0: with the call, the server runs it itself once the user approves.
+    ...(call && { call }),
   });
-  return { ...minted, approvalUrl: rec.path };
+  return { ...minted, approvalUrl: rec.path, ...(call && { actionId: rec.id }) };
 }
 
 /** The op's own preview, or a generic one naming the arguments. */
@@ -578,7 +608,7 @@ async function previewOf(op: AnyOp, args: Record<string, unknown>, ctx: Operatio
 }
 
 type Gate =
-  | { approved: true; approvedBy: ApprovedBy }
+  | { approved: true; approvedBy: ApprovedBy; action?: { id: string; userId: string; clientId: string } }
   | { approved: false; result: Result<unknown> };
 
 /**
@@ -613,14 +643,39 @@ async function confirmationGate(
     if (!rec) return null;
     if (rec.status === "declined") return denied();
     if (rec.status === "approved") {
-      return (await redeemConfirmationToken(t, binding)) === "ok" ? { approved: true, approvedBy: "user-site" } : null;
+      // 3.7.0: a recorded call runs once, here or from the page's route:
+      // whoever claims it. The other gets that run's outcome.
+      if (rec.call && !(await approvalsPort().claimRun(rec.id))) return ranElsewhere(rec);
+      if ((await redeemConfirmationToken(t, binding)) !== "ok") return null;
+      return { approved: true, approvedBy: "user-site", ...(rec.call && { action: { id: rec.id, userId: rec.userId, clientId: rec.clientId } }) };
     }
     return pendingOnSite(t, rec);
   };
+  const ranElsewhere = async (rec: ApprovalRecord): Promise<Gate> => {
+    const outcome = rec.outcome ?? (await waitForOutcome(async () => (await approvalsPort().get(rec.id))?.outcome));
+    if (outcome?.result) {
+      // Nothing ran again: audited and charged as a replay.
+      meta.idempotencyReplayed = true;
+      return { approved: false, result: outcome.result };
+    }
+    return { approved: false, result: fail("IDEMPOTENCY_IN_PROGRESS", `The approved ${op.name} is running; nothing new was run.`, {
+      hint: "Wait for the action.completed event, or re-send the same call in a few seconds for its outcome.",
+    }) };
+  };
+
+  // 3.7.0: the page's route running the call the user just approved (claimed
+  // there). Only the call it was recorded for: same operation, caller and arguments.
+  if (meta.deferred?.kind === "approval") {
+    const rec = await approvalsPort().get(meta.deferred.id);
+    if (rec && rec.status === "approved" && rec.call && rec.operation === op.name && rec.userId === actor.userId
+      && rec.clientId === binding.clientId && rec.argsHash === binding.argsHash) {
+      return { approved: true, approvedBy: "user-site", action: { id: rec.id, userId: rec.userId, clientId: rec.clientId } };
+    }
+  }
   const pendingOnSite = async (t: string, rec: ApprovalRecord): Promise<Gate> => {
     const preview = await withDeadline(previewOf(op, data, ctx), deadlineMs);
     if (!preview.success) return { approved: false, result: preview };
-    const confirmation: ConfirmationInfo = { preview: preview.data, token: t, expiresAt: rec.expiresAt, approvalUrl: rec.path };
+    const confirmation: ConfirmationInfo = { preview: preview.data, token: t, expiresAt: rec.expiresAt, approvalUrl: rec.path, ...(rec.call && { actionId: rec.id }) };
     return { approved: false, result: fail("CONFIRMATION_REQUIRED", `Not approved on the site yet. Ask the user to open the approval page and approve: ${preview.data.summary}`, { confirmation, hint: SITE_HINT }) };
   };
 
@@ -643,8 +698,15 @@ async function confirmationGate(
   const ask = async (code: "CONFIRMATION_REQUIRED" | "CONFIRMATION_STALE", why: string): Promise<Gate> => {
     const preview = await withDeadline(previewOf(op, data, ctx), deadlineMs);
     if (!preview.success) return { approved: false, result: preview };
-    const confirmation: ConfirmationInfo = { preview: preview.data, ...(await mintWithBinding(op, binding, actor, preview.data.summary, meta.channel)) };
-    const where = confirmation.approvalUrl ? " The user approves it on the site, at approvalUrl; then send the confirmationToken." : "";
+    const call = deferredCallOf(op.name, {
+      ...data,
+      ...(meta.idempotencyKey !== undefined && { [IDEMPOTENCY_KEY_FIELD]: meta.idempotencyKey }),
+      ...(hasInjectedReason(op) && meta.reason !== undefined && { [REASON_FIELD]: meta.reason }),
+    }, ctx);
+    const confirmation: ConfirmationInfo = { preview: preview.data, ...(await mintWithBinding(op, binding, actor, preview.data.summary, meta.channel, call)) };
+    const where = confirmation.actionId
+      ? ` The user approves it on the site, at approvalUrl; the server then runs it and sends an action.completed event (actionId ${confirmation.actionId}). Without events, send the confirmationToken once they have.`
+      : confirmation.approvalUrl ? " The user approves it on the site, at approvalUrl; then send the confirmationToken." : "";
     return { approved: false, result: fail(code, `${why} ${preview.data.summary}${where}`, { confirmation, ...(confirmation.approvalUrl && { hint: SITE_HINT }) }) };
   };
 

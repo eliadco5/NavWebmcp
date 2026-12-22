@@ -61,7 +61,26 @@ Secure input: payments the model never sees. Additive: ordinary asks are unchang
 - **`payBill`** (new business operation, `frontoffice.checkout`): pays a closed bill, plus
   an optional tip, with a secure `paymentMethod`. The amount comes from the bill, never
   from the agent.
-- **Spec:** § 9.4.8; conformance check `input.secure` (39 checks, needs `--secure-op`).
+- **The server finishes the call (§ 9.4.9).** A secure payment's session and a site
+  approval (refunds, fees, revoking access) record the call that opened them: operation,
+  arguments and caller (role, scope, principal, agent client), never a bearer token. When
+  the user pays or approves on the page, the page's route runs it right away as that
+  agent, after checking the agent client and its session aren't revoked and taking the
+  user's role as it is now. `INPUT_REQUIRED`'s secure `ask` and `CONFIRMATION_REQUIRED`'s
+  `confirmation` carry `actionId` (a dry run's doesn't: it records no call). The page
+  shows the result.
+- **`action.completed` event** (MCP Events, poll, push or webhook): `{ actionId, kind:
+  "payment" | "approval", operation, status: "succeeded" | "failed" | "declined" |
+  "cancelled", clientId, result? | error? }`, for each run, cancel or decline. Private to
+  the agent client that made the call, whatever its role (a new `ownerOnly` event type;
+  stored events may carry `audience`). Filters: `actionId`, `operation`. The agent needs
+  neither the ref nor the confirmation token.
+- **Retries still work and never run twice:** one claim per action decides who runs it
+  (the page's route or a retry with the ref or token); every other retry gets that run's
+  outcome, audited and charged as a replay, waiting up to 10 s while it is running
+  (`DEFERRED_WAIT_MS`). A used ref or token used to answer `SECURE_INPUT_EXPIRED` /
+  `CONFIRMATION_STALE`; now it answers the outcome.
+- **Spec:** § 9.4.8, 9.4.9; conformance check `input.secure` (39 checks, needs `--secure-op`).
 
 ## 3.6.0
 

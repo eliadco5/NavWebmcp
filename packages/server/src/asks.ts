@@ -19,7 +19,8 @@ import type { OperationContext } from "./types.js";
 import { CONFIRMATION_TOKEN_FIELD, DRY_RUN_FIELD } from "./ports/confirmation.js";
 import { IDEMPOTENCY_KEY_FIELD, canonicalArgs, sha256Hex } from "./ports/idempotency.js";
 import { REASON_FIELD, hasInjectedReason } from "./reason.js";
-import { SECURE_REF_PATTERN, secureInputPort, secureInputTtlMs } from "./ports/secure-input.js";
+import { SECURE_REF_PATTERN, secureInputPort, secureInputTtlMs, type SecureInputRecord } from "./ports/secure-input.js";
+import { waitForOutcome, type DeferredCall } from "./ports/deferred.js";
 
 /** What a secure payment field charges, worked out by the server from what is known. */
 export interface SecurePaymentAmount {
@@ -117,9 +118,9 @@ export async function secureBindingHash(op: object & { askInfo?: AskInfo }, data
 }
 
 /** The URL ask for a secure field: what the caller and the user need, and no schema of the secret. */
-function secureAsk(field: string, prompt: string, s: { path: string; ref: string; expiresAt: string }): InputAsk {
+function secureAsk(field: string, prompt: string, s: { path: string; ref: string; expiresAt: string; actionId: string }): InputAsk {
   return {
-    field, prompt, mode: "url", url: s.path, ref: s.ref, expiresAt: s.expiresAt,
+    field, prompt, mode: "url", url: s.path, ref: s.ref, expiresAt: s.expiresAt, actionId: s.actionId,
     schema: { type: "string", pattern: SECURE_REF_PATTERN.source, description: `Send "${s.ref}" once the user has finished on the page.` },
   };
 }
@@ -176,8 +177,10 @@ export async function gatherInput(
         kind: spec.secure.kind,
         amount: priced.data.amount, currency: priced.data.currency, description: priced.data.description,
         expiresAt: new Date(Date.now() + secureInputTtlMs()).toISOString(),
+        // 3.7.0: the server runs this call itself once the user is done.
+        call: deferredCallOf(op.name, known, ctx),
       });
-      ask.push(secureAsk(field, spec.prompt, { path: record.path, ref, expiresAt: record.expiresAt }));
+      ask.push(secureAsk(field, spec.prompt, { path: record.path, ref, expiresAt: record.expiresAt, actionId: record.id }));
       continue;
     }
     let options: InputOption[] | undefined;
@@ -192,54 +195,85 @@ export async function gatherInput(
   const questions = ask.map((a) => a.prompt).join(" ");
   const secure = ask.filter((a) => a.mode === "url");
   const where = secure.length
-    ? ` The user enters ${secure.map((a) => a.field).join(", ")} on the secure page at input.ask[].url, not in the chat; then re-call with input.known plus each field set to its ref.`
+    ? ` The user enters ${secure.map((a) => a.field).join(", ")} on the secure page at input.ask[].url, not in the chat. Once they're done the server runs it and sends an action.completed event (actionId ${secure.map((a) => a.actionId).join(", ")}); without events, re-call with input.known plus each field set to its ref.`
     : "";
   return fail("INPUT_REQUIRED", `${op.title} needs more details before it runs. ${questions}${where}`.trim(), {
     input: { known, ask, later },
     ...(secure.length && {
-      hint: "Ask the user for the other fields in input.ask in one message. For each ask with mode \"url\", give the user its url to open (never ask for card details in the chat), then re-call with input.known, the answers, and that field set to its ref.",
+      hint: "Give the user input.ask[].url to open (never ask for card details in the chat). The server finishes the call when they're done and announces it as an action.completed event with input.ask[].actionId: subscribe (events/poll, events/stream or a webhook) and wait. Without events, once they say they're done, re-call with input.known plus the field set to its ref: you get the same outcome.",
     }),
   });
 }
 
+/** The call to record with a page, so the server can finish it itself (3.7.0). */
+export function deferredCallOf(operation: string, args: Record<string, unknown>, ctx: OperationContext): DeferredCall {
+  const actor = ctx.actor ?? { type: "system" as const, userId: ctx.userId, role: ctx.role, assurance: "asserted" as const };
+  return {
+    operation,
+    args: { ...args },
+    caller: {
+      userId: actor.userId, role: actor.role, actor, channel: ctx.meta?.channel ?? "internal",
+      ...(ctx.scope && { scope: ctx.scope }), ...(ctx.principal && { principal: ctx.principal }),
+    },
+  };
+}
+
 /** A secure field's reference, resolved for the handler (3.7.0): the value
  *  the user entered on the page, used once, for exactly this call. A failure
- *  says what to do; a pending page carries its ask again. */
+ *  says what to do; a pending page carries its ask again. A reference already
+ *  used answers with that run's outcome (the server may have run the call
+ *  itself), so a retry never charges twice. `used` lists the sessions redeemed. */
 export async function resolveSecureFields(
   op: { name: string; title: string; askInfo?: AskInfo },
   data: Record<string, unknown>,
   ctx: OperationContext,
-): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; failure: Failure }> {
+): Promise<{ ok: true; data: Record<string, unknown>; used: SecureInputRecord[] } | { ok: false; result: Result<unknown> }> {
   const fields = secureFields(op);
-  if (fields.length === 0) return { ok: true, data };
+  if (fields.length === 0) return { ok: true, data, used: [] };
   const actor = ctx.actor;
   const bindingHash = await secureBindingHash(op, data);
   const out = { ...data };
+  const used: SecureInputRecord[] = [];
+  const deferred = ctx.meta?.deferred?.kind === "payment" ? ctx.meta.deferred : undefined;
   for (const field of fields) {
+    const binding = { userId: actor?.userId ?? ctx.userId, clientId: actor?.agent?.clientId ?? "", operation: op.name, field, bindingHash };
     const ref = data[field];
-    if (typeof ref !== "string" || !SECURE_REF_PATTERN.test(ref)) return { ok: false, failure: invalidSecure(field) };
-    const r = await secureInputPort().redeem(ref, {
-      userId: actor?.userId ?? ctx.userId, clientId: actor?.agent?.clientId ?? "",
-      operation: op.name, field, bindingHash,
-    });
+    // The page's route running the call: the session by its id.
+    const byPage = deferred && deferred.field === field && ref === undefined;
+    if (!byPage && (typeof ref !== "string" || !SECURE_REF_PATTERN.test(ref))) return { ok: false, result: invalidSecure(field) };
+    const r = byPage ? await secureInputPort().redeemById(deferred.id, binding) : await secureInputPort().redeem(ref as string, binding);
     if (r.ok) {
       out[field] = r.value;
+      used.push(r.record);
       continue;
     }
-    if (r.reason === "pending" && r.record) {
+    if (r.reason === "pending" && r.record && !byPage) {
       const known = { ...data };
       delete known[field];
-      return { ok: false, failure: fail("SECURE_INPUT_PENDING", `The user hasn't finished entering ${field} on the secure page yet; nothing was done.`, {
-        input: { known, ask: [secureAsk(field, op.askInfo!.fields[field].spec.prompt, { path: r.record.path, ref, expiresAt: r.record.expiresAt })], later: [] },
+      return { ok: false, result: fail("SECURE_INPUT_PENDING", `The user hasn't finished entering ${field} on the secure page yet; nothing was done.`, {
+        input: { known, ask: [secureAsk(field, op.askInfo!.fields[field].spec.prompt, { path: r.record.path, ref: ref as string, expiresAt: r.record.expiresAt, actionId: r.record.id })], later: [] },
+      }) };
+    }
+    if (r.reason === "used" && r.record) {
+      // Already run (by the server, or an earlier retry): its outcome, once there.
+      const id = r.record.id;
+      const outcome = r.record.outcome ?? (await waitForOutcome(async () => (await secureInputPort().get(id))?.outcome));
+      if (outcome?.result) {
+        // Nothing ran again: audited and charged as a replay.
+        if (ctx.meta) ctx.meta.idempotencyReplayed = true;
+        return { ok: false, result: outcome.result };
+      }
+      return { ok: false, result: fail("SECURE_INPUT_PENDING", `The payment for ${field} is being processed; nothing new was run.`, {
+        retryable: true, hint: "Wait for the action.completed event, or re-send the same call in a few seconds for its outcome.",
       }) };
     }
     if (r.reason === "used" || r.reason === "cancelled" || r.reason === "expired") {
       const why = r.reason === "used" ? "was already used" : r.reason === "cancelled" ? "was cancelled by the user" : "expired";
-      return { ok: false, failure: fail("SECURE_INPUT_EXPIRED", `The secure ${field} ${why}; nothing was done.`) };
+      return { ok: false, result: fail("SECURE_INPUT_EXPIRED", `The secure ${field} ${why}; nothing was done.`) };
     }
-    return { ok: false, failure: invalidSecure(field) };
+    return { ok: false, result: invalidSecure(field) };
   }
-  return { ok: true, data: out };
+  return { ok: true, data: out, used };
 }
 
 /** Never echoes the value: it may be a card number pasted by mistake. */

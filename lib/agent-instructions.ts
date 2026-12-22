@@ -38,8 +38,11 @@ the answers. It may ask once more (input.later), then it runs.
 Payments and other secrets (e.g. payBill): NEVER ask the user for a card number, CVC or
 wallet details in the chat, and never put them in arguments. Leave the field out: an
 ask with mode "url" carries a secure page (url) and a ref. Give the user the url, wait
-until they say they're done, then re-call with input.known plus the field set to ref.
-SECURE_INPUT_PENDING: they haven't finished yet.
+until they're done: the server then runs the call itself and sends an action.completed
+event (actionId from the ask) with the result, if you subscribe (events/poll, events/stream
+or a webhook). Without events, once they say they're done, re-call with input.known plus the
+field set to ref: you get the same outcome. SECURE_INPUT_PENDING: they haven't finished yet.
+The same goes for confirmation.actionId on a site approval: no need to send the token.
 
 ## Navigation
 - explore() with no args → platform overview.

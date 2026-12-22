@@ -105,6 +105,7 @@ export const ErrorSchema = z.object({
     token: z.string(),
     expiresAt: z.string(),
     approvalUrl: z.string().optional().describe("3.6.0: a write the user must approve on this server's page: give them this link; the token runs the write once they have"),
+    actionId: z.string().optional().describe("3.7.0: the server runs the write itself once the user approves, announced as action.completed with this actionId"),
   }).optional().describe("CONFIRMATION_REQUIRED / CONFIRMATION_STALE: what it would do, and the token that approves it"),
   input: z.object({
     known: z.record(z.string(), z.unknown()).describe("The arguments the server already has"),
@@ -122,6 +123,7 @@ export const ErrorSchema = z.object({
       url: z.string().optional().describe("3.7.0, secure fields: the server's page where the user enters it"),
       ref: z.string().optional().describe("3.7.0, secure fields: send this as the field's value once the user is done"),
       expiresAt: z.string().optional().describe("3.7.0, secure fields: until when the page and the ref are valid"),
+      actionId: z.string().optional().describe("3.7.0, secure fields: the server runs the call itself once the user is done, announced as action.completed with this actionId"),
     })).describe("The fields to ask the user for now, in one go"),
     later: z.array(z.string()).describe("Fields the next round asks for, once these are answered"),
   }).optional().describe("INPUT_REQUIRED (>= 3.3.0): what the server has, what it needs now, and what comes next"),

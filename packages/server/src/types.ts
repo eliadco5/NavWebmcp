@@ -100,6 +100,11 @@ export interface CallMeta {
   /** Why the caller made this write, as it said (2.10.0): the `reason` control
    *  field, or the op's own `reason` input. Stored in the audit trail. Per call. */
   reason?: string;
+  /** 3.7.0: this request is the server finishing a call itself, after the user
+   *  finished on its page: the approval or the secure-input session it runs
+   *  under (and, for a payment, the field it fills). Set only by the host's page
+   *  routes, never from a request; it applies only to the call it was recorded for. */
+  deferred?: { kind: "payment" | "approval"; id: string; field?: string };
 }
 
 export interface OperationContext {

@@ -71,7 +71,8 @@ export function SecurePaymentCard({ id, amount, currency, description, operation
   // Null until mounted: the countdown is client-only (no hydration mismatch).
   const [now, setNow] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<null | { status: "completed"; brand: string; last4: string } | { status: "cancelled" }>(null);
+  type Outcome = { status: "succeeded" | "failed"; result?: { paymentId?: string }; error?: { message: string } };
+  const [done, setDone] = useState<null | { status: "completed"; brand: string; last4: string; outcome?: Outcome } | { status: "cancelled" }>(null);
   const [error, setError] = useState<string | null>(null);
   const [walletReady, setWalletReady] = useState(false);
   const [card, setCard] = useState({ number: "", exp: "", cvc: "", name: user.displayName });
@@ -134,7 +135,7 @@ export function SecurePaymentCard({ id, amount, currency, description, operation
         setDone({ status: "cancelled" });
         notifyOpener("cancelled");
       } else {
-        setDone({ status: "completed", brand: out.brand, last4: out.last4 });
+        setDone({ status: "completed", brand: out.brand, last4: out.last4, ...(out.outcome && { outcome: out.outcome }) });
         notifyOpener("completed");
       }
       // Nothing of the card stays in the page.
@@ -207,9 +208,15 @@ export function SecurePaymentCard({ id, amount, currency, description, operation
         {done === null && !expired && now !== null && <> Expires in {left(expiresAt, now)}.</>}
       </p>
 
-      {done?.status === "completed" && (
+      {done?.status === "completed" && done.outcome?.status === "failed" ? (
+        <p role="alert" data-testid="pay-failed" style={{ fontSize: 14, padding: "10px 12px", borderRadius: "var(--nav-radius-sm)", background: "var(--nav-danger-bg)", color: "var(--nav-danger-text)" }}>
+          The payment didn&apos;t go through: {done.outcome.error?.message ?? "it failed"}. Nothing was charged. The agent has been told; ask it to try again.
+        </p>
+      ) : done?.status === "completed" && (
         <p role="status" data-testid="pay-done" style={{ fontSize: 14, padding: "10px 12px", borderRadius: "var(--nav-radius-sm)", background: "var(--nav-ok-bg)", color: "var(--nav-ok-text)" }}>
-          Received ({done.brand} •••• {done.last4}). Go back to the chat: the agent will finish the payment.
+          {done.outcome?.status === "succeeded"
+            ? <>Paid with {done.brand} •••• {done.last4}{done.outcome.result?.paymentId ? ` (${done.outcome.result.paymentId})` : ""}. The agent has been told: you can close this page.</>
+            : <>Received ({done.brand} •••• {done.last4}). Go back to the chat: the agent will finish the payment.</>}
         </p>
       )}
       {done?.status === "cancelled" && (

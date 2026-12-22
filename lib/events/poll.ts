@@ -202,9 +202,11 @@ export function checkSubscription(name: string, args: unknown, viewer: Viewer): 
 }
 
 /** Whether `viewer` may see this occurrence: role at delivery, then ownership. */
-export function visible(type: EventType, viewer: Viewer, owner: string | undefined): boolean {
+export function visible(type: EventType, viewer: Viewer, owner: string | undefined, audience?: string): boolean {
   if (!roleSatisfies(viewer.role, type.roles)) return false;
   if (!inScope(type, viewer)) return false;
+  // 3.7.0: the owner's own agent client only, whatever the role.
+  if (type.ownerOnly) return owner !== undefined && owner === viewer.userId && (audience === undefined || audience === viewer.clientId);
   if (type.ownerScoped && !roleSatisfies(viewer.role, ["support"])) return owner !== undefined && owner === viewer.userId;
   return true;
 }
@@ -276,7 +278,7 @@ export async function readFrom(
       scanned++;
       pos = entry.pos;
       const e = entry.event;
-      if (visible(type, viewer, e.owner) && type.matches(args, e.data)) {
+      if (visible(type, viewer, e.owner, e.audience) && type.matches(args, e.data)) {
         events.push({ eventId: e.eventId, name: e.name, timestamp: e.timestamp, data: wrapUntrusted(z.object(type.payload), e.data) as Record<string, unknown> });
         positions.push(entry.pos);
         if (events.length >= max) break;

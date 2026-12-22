@@ -338,8 +338,26 @@ invoke({ name: "payBill", args: { reservationId: "res_12", paymentMethod: "sec_9
 // → { paymentId, amount, brand: "visa", last4: "4242", status: "succeeded" }
 ```
 
+**No re-call needed (≥ 3.7.0).** The `ask` (and a site approval's `confirmation`) carries
+`actionId`. When the user pays (or approves) on the page, the server runs the call itself,
+as you, and sends an `action.completed` event. Subscribe once and wait instead of asking
+the user to tell you:
+
+```js
+// events/subscribe or events/stream, or a cursor with events/poll:
+{ name: "action.completed", arguments: { actionId: "7c1e…" } }
+// → { actionId: "7c1e…", kind: "payment", operation: "payBill", status: "succeeded",
+//     result: { paymentId: "pay_…", amount: 51.75, brand: "visa", last4: "4242" } }
+```
+
+`status` is `succeeded`, `failed` (with `error.code`, e.g. `CARD_DECLINED`), `cancelled`
+(the user cancelled the payment) or `declined` (the user declined the approval). Only the
+agent that made the call receives it. Without events, re-call with the `ref` (or the
+`confirmationToken`) once they say they're done: you get the same outcome, and it never
+runs twice.
+
 - `SECURE_INPUT_PENDING`: they haven't finished on the page yet; the same link comes back.
-- `SECURE_INPUT_EXPIRED`: the page was used, cancelled or timed out (10 min); call again
+- `SECURE_INPUT_EXPIRED`: the page was cancelled or timed out (10 min); call again
   without the field for a new one.
 - The ref works once, for you, this operation and these exact arguments.
 - A client with MCP URL elicitation may have the server open the page itself; then you
@@ -637,7 +655,7 @@ Every error has the same shape (≥ 2.0.0):
 | `CONFIRMATION_DENIED` | User explicitly refused | Stop. Never retry. |
 | `SECURE_INPUT_PENDING` | The user hasn't finished on the secure payment page | Wait until they say they're done, then re-send the same call. Never ask for card details in chat. |
 | `SECURE_INPUT_INVALID` | A secure field got something other than its ref (a card number, say) | Leave the field out to get a secure page; send only the `ref`. |
-| `SECURE_INPUT_EXPIRED` | The secure page was used, cancelled or timed out | Call again without the field for a new page. |
+| `SECURE_INPUT_EXPIRED` | The secure page was cancelled or timed out | Call again without the field for a new page. |
 | `CANCELLED` | You cancelled the call (≥ 1.2.0); nothing was sent to the server | Nothing to undo. Re-issue only if you still want it. |
 | `VALIDATION_FAILED` | A composite's write could not be confirmed afterwards | Read the current state before retrying, so you don't repeat a write that landed. |
 | `HANDLER_ERROR` | Unhandled server-side failure (`retryable: true`) | Transient or a bug. Retry at most once, with the same `idempotencyKey` on a write. |

@@ -36,8 +36,8 @@ describe('events/list', () => {
   it('lists the event types a role may subscribe to, each with poll, push (3.5.0) and webhook delivery and both schemas', async () => {
     const { listEventTypes } = await setup()
     const names = (role: 'customer' | 'support' | 'admin') => listEventTypes(role).map((t) => t.name)
-    expect(names('customer')).toEqual(['reservation.created', 'reservation.cancelled'])
-    expect(names('support')).toEqual(['reservation.created', 'reservation.cancelled', 'table.status_changed', 'task.assigned'])
+    expect(names('customer')).toEqual(['reservation.created', 'reservation.cancelled', 'action.completed'])
+    expect(names('support')).toEqual(['reservation.created', 'reservation.cancelled', 'table.status_changed', 'task.assigned', 'action.completed'])
     expect(names('admin')).toEqual(names('support'))
     for (const t of listEventTypes('admin')) {
       expect(t.delivery).toEqual(['poll', 'push', 'webhook'])

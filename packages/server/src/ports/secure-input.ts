@@ -15,6 +15,7 @@
 // Like approvals, the page's id is random and says nothing about the user, and
 // the page checks that the signed-in user is the one the session was made for.
 import { sha256Hex } from "./idempotency.js";
+import type { ActionOutcome, DeferredCall } from "./deferred.js";
 
 /** What a payment page hands the operation: never the card itself. */
 export interface SecurePaymentMethod {
@@ -61,6 +62,10 @@ export interface SecureInputRecord {
   completedSession?: string;
   /** Set once completed. Never shown to the agent. */
   value?: SecureValue;
+  /** The call to run once the user has entered it (3.7.0). */
+  call?: DeferredCall;
+  /** How that call ended, or that the user cancelled. */
+  outcome?: ActionOutcome;
 }
 
 export interface NewSecureInput {
@@ -75,6 +80,7 @@ export interface NewSecureInput {
   currency: string;
   description: string;
   expiresAt: string;
+  call?: DeferredCall;
 }
 
 export type SessionRefusal = "not_found" | "expired" | "other_user" | "done";
@@ -107,6 +113,10 @@ export interface SecureInputPort {
   cancel(id: string, by: { userId: string; sessionId?: string }): Promise<CompleteResult>;
   /** Use the value, once, for exactly the call it was made for. */
   redeem(ref: string, binding: RedeemBinding): Promise<RedeemResult>;
+  /** The same, by the session's id: for the page's route running the call itself. */
+  redeemById(id: string, binding: RedeemBinding): Promise<RedeemResult>;
+  /** Store how the call ended (or that the user cancelled). */
+  setOutcome(id: string, outcome: ActionOutcome): Promise<void>;
 }
 
 /** The reference's shape: what a secure field accepts, and nothing else. */
@@ -167,6 +177,7 @@ export async function buildRecord(input: NewSecureInput, id: string, ref: string
     operation: input.operation, field: input.field, bindingHash: input.bindingHash,
     kind: input.kind, amount: input.amount, currency: input.currency, description: input.description,
     expiresAt: input.expiresAt, status: "pending",
+    ...(input.call && { call: input.call }),
   };
 }
 
@@ -235,7 +246,14 @@ export const memorySecureInputPort: SecureInputPort = {
   },
   async redeem(ref, binding) {
     const id = mem().byRef.get(await refHashOf(ref));
-    const rec = id ? mem().byId.get(id) ?? null : null;
+    return id ? this.redeemById(id, binding) : { ok: false, reason: "not_found" };
+  },
+  async setOutcome(id, outcome) {
+    const rec = mem().byId.get(id);
+    if (rec) rec.outcome = outcome;
+  },
+  async redeemById(id, binding) {
+    const rec = mem().byId.get(id) ?? null;
     const refused = checkRedeem(rec, binding);
     if (refused) return refused;
     rec!.status = "used";

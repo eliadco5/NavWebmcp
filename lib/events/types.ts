@@ -18,6 +18,9 @@ export interface EventType {
   modules: string[];
   /** A caller below support only receives events it owns (its own reservations). */
   ownerScoped?: boolean;
+  /** 3.7.0: private to its owner and the agent client it is for, whatever the
+   *  role (action.completed: one agent's payment or approval). */
+  ownerOnly?: boolean;
   /** Subscription arguments: filters, all optional. */
   args: z.ZodRawShape;
   /** The shape of `data` in a delivered event, before free text is wrapped. */
@@ -105,6 +108,32 @@ export const EVENT_TYPES: readonly EventType[] = [
       priority: z.enum(["low", "medium", "high"]),
     },
     matches: (a, d) => same(a.assigneeId, d.assigneeId) && sameText(a.department, d.department) && same(a.priority, d.priority),
+  },
+  {
+    // 3.7.0: the user finished on the site's own page (a secure payment, a site
+    // approval) and the server ran the call itself, or the user said no there.
+    name: "action.completed",
+    modules: ["frontoffice", "finance", "admin"],
+    description:
+      "A call that waited on the user's page finished: the server ran it once they paid (secure input) or approved " +
+      "(approval: \"site\"), or they cancelled or declined. Only the agent that made the call receives it. " +
+      "actionId is the one in input.ask[].actionId or confirmation.actionId.",
+    roles: ["customer", "support", "admin"],
+    ownerOnly: true,
+    args: {
+      actionId: Opt(z.string().min(1).max(64).describe("Only this action")),
+      operation: Opt(z.string().min(1).max(64).describe("Only actions of this operation")),
+    },
+    payload: {
+      actionId: z.string(),
+      kind: z.enum(["payment", "approval"]),
+      operation: z.string(),
+      status: z.enum(["succeeded", "failed", "declined", "cancelled"]).describe("succeeded / failed: the call ran; declined / cancelled: the user said no, nothing ran"),
+      clientId: z.string(),
+      result: z.record(z.string(), z.unknown()).optional().describe("The call's data, when it succeeded"),
+      error: z.object({ code: z.string(), message: z.string() }).optional().describe("Why it failed"),
+    },
+    matches: (a, d) => same(a.actionId, d.actionId) && same(a.operation, d.operation),
   },
 ];
 

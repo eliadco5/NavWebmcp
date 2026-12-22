@@ -83,6 +83,10 @@
         "approvalUrl": {
           "type": "string",
           "description": "3.6.0: a write the user must approve on this server's page: give them this link; the token runs the write once they have"
+        },
+        "actionId": {
+          "type": "string",
+          "description": "3.7.0: the server runs the write itself once the user approves, announced as action.completed with this actionId"
         }
       },
       "required": [
@@ -172,6 +176,10 @@
               "expiresAt": {
                 "type": "string",
                 "description": "3.7.0, secure fields: until when the page and the ref are valid"
+              },
+              "actionId": {
+                "type": "string",
+                "description": "3.7.0, secure fields: the server runs the call itself once the user is done, announced as action.completed with this actionId"
               }
             },
             "required": [

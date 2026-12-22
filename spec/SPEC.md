@@ -125,7 +125,8 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
   - its token, and an answer to a form elicitation, MUST NOT run it until that approval is recorded; until then the answer MUST be `CONFIRMATION_REQUIRED` again, with the same token and `approvalUrl`; a decline on the page MUST be `CONFIRMATION_DENIED`; an agent's `confirm: true` MUST NOT run it, whatever the server's configuration;
   - the page MUST show the preview, MUST let only the user the approval was made for decide (MCP elicitation, "Phishing"), once, before it expires, and MUST take the decision only from its own origin;
   - where the client declares `url` mode, the server SHOULD send the page as a URL elicitation, and a retried call MAY wait a short time for the decision;
-  - the approval MUST be audited as `approvedBy: "user-site"`. A person in the server's own UI approves as before (9.2.1a).
+  - the approval MUST be audited as `approvedBy: "user-site"`. A person in the server's own UI approves as before (9.2.1a);
+  - (≥ 3.7.0) the server MAY run the approved write itself and announce it (9.4.9).
 
   **Check:** `confirm.modes` (needs `--site-op`)
 
@@ -150,11 +151,18 @@ An operation can name fields the server asks for when a caller doesn't know them
   - its published schema MUST accept only a reference string (`^sec_[0-9a-f]{32}$`), and its description SHOULD say not to ask the user for it in the chat;
   - it MUST be asked only once every other asked field is known; until then it is in `later`;
   - its `ask` item MUST carry `mode: "url"`, `url` (the server's own page, named by a random id and nothing about the user), `ref` and `expiresAt`, and MUST NOT carry `options` or `default`; the user enters the value on that page, which MUST let only the user it was made for submit, once, before it expires, and only from its own origin;
-  - the caller re-calls with the field set to `ref`. The server MUST resolve the reference only for the same user, agent client, operation and other arguments, once, after the user finished on the page, and MUST hand the operation the resolved value in its place. Before the user finished, the answer MUST be `SECURE_INPUT_PENDING` (retryable) with the same `ask`; a reference that was used, cancelled or expired MUST be `SECURE_INPUT_EXPIRED`; any other value MUST be `SECURE_INPUT_INVALID`, which MUST NOT echo the value;
+  - the caller re-calls with the field set to `ref`. The server MUST resolve the reference only for the same user, agent client, operation and other arguments, once, after the user finished on the page, and MUST hand the operation the resolved value in its place. Before the user finished, the answer MUST be `SECURE_INPUT_PENDING` (retryable) with the same `ask`; a reference that was cancelled or expired MUST be `SECURE_INPUT_EXPIRED`; a reference already used MUST answer with that run's outcome (9.4.9) and MUST NOT run the operation again; any other value MUST be `SECURE_INPUT_INVALID`, which MUST NOT echo the value;
   - the value, and a secret sent in its place by mistake, MUST NOT be recorded in the audit trail, the activity feed or telemetry;
   - it MUST NOT be asked as a form elicitation. Where the MCP client declares `url` mode, the server SHOULD send the page as a URL elicitation, fill in the reference itself on the retried call, and MAY wait a short time for the user; a refusal to open it MUST be `INPUT_DECLINED`. Every other client gets the `INPUT_REQUIRED`, for the agent to give the user the `url`.
 
   **Check:** `input.secure` (needs `--secure-op`)
+- **9.4.9** (≥ 3.7.0) Actions the server finishes. A server MAY record the call that opened a secure page (9.4.8) or a site approval (9.2.5) — its operation, its arguments and its caller (role, scope, principal, agent client; never a bearer token) — and run it itself once the user finishes on the page. It then:
+  - MUST say so with `actionId`, on the `ask` item or on `confirmation` (not on a dry run's, which records no call);
+  - MUST run it as that caller, after checking again that the agent client and its session are not revoked and taking the user's role as it is now, with every other check of a normal call;
+  - MUST run it at most once, whether from the page or from a retry with the `ref` or `confirmationToken`, and MUST answer every such retry with that run's outcome, audited as a replay;
+  - MUST announce how it ended, and a decline or cancel on the page, as one `action.completed` event (MCP Events: poll, push or webhook, § 13) carrying `{ actionId, kind: "payment" | "approval", operation, status: "succeeded" | "failed" | "declined" | "cancelled", clientId, result? | error? }`, deliverable only to that user's agent client that made the call, whatever its role.
+
+  An agent that receives `action.completed` needs neither the `ref` nor the `confirmationToken`.
 
 ## 10. Lists and output options
 

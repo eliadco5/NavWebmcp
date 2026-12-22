@@ -48,7 +48,7 @@
     },
     "SECURE_INPUT_PENDING": {
       "retryable": true,
-      "hint": "The user hasn't finished on the secure page yet. Give them input.ask[].url if they don't have it; once they say they're done, re-call with the same arguments. Never ask for card details in the chat."
+      "hint": "The user hasn't finished on the secure page yet. Give them input.ask[].url if they don't have it, and wait for the action.completed event (input.ask[].actionId); without events, re-call with the same arguments once they say they're done. Never ask for card details in the chat."
     },
     "SECURE_INPUT_INVALID": {
       "retryable": false,
@@ -56,7 +56,7 @@
     },
     "SECURE_INPUT_EXPIRED": {
       "retryable": false,
-      "hint": "The secure page or its ref was used, cancelled or expired. Call again without the field to get a new page for the user."
+      "hint": "The secure page was cancelled or expired. Call again without the field to get a new page for the user."
     },
     "VALIDATION_FAILED": {
       "retryable": false,

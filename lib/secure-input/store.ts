@@ -18,6 +18,8 @@ const recKey = (id: string) => `webmcp:secure:${env()}:rec:${id}`;
 const refKey = (hash: string) => `webmcp:secure:${env()}:ref:${hash}`;
 const outKey = (id: string) => `webmcp:secure:${env()}:out:${id}`;
 const useKey = (id: string) => `webmcp:secure:${env()}:use:${id}`;
+// 3.7.0: how the call ended (or that the user cancelled).
+const actKey = (id: string) => `webmcp:secure:${env()}:act:${id}`;
 
 function timeoutMs(): number {
   const n = Number(process.env.APPROVALS_REDIS_TIMEOUT_MS);
@@ -40,9 +42,10 @@ const ttlOf = (expiresAt: string) => Math.max(1000, Date.parse(expiresAt) - Date
 
 interface Outcome { status: "completed" | "cancelled"; at: string; session?: string; value?: SecureValue }
 
-function merged(raw: string | null, out: string | null, used: string | null): SecureInputRecord | null {
+function merged(raw: string | null, out: string | null, used: string | null, act: string | null = null): SecureInputRecord | null {
   if (!raw) return null;
   const rec = JSON.parse(raw) as SecureInputRecord;
+  if (act) rec.outcome = JSON.parse(act);
   if (out) {
     const o = JSON.parse(out) as Outcome;
     rec.status = o.status;
@@ -58,8 +61,8 @@ function merged(raw: string | null, out: string | null, used: string | null): Se
 }
 
 async function load(r: NonNullable<Awaited<ReturnType<typeof getRedis>>>, id: string) {
-  const [raw, out, used] = await timed(Promise.all([r.get(recKey(id)), r.get(outKey(id)), r.get(useKey(id))]));
-  return merged(raw, out, used);
+  const [raw, out, used, act] = await timed(Promise.all([r.get(recKey(id)), r.get(outKey(id)), r.get(useKey(id)), r.get(actKey(id))]));
+  return merged(raw, out, used, act);
 }
 
 async function settle(id: string, by: { userId: string; sessionId?: string }, outcome: Omit<Outcome, "at" | "session">) {
@@ -136,12 +139,23 @@ export const serverSecureInputPort: SecureInputPort = {
     if (r) {
       try {
         const id = await timed(r.get(refKey(await refHashOf(ref))));
-        const rec = id ? await load(r, id) : null;
-        if (id && rec) {
+        if (id) return await this.redeemById(id, binding);
+      } catch (err) {
+        warn("redeem", err);
+      }
+    }
+    return memorySecureInputPort.redeem(ref, binding);
+  },
+  async redeemById(id, binding) {
+    const r = await getRedis().catch(() => null);
+    if (r) {
+      try {
+        const rec = await load(r, id);
+        if (rec) {
           const refused = checkRedeem(rec, binding);
           if (refused) return refused;
           const set = await timed(r.set(useKey(id), new Date().toISOString(), { NX: true, PX: ttlOf(rec.expiresAt) }));
-          if (set !== "OK") return { ok: false, reason: "used", record: { ...rec, status: "used" } };
+          if (set !== "OK") return { ok: false, reason: "used", record: (await load(r, id)) ?? { ...rec, status: "used" } };
           const value = rec.value!;
           // Used once: drop the value from the shared store.
           await timed(r.del(outKey(id))).catch(() => undefined);
@@ -152,6 +166,22 @@ export const serverSecureInputPort: SecureInputPort = {
         warn("redeem", err);
       }
     }
-    return memorySecureInputPort.redeem(ref, binding);
+    return memorySecureInputPort.redeemById(id, binding);
+  },
+  async setOutcome(id, outcome) {
+    const r = await getRedis().catch(() => null);
+    if (r) {
+      try {
+        const raw = await timed(r.get(recKey(id)));
+        if (raw) {
+          const rec = JSON.parse(raw) as SecureInputRecord;
+          await timed(r.set(actKey(id), JSON.stringify(outcome), { PX: ttlOf(rec.expiresAt) + 3_600_000 }));
+          return;
+        }
+      } catch (err) {
+        warn("outcome", err);
+      }
+    }
+    return memorySecureInputPort.setOutcome(id, outcome);
   },
 };
