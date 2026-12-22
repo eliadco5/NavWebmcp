@@ -46,6 +46,9 @@ export interface Bill {
   items: { name: string; qty: number; price: number }[];
   total: number;
   generatedAt: string;
+  /** Set once paid with payBill (3.8.0). */
+  paidAt?: string;
+  paymentId?: string;
 }
 
 export interface BookingStoreSnapshot {

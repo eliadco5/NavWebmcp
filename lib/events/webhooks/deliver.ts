@@ -122,7 +122,7 @@ export async function drainSubscription(id: string, now = Date.now()): Promise<D
     for (const entry of batch) {
       rec.scanPos = entry.pos;
       const e = entry.event;
-      if (!visible(type, viewer, e.owner) || !type.matches(rec.arguments, e.data)) continue;
+      if (!visible(type, viewer, e.owner, e.audience) || !type.matches(rec.arguments, e.data)) continue;
       rec.pending.push({
         pos: entry.pos, eventId: e.eventId, webhookId: newWebhookId(), attempts: 0, firstAt: now, nextAt: now,
         event: { eventId: e.eventId, name: e.name, timestamp: e.timestamp, data: wrapUntrusted(z.object(type.payload), e.data) as Record<string, unknown> },

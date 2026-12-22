@@ -57,7 +57,7 @@ describe('events over MCP', () => {
   it('events/list is role-scoped', async () => {
     await connect('customer', 'u_alice')
     const r = await rpc('events/list')
-    expect((r.events as { name: string }[]).map((e) => e.name)).toEqual(['reservation.created', 'reservation.cancelled'])
+    expect((r.events as { name: string }[]).map((e) => e.name)).toEqual(['reservation.created', 'reservation.cancelled', 'action.completed'])
   })
 
   it('events/poll starts from now, then delivers a write made through tools/call', async () => {

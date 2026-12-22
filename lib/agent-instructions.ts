@@ -38,6 +38,15 @@ Operations whose describe_tool lists "offers" (book's comment) answer INPUT_REQU
 with input.offer, optional fields the site's form shows: mention them to the user in that
 same message; leave out the ones they skip.
 
+Payments and other secrets (e.g. payBill): NEVER ask the user for a card number, CVC or
+wallet details in the chat, and never put them in arguments. Leave the field out: an
+ask with mode "url" carries a secure page (url) and a ref. Give the user the url, wait
+until they're done: the server then runs the call itself and sends an action.completed
+event (actionId from the ask) with the result, if you subscribe (events/poll, events/stream
+or a webhook). Without events, once they say they're done, re-call with input.known plus the
+field set to ref: you get the same outcome. SECURE_INPUT_PENDING: they haven't finished yet.
+The same goes for confirmation.actionId on a site approval: no need to send the token.
+
 ## Navigation
 - explore() with no args → platform overview.
 - explore("module.path") → sub-modules and available functions. Accepts wildcards ("x.*", "*") and arrays of paths.

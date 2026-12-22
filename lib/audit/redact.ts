@@ -8,6 +8,9 @@ export const REDACTED = "[REDACTED]";
 /** Never stored, not even masked: credentials and secrets. */
 const SECRET_KEY = /^(password|passwd|pass|secret|token|accessToken|refreshToken|agentToken|authorization|cookie|apiKey|uploadToken)$/i;
 
+/** 3.8.0: card data is never stored either, not even masked (PCI DSS). */
+const CARD_KEY = /^(cardNumber|card_number|pan|cvv|cvc|cvv2|csc|securityCode|expMonth|expYear|exp_month|exp_year|track1|track2)$/i;
+
 /** Personal data: the key is kept (so you can see it was supplied), the value isn't. */
 const PII_KEY = /(email|phone|cardNumber|card_number|cvv|cvc|ssn|dateOfBirth|dob|address|passport|iban)/i;
 
@@ -34,7 +37,7 @@ function walk(value: unknown, extra: Set<string>, depth: number): unknown {
   }
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (SECRET_KEY.test(k)) continue;
+    if (SECRET_KEY.test(k) || CARD_KEY.test(k)) continue;
     if (PII_KEY.test(k) || extra.has(k)) {
       out[k] = v === undefined || v === null || v === "" ? v : REDACTED;
       continue;

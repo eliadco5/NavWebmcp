@@ -171,8 +171,10 @@ describe('money and access: approval on the site', { timeout: 20_000 }, () => {
     expect(urls[0]).not.toMatch(/bob|pay_001|refund/i)
     expect(r.isError).toBeFalsy()
     const { queryAudit } = await import('@/lib/audit')
-    const [e] = (await queryAudit({ action: 'issueRefund' })).events
-    expect(e).toMatchObject({ outcome: 'success', approvedBy: 'user-site' })
+    // 3.8.0: the page's route ran it once; the agent's retry got that outcome, as a replay.
+    const ran = (await queryAudit({ action: 'issueRefund' })).events.filter((e: { approvedBy?: string }) => e.approvedBy === 'user-site')
+    expect(ran).toHaveLength(1)
+    expect(ran[0]).toMatchObject({ outcome: 'success', approvedBy: 'user-site' })
   })
 
   it('declined on the page: CONFIRMATION_DENIED, nothing runs', async () => {
@@ -209,8 +211,10 @@ describe('money and access: approval on the site', { timeout: 20_000 }, () => {
     expect((await decide(idOf(approvalUrl)!, 'approved')).status).toBe(200)
     const after = await invoke('issueRefund', { ...refund, confirmationToken: token })
     expect(after.isError).toBeFalsy()
-    // Once only.
-    expect(textOf(await invoke('issueRefund', { ...refund, confirmationToken: token })).code).toBe('CONFIRMATION_STALE')
+    // Once only (3.8.0: the page's route ran it; the token gets that outcome, every time).
+    const again = await invoke('issueRefund', { ...refund, confirmationToken: token })
+    expect(again.isError).toBeFalsy()
+    expect(textOf(again)).toEqual(textOf(after))
   })
 
   it('an agent\'s confirm: true never approves it, even with REQUIRE_CONFIRMATION_TOKEN=false', async () => {
@@ -293,5 +297,78 @@ describe('form polish', { timeout: 20_000 }, () => {
       type: 'array', title: 'Which tags?', maxItems: 2,
       items: { anyOf: [{ const: 'vip', title: 'VIP' }, { const: 'window', title: 'Window seat' }] },
     })
+  })
+})
+
+// 3.8.0: the server runs the approved write itself and announces it; the agent
+// needs no token, and a retry with one gets the same outcome.
+describe('approved on the site: the server runs it, action.completed tells the agent', { timeout: 20_000 }, () => {
+  async function actionEvents(userId: string, clientId: string, since: number) {
+    await import('@/lib/events')
+    const { eventLog } = await import('@navwebmcp/server')
+    const { visible } = await import('@/lib/events/poll')
+    const { EVENT_TYPE_BY_NAME } = await import('@/lib/events/types')
+    const type = EVENT_TYPE_BY_NAME.get('action.completed')!
+    const entries = await eventLog().read('action.completed', '0-0', since, 500)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return entries.map((e) => e.event).filter((e) => visible(type, { userId, role: 'admin', clientId }, e.owner, e.audience)) as { data: Record<string, any> }[]
+  }
+  const refundsOf = async (reason: string) => {
+    const { financeAdjustments } = await import('@/lib/seed')
+    return [...financeAdjustments().values()].filter((a) => a.type === 'refund' && a.reason === reason)
+  }
+
+  it('approve: it runs once, as the agent; the event carries the result; the token replays it', async () => {
+    const since = Date.now()
+    const mine = { ...refund, reason: `Deferred ${since}` }
+    await signIn('u_bob')
+    await connect('admin', 'u_bob', null)
+    const first = textOf(await invoke('issueRefund', mine))
+    expect(first.code).toBe('CONFIRMATION_REQUIRED')
+    const { actionId, approvalUrl, token } = first.confirmation
+    expect(actionId).toBe(idOf(approvalUrl))
+
+    const page = await decide(actionId, 'approved')
+    expect(page.body).toMatchObject({ ok: true, status: 'approved', outcome: { status: 'succeeded' } })
+    expect(await refundsOf(mine.reason)).toHaveLength(1)
+
+    const ev = await actionEvents('u_bob', 'c_u_bob', since)
+    expect(ev).toHaveLength(1)
+    expect(ev[0].data).toMatchObject({ actionId, kind: 'approval', operation: 'issueRefund', status: 'succeeded', clientId: 'c_u_bob' })
+    expect(ev[0].data.result).toBeTruthy()
+    expect(await actionEvents('u_bob', 'c_someone_else', since)).toHaveLength(0)
+
+    const { queryAudit } = await import('@/lib/audit')
+    const ran = (await queryAudit({ action: 'issueRefund' })).events.filter((e: { approvedBy?: string; actor?: { type?: string } }) => e.approvedBy === 'user-site')
+    expect(ran[0]).toMatchObject({ outcome: 'success', approvedBy: 'user-site' })
+
+    // Without events, the old way still works, and never refunds twice.
+    const retry = await invoke('issueRefund', { ...mine, confirmationToken: token })
+    expect(retry.isError).toBeFalsy()
+    expect(textOf(retry)).toEqual(ev[0].data.result)
+    expect(await refundsOf(mine.reason)).toHaveLength(1)
+  })
+
+  it('decline: nothing runs; the event says declined', async () => {
+    const since = Date.now()
+    const mine = { ...refund, reason: `Declined ${since}` }
+    await signIn('u_bob')
+    await connect('admin', 'u_bob', null)
+    const { actionId } = textOf(await invoke('issueRefund', mine)).confirmation
+    expect((await decide(actionId, 'declined')).body).toMatchObject({ ok: true, status: 'declined' })
+    const ev = await actionEvents('u_bob', 'c_u_bob', since)
+    expect(ev.map((e) => e.data)).toEqual([expect.objectContaining({ actionId, status: 'declined' })])
+    expect(await refundsOf(mine.reason)).toHaveLength(0)
+  })
+
+  it('a dry run records no call: approving its link runs nothing', async () => {
+    await signIn('u_bob')
+    await connect('admin', 'u_bob', null)
+    const mine = { ...refund, reason: `DryRun ${Date.now()}` }
+    const r = await invoke('issueRefund', { ...mine, dryRun: true })
+    expect(r.structuredContent.confirmation.actionId).toBeUndefined()
+    const page = await decide(idOf(r.structuredContent.confirmation.approvalUrl)!, 'approved')
+    expect(page.body.outcome).toBeUndefined()
+    expect(await refundsOf(mine.reason)).toHaveLength(0)
   })
 })

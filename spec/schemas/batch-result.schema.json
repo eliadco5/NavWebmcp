@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:3.7.0:batch-result",
+  "$id": "urn:navwebmcp:spec:3.8.0:batch-result",
   "title": "NavWebMcp batch Result (invoke with calls)",
   "type": "object",
   "properties": {
@@ -162,6 +162,10 @@
                       "approvalUrl": {
                         "type": "string",
                         "description": "3.6.0: a write the user must approve on this server's page: give them this link; the token runs the write once they have"
+                      },
+                      "actionId": {
+                        "type": "string",
+                        "description": "3.8.0: the server runs the write itself once the user approves, announced as action.completed with this actionId"
                       }
                     },
                     "required": [
@@ -231,6 +235,30 @@
                                 "boolean"
                               ],
                               "description": "3.6.0: a suggested answer, to offer pre-filled"
+                            },
+                            "mode": {
+                              "type": "string",
+                              "enum": [
+                                "form",
+                                "url"
+                              ],
+                              "description": "3.8.0: \"url\" for a secure field: the user enters it on the page at url, never in the chat"
+                            },
+                            "url": {
+                              "type": "string",
+                              "description": "3.8.0, secure fields: the server's page where the user enters it"
+                            },
+                            "ref": {
+                              "type": "string",
+                              "description": "3.8.0, secure fields: send this as the field's value once the user is done"
+                            },
+                            "expiresAt": {
+                              "type": "string",
+                              "description": "3.8.0, secure fields: until when the page and the ref are valid"
+                            },
+                            "actionId": {
+                              "type": "string",
+                              "description": "3.8.0, secure fields: the server runs the call itself once the user is done, announced as action.completed with this actionId"
                             }
                           },
                           "required": [

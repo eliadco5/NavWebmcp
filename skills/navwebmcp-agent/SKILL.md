@@ -1,6 +1,6 @@
 ---
 name: navwebmcp-agent
-version: 3.7.0
+version: 3.8.0
 protocol: ">=2.0.0 <4.0.0"
 description: >
   How to drive a NavWebMcp server efficiently. Use when connected to a server
@@ -17,7 +17,7 @@ description: >
 
 # NavWebMcp agent guide
 
-NavWebMcp 2.x and 3.x · skill revision 3.6.0. This document is valid for any server whose
+NavWebMcp 2.x and 3.x · skill revision 3.8.0. This document is valid for any server whose
 `protocolVersion` satisfies `>=2.0.0 <4.0.0`. 3.0.0 changed two defaults, marked below:
 people's free text arrives wrapped (§ 8b), and a bare `confirm: true` is refused (§ 10). (On a 1.x server, a single `invoke` wraps
 the result twice and bad input may be `INVALID_ARGS`; see the 2.0.0 changelog.) If the server reports a version outside
@@ -329,6 +329,48 @@ invoke({ name: "book", args: { date: "2026-12-18", partySize: 2, name: "Alice", 
   `offersShown: true`) plus what the user gave. Leave out what they skip. If the user
   already said there's nothing to add, send `offersShown: true` yourself.
 
+**Secure input: payments (≥ 3.8.0).** Some fields must never pass through you: a card
+number, a CVC, a wallet payment. Never ask the user for them in the chat, and never put
+them in arguments (the server refuses them with `SECURE_INPUT_INVALID`). Leave the field
+out; once everything else is known, its `ask` has `mode: "url"`, a `url` (the site's own
+payment page) and a `ref`. Give the user the link, wait until they say they've paid
+there, then re-call with `input.known` plus the field set to `ref`. You get back only the
+outcome and the last 4 digits.
+
+```js
+invoke({ name: "payBill", args: { reservationId: "res_12" } })
+// → INPUT_REQUIRED, input: { known: { reservationId: "res_12" }, ask: [{ field: "paymentMethod", mode: "url",
+//      url: "https://<site>/pay/7c1e…", ref: "sec_9a4f…", expiresAt: "…" }], later: [] }
+// You: "To pay the bill, enter your card or use Google Pay / Apple Pay here: https://<site>/pay/7c1e… and tell me when you're done."
+invoke({ name: "payBill", args: { reservationId: "res_12", paymentMethod: "sec_9a4f…" } })   // after they paid
+// → { paymentId, amount, brand: "visa", last4: "4242", status: "succeeded" }
+```
+
+**No re-call needed (≥ 3.8.0).** The `ask` (and a site approval's `confirmation`) carries
+`actionId`. When the user pays (or approves) on the page, the server runs the call itself,
+as you, and sends an `action.completed` event. Subscribe once and wait instead of asking
+the user to tell you:
+
+```js
+// events/subscribe or events/stream, or a cursor with events/poll:
+{ name: "action.completed", arguments: { actionId: "7c1e…" } }
+// → { actionId: "7c1e…", kind: "payment", operation: "payBill", status: "succeeded",
+//     result: { paymentId: "pay_…", amount: 51.75, brand: "visa", last4: "4242" } }
+```
+
+`status` is `succeeded`, `failed` (with `error.code`, e.g. `CARD_DECLINED`), `cancelled`
+(the user cancelled the payment) or `declined` (the user declined the approval). Only the
+agent that made the call receives it. Without events, re-call with the `ref` (or the
+`confirmationToken`) once they say they're done: you get the same outcome, and it never
+runs twice.
+
+- `SECURE_INPUT_PENDING`: they haven't finished on the page yet; the same link comes back.
+- `SECURE_INPUT_EXPIRED`: the page was cancelled or timed out (10 min); call again
+  without the field for a new one.
+- The ref works once, for you, this operation and these exact arguments.
+- A client with MCP URL elicitation may have the server open the page itself; then you
+  just get the result. `INPUT_DECLINED`: the user didn't open it. Stop.
+
 ## 10. Confirmation-gated operations (previews and tokens, ≥ 2.6.0)
 
 `getCapabilities` and `describe_tool` report `requiresConfirmation` on destructive
@@ -619,6 +661,9 @@ Every error has the same shape (≥ 2.0.0):
 | `CONFIRMATION_REQUIRED` | A destructive call needs the user's approval (≥ 2.6.0: with `confirmation.preview` and `.token`) | Show the preview, ask, re-call with `confirmationToken` (§10). |
 | `CONFIRMATION_STALE` | The token doesn't match: arguments changed, or it expired or was used (≥ 2.6.0) | Show the new `confirmation.preview`, then use the new token. |
 | `CONFIRMATION_DENIED` | User explicitly refused | Stop. Never retry. |
+| `SECURE_INPUT_PENDING` | The user hasn't finished on the secure payment page | Wait until they say they're done, then re-send the same call. Never ask for card details in chat. |
+| `SECURE_INPUT_INVALID` | A secure field got something other than its ref (a card number, say) | Leave the field out to get a secure page; send only the `ref`. |
+| `SECURE_INPUT_EXPIRED` | The secure page was cancelled or timed out | Call again without the field for a new page. |
 | `CANCELLED` | You cancelled the call (≥ 1.2.0); nothing was sent to the server | Nothing to undo. Re-issue only if you still want it. |
 | `VALIDATION_FAILED` | A composite's write could not be confirmed afterwards | Read the current state before retrying, so you don't repeat a write that landed. |
 | `HANDLER_ERROR` | Unhandled server-side failure (`retryable: true`) | Transient or a bug. Retry at most once, with the same `idempotencyKey` on a write. |

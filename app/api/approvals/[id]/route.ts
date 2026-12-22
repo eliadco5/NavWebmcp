@@ -14,6 +14,7 @@ import { auditAuth, humanActor } from "@/lib/audit";
 import { appOrigin } from "@/lib/access/signin";
 import { serverApprovalsPort } from "@/lib/approvals/store";
 import { flushFeedNow } from "@/lib/shared-state";
+import { runDeferred, settleRefusal } from "@/lib/deferred/run";
 
 export const runtime = "nodejs";
 
@@ -56,5 +57,13 @@ export async function POST(req: Request, route: { params: Promise<{ id: string }
     const [status, message] = REFUSALS[result.reason];
     return Response.json({ error: result.reason.toUpperCase(), message, ...(result.record && { status: result.record.status }) }, { status });
   }
-  return Response.json({ ok: true, status: result.record.status });
+  // 3.8.0: an approved call recorded with the page runs now, as the agent that
+  // asked; a declined one is announced. The agent hears it from action.completed.
+  if (result.record.status === "declined") {
+    await settleRefusal("approval", result.record);
+    return Response.json({ ok: true, status: "declined" });
+  }
+  const o = await runDeferred("approval", result.record);
+  const outcome = o && { status: o.status, ...(o.result && !o.result.success && { error: { code: o.result.error.code, message: o.result.error.message } }) };
+  return Response.json({ ok: true, status: result.record.status, ...(outcome && { outcome }) });
 }

@@ -12,6 +12,7 @@
 // "Safe URL Handling"); the page itself checks that the signed-in user is the
 // one the approval was made for.
 import { sha256Hex } from "./idempotency.js";
+import type { ActionOutcome, DeferredCall } from "./deferred.js";
 
 export type ApprovalStatus = "pending" | "approved" | "declined";
 
@@ -34,6 +35,12 @@ export interface ApprovalRecord {
   decidedAt?: string;
   /** The web session that decided. */
   decidedSession?: string;
+  /** 3.8.0: the hash of the arguments it approves (the token's binding). */
+  argsHash?: string;
+  /** 3.8.0: the call to run once approved, when an agent's call asked for it. */
+  call?: DeferredCall;
+  /** 3.8.0: how that call ended, once it ran (or that it was declined). */
+  outcome?: ActionOutcome;
 }
 
 export interface NewApproval {
@@ -44,6 +51,8 @@ export interface NewApproval {
   clientName?: string;
   operation: string;
   summary: string;
+  argsHash?: string;
+  call?: DeferredCall;
 }
 
 export type DecideResult =
@@ -57,6 +66,10 @@ export interface ApprovalsPort {
   get(id: string): Promise<ApprovalRecord | null>;
   /** Record the signed-in user's decision, once, before it expires. */
   decide(id: string, by: { userId: string; sessionId?: string }, decision: "approved" | "declined"): Promise<DecideResult>;
+  /** 3.8.0: take the right to run the approved call, once (the page's route or the agent's retry). */
+  claimRun(id: string): Promise<boolean>;
+  /** 3.8.0: store how it ended. */
+  setOutcome(id: string, outcome: ActionOutcome): Promise<void>;
 }
 
 export const tokenHashOf = (token: string) => sha256Hex(`approval:${token}`);
@@ -82,11 +95,11 @@ declare global {
   // eslint-disable-next-line no-var
   var __approvalsPort: ApprovalsPort | undefined;
   // eslint-disable-next-line no-var
-  var __approvalsMemory: { byId: Map<string, ApprovalRecord>; byToken: Map<string, string> } | undefined;
+  var __approvalsMemory: { byId: Map<string, ApprovalRecord>; byToken: Map<string, string>; claimed: Set<string> } | undefined;
 }
 
 function mem() {
-  return (globalThis.__approvalsMemory ??= { byId: new Map(), byToken: new Map() });
+  return (globalThis.__approvalsMemory ??= { byId: new Map(), byToken: new Map(), claimed: new Set() });
 }
 
 function sweep(now: number) {
@@ -96,6 +109,7 @@ function sweep(now: number) {
     if (Date.parse(r.expiresAt) + 60_000 <= now) {
       m.byId.delete(id);
       m.byToken.delete(r.tokenHash);
+      m.claimed.delete(id);
     }
   }
 }
@@ -109,6 +123,7 @@ export const memoryApprovalsPort: ApprovalsPort = {
       id, path: approvalPath(id), tokenHash: await tokenHashOf(input.token),
       userId: input.userId, clientId: input.clientId, ...(input.clientName && { clientName: input.clientName }),
       operation: input.operation, summary: input.summary, expiresAt: input.expiresAt, status: "pending",
+      ...(input.argsHash && { argsHash: input.argsHash }), ...(input.call && { call: input.call }),
     };
     mem().byId.set(id, rec);
     mem().byToken.set(rec.tokenHash, id);
@@ -131,6 +146,16 @@ export const memoryApprovalsPort: ApprovalsPort = {
     rec!.decidedAt = new Date().toISOString();
     if (by.sessionId) rec!.decidedSession = by.sessionId;
     return { ok: true, record: { ...rec! } };
+  },
+  async claimRun(id) {
+    const m = mem();
+    if (!m.byId.has(id) || m.claimed.has(id)) return false;
+    m.claimed.add(id);
+    return true;
+  },
+  async setOutcome(id, outcome) {
+    const rec = mem().byId.get(id);
+    if (rec) rec.outcome = outcome;
   },
 };
 
