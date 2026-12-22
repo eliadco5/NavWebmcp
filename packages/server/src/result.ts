@@ -80,6 +80,16 @@ export interface InputAsk {
   options?: InputOption[];
   /** A suggested answer (3.6.0): pre-filled in a form, the user may change it. */
   default?: string | number | boolean;
+  /** 3.7.0: "url" for a secure field (a card, a wallet payment). The user
+   *  enters it on this server's page at `url`, never in the chat; the caller
+   *  sends `ref` as the field's value. Absent ("form") for an ordinary answer. */
+  mode?: "form" | "url";
+  /** 3.7.0, secure fields: where the user enters it (a path; absolute on MCP). */
+  url?: string;
+  /** 3.7.0, secure fields: the opaque reference to send as the field's value. */
+  ref?: string;
+  /** 3.7.0, secure fields: until when the page and the reference are valid. */
+  expiresAt?: string;
 }
 
 /** What INPUT_REQUIRED carries (NavWebMcp ≥ 3.3.0). Re-call the same operation
@@ -139,6 +149,9 @@ export const PROTOCOL_ERROR_CODES = {
   CANCELLED:             { retryable: false, hint: "You cancelled the call; nothing was done." },
   INPUT_REQUIRED:        { retryable: false, hint: "Ask the user for every field in input.ask in one message (offer input.ask[].options when present), then re-call with input.known plus the answers. Nothing was done yet." },
   INPUT_DECLINED:        { retryable: false, hint: "The user didn't give the details. Stop; do not retry." },
+  SECURE_INPUT_PENDING:  { retryable: true,  hint: "The user hasn't finished on the secure page yet. Give them input.ask[].url if they don't have it; once they say they're done, re-call with the same arguments. Never ask for card details in the chat." },
+  SECURE_INPUT_INVALID:  { retryable: false, hint: "A secure field takes only the ref the server gave (sec_…), for exactly this call. Never put card numbers or other secrets in arguments: leave the field out and the server sends the user a secure page." },
+  SECURE_INPUT_EXPIRED:  { retryable: false, hint: "The secure page or its ref was used, cancelled or expired. Call again without the field to get a new page for the user." },
   VALIDATION_FAILED:     { retryable: false, hint: "The write could not be confirmed afterwards. Read the current state before retrying, so you don't repeat a write that did land." },
   INSUFFICIENT_CREDITS:  { retryable: true,  hint: "Out of credits. Wait credits.retryAfterMs, then retry; batch calls with invoke({ calls }) to spend less." },
   FANOUT_LIMIT:          { retryable: false, hint: "The request nests or fans out too far. Flatten it into one invoke batch, or split it into several requests." },

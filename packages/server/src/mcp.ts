@@ -19,6 +19,7 @@ import { UNTRUSTED_HEADER, untrustedModeFrom, wrapUntrusted, wrappedShape, type 
 import { creditCost } from "./credits-cost.js";
 import { isIdempotentOp } from "./ports/idempotency.js";
 import { approvalsPort } from "./ports/approvals.js";
+import { secureInputPort } from "./ports/secure-input.js";
 import { logCall } from "./ports/call-log.js";
 import { auditRecorder } from "./ports/audit.js";
 import { telemetryObserver } from "./ports/telemetry.js";
@@ -311,12 +312,19 @@ function absoluteUrl(p: string): string {
 /** Every approvalUrl a result carries, made absolute: an error's, a dry run's, a batch item's. */
 function absolutizeApprovals(result: Result<unknown>): void {
   const fix = (c: ConfirmationInfo | undefined) => { if (c?.approvalUrl) c.approvalUrl = absoluteUrl(c.approvalUrl); };
-  if (!result.success) return fix(result.error.confirmation);
+  // 3.7.0: a secure field's page, too.
+  const fixAsks = (e: { input?: { ask?: { url?: string }[] } } | undefined) => {
+    for (const a of e?.input?.ask ?? []) if (a.url) a.url = absoluteUrl(a.url);
+  };
+  if (!result.success) {
+    fixAsks(result.error);
+    return fix(result.error.confirmation);
+  }
   const data = result.data as { confirmation?: ConfirmationInfo; results?: unknown } | undefined;
   fix(data?.confirmation);
   if (Array.isArray(data?.results)) {
     for (const r of data.results as (Result<unknown> | undefined)[]) {
-      if (r && !r.success) fix(r.error?.confirmation);
+      if (r && !r.success) { fix(r.error?.confirmation); fixAsks(r.error); }
       else if (r?.success) fix((r.data as { confirmation?: ConfirmationInfo } | undefined)?.confirmation);
     }
   }
@@ -469,6 +477,8 @@ export function inputForm(request: InputRequest): { schema: { type: "object"; pr
 /** The INPUT_REQUIRED a single operation answered, when it can become a form. */
 function pendingInput(op: AnyOp, input: Record<string, unknown>, result: Result<unknown>) {
   if (result.success || result.error.code !== "INPUT_REQUIRED" || !result.error.input) return undefined;
+  // 3.7.0: a secure field is never a form field (secureElicitation asks it by URL).
+  if (result.error.input.ask.some((a) => a.mode === "url")) return undefined;
   const target = targetOf(op, input);
   if (!target) return undefined;
   const form = inputForm(result.error.input);
@@ -512,6 +522,74 @@ function inputAnswer(mcpReq: ToolCallContext["mcpReq"]): { declined: true } | { 
   const answers: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(answer.content ?? {})) answers[k] = coerce(v, types[k]);
   return { declined: false, args: { ...(state.known as Record<string, unknown>), ...answers } };
+}
+
+// ── Secure input by URL (3.7.0) ─────────────────────────────────────────────
+//
+// A secure field (a card, a wallet payment) is asked as an MCP URL
+// elicitation: the client opens this server's page, the user enters it there,
+// and nothing of it crosses the client. requestState carries the arguments
+// and the refs; the retried call sends the refs as the fields' values, after
+// waiting (bounded) for the user to finish on the page. Unsigned, like the
+// input form's state: execute() checks each ref against the user, the client,
+// the operation and the arguments.
+
+/** The key prefix of each secure page in inputRequests / inputResponses. */
+export const SECURE_ELICIT_PREFIX = "navwebmcp_secure_";
+
+/** The secure pages an INPUT_REQUIRED or SECURE_INPUT_PENDING asks for. */
+function pendingSecure(op: AnyOp, input: Record<string, unknown>, result: Result<unknown>) {
+  if (result.success || !result.error.input) return undefined;
+  if (result.error.code !== "INPUT_REQUIRED" && result.error.code !== "SECURE_INPUT_PENDING") return undefined;
+  const asks = result.error.input.ask.filter((a) => a.mode === "url" && a.url && a.ref);
+  if (asks.length === 0 || asks.length !== result.error.input.ask.length) return undefined;
+  const target = targetOf(op, input);
+  if (!target) return undefined;
+  return { known: result.error.input.known, asks, title: getOpByName().get(target.name)?.title ?? target.name };
+}
+
+function secureElicitation(p: NonNullable<ReturnType<typeof pendingSecure>>) {
+  const inputRequests: Record<string, ReturnType<typeof inputRequired.elicitUrl>> = {};
+  p.asks.forEach((a, i) => {
+    const url = absoluteUrl(a.url!);
+    inputRequests[SECURE_ELICIT_PREFIX + i] = inputRequired.elicitUrl({
+      url,
+      message: `${a.prompt} To ${p.title.toLowerCase()}, enter it securely on ${hostOf(url)}. It goes straight to the site: the agent never sees it. Come back here once you're done.`,
+    });
+  });
+  return inputRequired({
+    inputRequests,
+    requestState: JSON.stringify({ v: 4, kind: "secure", known: p.known, refs: Object.fromEntries(p.asks.map((a) => [a.field, a.ref])) }),
+  });
+}
+
+/** The retried call's answer to the secure pages: the arguments with each ref
+ *  filled in, or declined when the user wouldn't open a page. */
+function secureAnswer(mcpReq: ToolCallContext["mcpReq"]): { declined: true } | { declined: false; args: Record<string, unknown>; refs: string[] } | undefined {
+  let raw: unknown;
+  try { raw = mcpReq?.requestState?.(); } catch { return undefined; }
+  if (typeof raw !== "string" || raw.length > 64_000) return undefined;
+  let state: { v?: unknown; kind?: unknown; known?: unknown; refs?: unknown };
+  try { state = JSON.parse(raw); } catch { return undefined; }
+  if (state?.v !== 4 || state.kind !== "secure" || !state.known || typeof state.known !== "object" || !state.refs || typeof state.refs !== "object") return undefined;
+  const refs = Object.entries(state.refs as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string").slice(0, 10);
+  for (let i = 0; i < refs.length; i++) {
+    const answer = inputResponse(mcpReq?.inputResponses, SECURE_ELICIT_PREFIX + i);
+    if (answer.kind !== "elicit") return undefined;
+    if (answer.action !== "accept") return { declined: true };
+  }
+  return { declined: false, args: { ...(state.known as Record<string, unknown>), ...Object.fromEntries(refs) }, refs: refs.map(([, r]) => r) };
+}
+
+/** Wait, bounded, while the user is still on a secure page (SECURE_INPUT_WAIT_MS, default 20 s). */
+async function waitForSecure(refs: readonly string[]): Promise<void> {
+  const n = Number(typeof process !== "undefined" ? process.env?.SECURE_INPUT_WAIT_MS : undefined);
+  const until = Date.now() + (Number.isFinite(n) && n >= 0 ? n : 20_000);
+  for (;;) {
+    const recs = await Promise.all(refs.map((r) => secureInputPort().forRef(r)));
+    if (recs.every((r) => !r || r.status !== "pending") || Date.now() >= until) return;
+    await new Promise((r) => setTimeout(r, 500));
+  }
 }
 
 type JsonSchema = Parameters<typeof fromJsonSchema>[0];
@@ -671,6 +749,18 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
         const target = targetOf(op, input);
         if (target) input = withArgs(op, input, answered.args);
       }
+      // 3.7.0: back from a secure page: fill in the refs, once the user is done there.
+      const secured = answered ? undefined : secureAnswer(sdkCtx?.mcpReq);
+      if (secured?.declined) {
+        return errorResult(fail("INPUT_DECLINED", "The user didn't open the secure page; nothing was done.").error, undefined, false, format);
+      }
+      if (secured) {
+        const target = targetOf(op, input);
+        if (target) {
+          input = withArgs(op, input, secured.args);
+          await waitForSecure(secured.refs);
+        }
+      }
 
       const client = server.server?.getClientVersion?.();
       const clientId: string = authInfo?.clientId ?? userId;
@@ -712,6 +802,12 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
         // 3.3.0: the details it needs, asked of the user as one form.
         const need = modes.form ? pendingInput(op, input, result) : undefined;
         if (need) return inputElicitation(need) as never;
+      }
+      // 3.7.0: a secure field, by URL only, never as a form; without URL mode
+      // (or the site's origin) the agent gets the page's url to give the user.
+      if (modes.url && /^https?:\/\//.test(absoluteUrl("/"))) {
+        const secure = pendingSecure(op, input, result);
+        if (secure) return secureElicitation(secure) as never;
       }
       const hinted = Boolean(result.credits?.hint);
       if (!result.success) return errorResult(result.error, credits, hinted, format);

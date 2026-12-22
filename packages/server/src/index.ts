@@ -40,6 +40,7 @@ export * from "./ports/credits.js";
 export * from "./ports/idempotency.js";
 export * from "./ports/confirmation.js";
 export * from "./ports/approvals.js";
+export * from "./ports/secure-input.js";
 export * from "./ports/call-limit.js";
 export * from "./ports/events.js";
 export * from "./ports/ui-relay.js";

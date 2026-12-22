@@ -92,7 +92,9 @@ async function startFakePage() {
 
 type Args = Record<string, unknown>
 /** One or more happy-path calls per op. `setup` runs other ops first, in the same fresh store. */
-type Case = { args: () => Args; setup?: [string, () => Args][] }
+// handlerArgs (3.7.0): what the handler gets in place of the published args,
+// e.g. a secure field's resolved value instead of its ref.
+type Case = { args: () => Args; setup?: [string, () => Args][]; handlerArgs?: (args: Args) => Args }
 
 const CASES: Record<string, Case[]> = {
   // navigation & meta
@@ -154,6 +156,12 @@ const CASES: Record<string, Case[]> = {
     { args: () => ({ reservationId: 'res_001' }) },
     { setup: [['checkOutGuest', () => ({ reservationId: 'res_001', confirm: true })]], args: () => ({ reservationId: 'res_001' }) },
   ],
+  // 3.7.0: the published paymentMethod is a ref; the handler gets the method the page tokenized.
+  payBill: [{
+    setup: [['checkOutGuest', () => ({ reservationId: 'res_001', confirm: true })]],
+    args: () => ({ reservationId: 'res_001', tip: 5, paymentMethod: 'sec_0123456789abcdef0123456789abcdef' }),
+    handlerArgs: (a) => ({ ...a, paymentMethod: { kind: 'payment', token: 'pm_sim_contract', gateway: 'simulated', brand: 'visa', last4: '4242' } }),
+  }],
   getOccupancy: [{ args: () => ({}) }],
   getWaitTime: [{ args: () => ({ partySize: 2 }) }, { args: () => ({ partySize: 20 }) }],
   listFrontDeskReservations: [{ args: () => ({}) }],
@@ -229,10 +237,10 @@ function resolve(args: Args, last: unknown): Args {
   }))
 }
 
-async function run(name: string, args: Args) {
+async function run(name: string, args: Args, handlerArgs?: Case['handlerArgs']) {
   const op = registry.find((o) => o.name === name)
   const input = schema.inputObject(op.inputSchema).parse(args)
-  return op.handler(input, adminCtx)
+  return op.handler(handlerArgs ? handlerArgs(input) : input, adminCtx)
 }
 
 describe('every operation has a contract case', () => {
@@ -258,7 +266,7 @@ describe('success data matches outputSchema exactly', () => {
           expect(r.success, `setup ${setupOp}: ${JSON.stringify(r.error)}`).toBe(true)
           last = r.data
         }
-        const result = await run(name, resolve(c.args(), last))
+        const result = await run(name, resolve(c.args(), last), c.handlerArgs)
         expect(result.success, JSON.stringify(result.error)).toBe(true)
 
         const op = registry.find((o) => o.name === name)

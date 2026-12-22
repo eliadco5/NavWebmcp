@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 3.6.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.7.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
@@ -146,6 +146,15 @@ An operation can name fields the server asks for when a caller doesn't know them
 - **9.4.5** A call with `known` plus an answer for each field in `ask` MUST behave as any call with those arguments: it runs, or answers `INPUT_REQUIRED` for the next round.
 - **9.4.6** Where the MCP client declares `elicitation` with form mode, the server MAY ask the user itself, one form per round, and continue the call with the answers; a refusal MUST be `INPUT_DECLINED`. Inside an `invoke` batch, an item's `INPUT_REQUIRED` MUST be returned as is.
 - **9.4.7** (≥ 3.6.0) An `ask` item MAY carry `default`, a suggested answer to offer pre-filled; the caller may send another.
+- **9.4.8** (≥ 3.7.0) Secure input. A field whose value must never pass through the client or the model (a card, a wallet payment) MAY be asked as **secure**:
+  - its published schema MUST accept only a reference string (`^sec_[0-9a-f]{32}$`), and its description SHOULD say not to ask the user for it in the chat;
+  - it MUST be asked only once every other asked field is known; until then it is in `later`;
+  - its `ask` item MUST carry `mode: "url"`, `url` (the server's own page, named by a random id and nothing about the user), `ref` and `expiresAt`, and MUST NOT carry `options` or `default`; the user enters the value on that page, which MUST let only the user it was made for submit, once, before it expires, and only from its own origin;
+  - the caller re-calls with the field set to `ref`. The server MUST resolve the reference only for the same user, agent client, operation and other arguments, once, after the user finished on the page, and MUST hand the operation the resolved value in its place. Before the user finished, the answer MUST be `SECURE_INPUT_PENDING` (retryable) with the same `ask`; a reference that was used, cancelled or expired MUST be `SECURE_INPUT_EXPIRED`; any other value MUST be `SECURE_INPUT_INVALID`, which MUST NOT echo the value;
+  - the value, and a secret sent in its place by mistake, MUST NOT be recorded in the audit trail, the activity feed or telemetry;
+  - it MUST NOT be asked as a form elicitation. Where the MCP client declares `url` mode, the server SHOULD send the page as a URL elicitation, fill in the reference itself on the retried call, and MAY wait a short time for the user; a refusal to open it MUST be `INPUT_DECLINED`. Every other client gets the `INPUT_REQUIRED`, for the agent to give the user the `url`.
+
+  **Check:** `input.secure` (needs `--secure-op`)
 
 ## 10. Lists and output options
 
@@ -246,6 +255,7 @@ A server that offers Events MAY offer push delivery (`events/stream`), as in the
 | `write.idempotent` | 9.1.2 | `--write-op`, an operation marked `idempotent` |
 | `list.paging` | 10.1.2 | `--list-op` |
 | `input.gather` | 9.4.2 | `--gather-op`, an operation that lists `asks` |
+| `input.secure` | 9.4.8 | `--secure-op`, `--secure-args` (an operation with a secure asked field; it never runs) |
 | `events.webhook` | 13.4.1, 13.4.3, 13.4.4 | `--webhook-event`, `--webhook-op` (a write that emits it); the kit runs a receiver on `--webhook-port`, which the server must be allowed to reach |
 | `events.push` | 13.5.1, 13.5.2 | runs by default; `--push-op` (a write that emits the event) also checks a delivery |
 | `confirm.modes` | 9.2.4, 9.2.5 | runs by default (no form to a URL-only client); `--site-op`, `--site-args` (a write with `approval: "site"`) also check its token waits for the site |

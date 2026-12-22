@@ -26,7 +26,17 @@ import { captureEvents } from "./ports/events.js";
 import { accessOf, canAccess, principalRefusal, scopeRefusal, type Access } from "./scope.js";
 import { REASON_FIELD, hasInjectedReason, reasonOf } from "./reason.js";
 import { CALL_WINDOW_MS, callCounter, callWindow } from "./ports/call-limit.js";
-import { gatherInput, missingAsks } from "./asks.js";
+import { gatherInput, invalidSecure, missingAsks, resolveSecureFields, secureFields } from "./asks.js";
+import { SECURE_REF_PATTERN } from "./ports/secure-input.js";
+
+/** The call's input for the logs, with every secure field's value hidden (3.7.0). */
+function scrubSecure(op: Parameters<typeof secureFields>[0], args: Record<string, unknown>): Record<string, unknown> {
+  const fields = secureFields(op);
+  if (fields.length === 0 || !args || typeof args !== "object") return args;
+  const out = { ...args };
+  for (const f of fields) if (out[f] !== undefined) out[f] = "[SECURE]";
+  return out;
+}
 
 /**
  * The single execution path for every operation call, whatever surface it came
@@ -203,9 +213,12 @@ export async function executeDetailed(
         // Piggyback only when the caller should change what it's doing.
         if (hinted) result = { ...result0, credits: rest };
       }
-    }    const call = {
+    }
+    const call = {
       operation: name,
-      input: args,
+      // 3.7.0: a secure field's value (a ref, or a secret pasted by mistake)
+      // never reaches the activity feed, the audit trail or telemetry.
+      input: scrubSecure(op, args),
       success: result.success,
       output: result.success ? result.data : result.error,
       actor,
@@ -285,6 +298,13 @@ export async function executeDetailed(
         }));
       }
     }
+    // 3.7.0: a secure field takes only a server-issued ref. Anything else (a
+    // card number an agent was told, say) is refused before validation, with
+    // a code of its own and without echoing the value.
+    for (const f of secureFields(op)) {
+      const v = (args as Record<string, unknown>)?.[f];
+      if (v !== undefined && !(typeof v === "string" && SECURE_REF_PATTERN.test(v))) return finish("input", invalidSecure(f));
+    }
     const parsed = inputObject(op.inputSchema).safeParse(args);
     if (!parsed.success) {
       const bad = invalidInput(parsed.error.issues);
@@ -296,7 +316,10 @@ export async function executeDetailed(
     // 3.3.0: an asked-for field left out. Answer with the questions (and the
     // choices, from the operation's own reads) instead of running: no
     // handler, no idempotency claim, no confirmation token.
-    const missing = missingAsks(op, data);
+    // A dryRun opens no secure page: it never needs the secret.
+    const previewOnly = acceptsDryRun(op) && data[DRY_RUN_FIELD] === true;
+    const secure = secureFields(op);
+    const missing = missingAsks(op, data).filter((f) => !(previewOnly && secure.includes(f)));
     if (missing.length > 0) {
       return finish("input", await withDeadline(gatherInput(op, data, missing, callCtx), deadlineMs));
     }
@@ -388,6 +411,21 @@ export async function executeDetailed(
       meta.approvedBy = gate.approvedBy;
       // The handler's own `confirm` check stays as a second guard; satisfy it.
       if ("confirm" in op.inputSchema) data = { ...data, confirm: true };
+    }
+
+    // 3.7.0: secure fields, last before the handler: the ref is redeemed (once)
+    // for the value the user entered on the site, which only the handler sees.
+    if (secure.length > 0) {
+      const resolved = await resolveSecureFields(op, data, callCtx);
+      if (!resolved.ok) {
+        if (idem) {
+          await settleIdempotency(idem, null);
+          idem = undefined;
+        }
+        return finish("input", resolved.failure);
+      }
+      data = resolved.data;
+      meta.approvedBy ??= "user-site";
     }
 
     // 2.9.0 events: what a write emits once it succeeded (the installed event sources).

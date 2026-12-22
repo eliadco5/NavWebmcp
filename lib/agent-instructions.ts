@@ -35,6 +35,12 @@ the rest out. It answers INPUT_REQUIRED: ask the user every field in input.ask i
 message (offer input.ask[].options when present), then re-call with input.known plus
 the answers. It may ask once more (input.later), then it runs.
 
+Payments and other secrets (e.g. payBill): NEVER ask the user for a card number, CVC or
+wallet details in the chat, and never put them in arguments. Leave the field out: an
+ask with mode "url" carries a secure page (url) and a ref. Give the user the url, wait
+until they say they're done, then re-call with input.known plus the field set to ref.
+SECURE_INPUT_PENDING: they haven't finished yet.
+
 ## Navigation
 - explore() with no args → platform overview.
 - explore("module.path") → sub-modules and available functions. Accepts wildcards ("x.*", "*") and arrays of paths.

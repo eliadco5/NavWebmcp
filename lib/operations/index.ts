@@ -30,6 +30,7 @@ import { checkInGuest } from "./checkInGuest";
 import { getCheckinStatus } from "./getCheckinStatus";
 import { checkOutGuest } from "./checkOutGuest";
 import { getBillSummary } from "./getBillSummary";
+import { payBill } from "./payBill";
 import { getOccupancy } from "./getOccupancy";
 import { getWaitTime } from "./getWaitTime";
 import { listFrontDeskReservations } from "./listFrontDeskReservations";
@@ -99,7 +100,7 @@ registerOperations(
   getLoyaltyStatus, addLoyaltyPoints,
   listCommunications, logCommunication,
   // Front Office
-  checkInGuest, getCheckinStatus, checkOutGuest, getBillSummary,
+  checkInGuest, getCheckinStatus, checkOutGuest, getBillSummary, payBill,
   getOccupancy, getWaitTime, listFrontDeskReservations, listShiftNotes, addShiftNote, seatGuestOp, hostVipGuestOp,
   // Tasks
   createTask, updateTask, searchTasks, deleteTask, getMyTasks, completeTask,

@@ -23,6 +23,46 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.7.0
+
+Secure input: payments the model never sees. Additive: ordinary asks are unchanged.
+
+- **Secure asks:** an operation's `asks` entry may be `secure` (a card, a wallet payment).
+  Its field is published as a ref only (`^sec_[0-9a-f]{32}$`) and asked last, once every
+  other field is known. Left out, the answer is `INPUT_REQUIRED` with an `ask` of
+  `mode: "url"`, `url` (`/pay/<id>`), `ref` and `expiresAt`: no schema of the secret, no
+  options, no default.
+- **The page** `/pay/<id>`: the signed-in user it was made for enters a card, or pays
+  with Google Pay (Payment Request API) or, with Stripe, Apple Pay; once, before it
+  expires (10 minutes, `SECURE_INPUT_TTL_SECONDS`), from its own origin only. It shows the
+  amount the server worked out and which agent asked. Its own CSP, `no-store`, no
+  referrer, never framed. The card is tokenized and dropped: the session keeps a gateway
+  token, the brand and the last 4.
+- **Payments port** (`lib/payments`): a simulated gateway by default (Luhn, expiry, CVC;
+  Stripe's test cards), Stripe when `STRIPE_SECRET_KEY` and
+  `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` are set (Payment Element: the card goes from the
+  browser straight to Stripe).
+- **The retry** sends the field as `ref`. execute() redeems it once, for the same user,
+  agent client, operation and other arguments, and the handler gets the resolved
+  `SecurePaymentMethod` in its place; audited `approvedBy: "user-site"`. New codes:
+  `SECURE_INPUT_PENDING` (retryable, the same ask), `SECURE_INPUT_INVALID` (anything but
+  the right ref, never echoed: a card number pasted by mistake is refused before
+  validation), `SECURE_INPUT_EXPIRED` (used, cancelled or expired).
+- **Never logged:** a secure field's value is `[SECURE]` in the audit trail, the activity
+  feed and telemetry; audit redaction drops card fields (`cardNumber`, `cvc`, `expMonth`, …)
+  instead of masking them.
+- **MCP:** a client that declares URL elicitation is sent the page, never a form; the
+  server fills in the ref on the retry and waits up to 20 s for the user
+  (`SECURE_INPUT_WAIT_MS`). Declining to open it is `INPUT_DECLINED`. Every other client
+  gets the `INPUT_REQUIRED` with an absolute `url` for the agent to hand over.
+- **In-page agent:** `AgentBridge` opens the page in a popup (`onSecureInput`, default
+  `openSecurePopup`), which posts `navwebmcp:secure-input` to its opener when done, and
+  re-sends the call with the ref.
+- **`payBill`** (new business operation, `frontoffice.checkout`): pays a closed bill, plus
+  an optional tip, with a secure `paymentMethod`. The amount comes from the bill, never
+  from the agent.
+- **Spec:** § 9.4.8; conformance check `input.secure` (39 checks, needs `--secure-op`).
+
 ## 3.6.0
 
 Elicitation in both modes, roadmap step 3.x A4. Form mode was used since 2.6.0

@@ -1,6 +1,6 @@
 {
-  "$id": "urn:navwebmcp:spec:3.6.0:error-codes",
-  "version": "3.6.0",
+  "$id": "urn:navwebmcp:spec:3.7.0:error-codes",
+  "version": "3.7.0",
   "codes": {
     "UNAUTHENTICATED": {
       "retryable": false,
@@ -45,6 +45,18 @@
     "INPUT_DECLINED": {
       "retryable": false,
       "hint": "The user didn't give the details. Stop; do not retry."
+    },
+    "SECURE_INPUT_PENDING": {
+      "retryable": true,
+      "hint": "The user hasn't finished on the secure page yet. Give them input.ask[].url if they don't have it; once they say they're done, re-call with the same arguments. Never ask for card details in the chat."
+    },
+    "SECURE_INPUT_INVALID": {
+      "retryable": false,
+      "hint": "A secure field takes only the ref the server gave (sec_…), for exactly this call. Never put card numbers or other secrets in arguments: leave the field out and the server sends the user a secure page."
+    },
+    "SECURE_INPUT_EXPIRED": {
+      "retryable": false,
+      "hint": "The secure page or its ref was used, cancelled or expired. Call again without the field to get a new page for the user."
     },
     "VALIDATION_FAILED": {
       "retryable": false,

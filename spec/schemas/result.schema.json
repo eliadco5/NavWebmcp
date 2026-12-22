@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:3.6.0:result",
+  "$id": "urn:navwebmcp:spec:3.7.0:result",
   "title": "NavWebMcp Result",
   "anyOf": [
     {
@@ -226,6 +226,26 @@
                           "boolean"
                         ],
                         "description": "3.6.0: a suggested answer, to offer pre-filled"
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "form",
+                          "url"
+                        ],
+                        "description": "3.7.0: \"url\" for a secure field: the user enters it on the page at url, never in the chat"
+                      },
+                      "url": {
+                        "type": "string",
+                        "description": "3.7.0, secure fields: the server's page where the user enters it"
+                      },
+                      "ref": {
+                        "type": "string",
+                        "description": "3.7.0, secure fields: send this as the field's value once the user is done"
+                      },
+                      "expiresAt": {
+                        "type": "string",
+                        "description": "3.7.0, secure fields: until when the page and the ref are valid"
                       }
                     },
                     "required": [
