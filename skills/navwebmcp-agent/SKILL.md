@@ -1,6 +1,6 @@
 ---
 name: navwebmcp-agent
-version: 3.6.0
+version: 3.7.0
 protocol: ">=2.0.0 <4.0.0"
 description: >
   How to drive a NavWebMcp server efficiently. Use when connected to a server
@@ -309,6 +309,8 @@ invoke({ name: "book", args: {} })
 invoke({ name: "book", args: { date: "2026-12-18", partySize: 2, name: "Alice" } })
 // → INPUT_REQUIRED, input: { known: { … }, ask: [{ field: "time", prompt: "Which time?", options: [{ value: "18:00", label: "18:00 (8 seats)" }, …] }], later: [] }
 invoke({ name: "book", args: { date: "2026-12-18", partySize: 2, name: "Alice", time: "18:00" } })
+// → INPUT_REQUIRED, input: { known: { …, offersShown: true }, ask: [], later: [], offer: [{ field: "comment", prompt: "Any comment for the restaurant? …", schema }] }
+invoke({ name: "book", args: { date: "2026-12-18", partySize: 2, name: "Alice", time: "18:00", offersShown: true, comment: "Birthday" } })
 // → the reservation
 ```
 
@@ -320,6 +322,12 @@ invoke({ name: "book", args: { date: "2026-12-18", partySize: 2, name: "Alice", 
 - A 2026-07-28 client that supports MCP elicitation may have the server ask the user
   directly, as a form; then you just get the result. `INPUT_DECLINED` means the user didn't answer: stop.
 - If you already know every value, send them all, as before.
+- **Offers (≥ 3.7.0):** `describe_tool` may also list `offers`, optional fields the site's
+  own form shows (`book`'s `comment`). Left out, they come back once in `input.offer`,
+  with `ask` empty when nothing else is missing. Mention each one to the user, in the
+  same message as any questions, as optional; then re-call with `input.known` (it holds
+  `offersShown: true`) plus what the user gave. Leave out what they skip. If the user
+  already said there's nothing to add, send `offersShown: true` yourself.
 
 ## 10. Confirmation-gated operations (previews and tokens, ≥ 2.6.0)
 

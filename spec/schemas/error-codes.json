@@ -1,6 +1,6 @@
 {
-  "$id": "urn:navwebmcp:spec:3.6.0:error-codes",
-  "version": "3.6.0",
+  "$id": "urn:navwebmcp:spec:3.7.0:error-codes",
+  "version": "3.7.0",
   "codes": {
     "UNAUTHENTICATED": {
       "retryable": false,
@@ -40,7 +40,7 @@
     },
     "INPUT_REQUIRED": {
       "retryable": false,
-      "hint": "Ask the user for every field in input.ask in one message (offer input.ask[].options when present), then re-call with input.known plus the answers. Nothing was done yet."
+      "hint": "In one message, ask the user for every field in input.ask (offer input.ask[].options when present) and mention each input.offer field as optional, then re-call with input.known plus the answers (leave out offered fields the user skips). Nothing was done yet."
     },
     "INPUT_DECLINED": {
       "retryable": false,

@@ -70,7 +70,7 @@ describe("asks (3.3.0)", () => {
     expect(sendGift.inputSchema.to.isOptional()).toBe(true);
     expect(sendGift.inputSchema.item.isOptional()).toBe(true);
     expect(sendGift.inputSchema.wrap.isOptional()).toBe(false);
-    expect(sendGift.inputSchema.to.description).toBe("Who gets it Optional: if left out, the server asks for it.");
+    expect(sendGift.inputSchema.to.description).toBe("Who gets it Omit: server asks.");
   });
 
   it("asks what it can now, and puts a field whose choices depend on another one later", async () => {

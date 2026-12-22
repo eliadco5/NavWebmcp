@@ -652,7 +652,7 @@ async function main() {
 
     // 30 copies of one booking, fired at once, spread over every instance.
     const name = `Storm ${runId}`;
-    const book = { date: day, time: "14:00", partySize: 2, name, idempotencyKey: `storm-${runId}` };
+    const book = { date: day, time: "14:00", partySize: 2, name, idempotencyKey: `storm-${runId}`, offersShown: true };
     const storm = await Promise.all(Array.from({ length: 30 }, (_, i) => retrying("book", book, bases[i % bases.length])));
     const by = {};
     for (const r of storm) { const k = r.ok ? (r.replayed ? "replayed" : "ran") : r.code ?? `HTTP_${r.status}`; by[k] = (by[k] ?? 0) + 1; }

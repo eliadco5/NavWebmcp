@@ -120,6 +120,12 @@ export const ErrorSchema = z.object({
       default: z.union([z.string(), z.number(), z.boolean()]).optional().describe("3.6.0: a suggested answer, to offer pre-filled"),
     })).describe("The fields to ask the user for now, in one go"),
     later: z.array(z.string()).describe("Fields the next round asks for, once these are answered"),
+    offer: z.array(z.object({
+      field: z.string(),
+      prompt: z.string().describe("The question to put to the user"),
+      schema: z.record(z.string(), z.unknown()).describe("The field's JSON Schema"),
+      default: z.union([z.string(), z.number(), z.boolean()]).optional().describe("A suggested answer, to offer pre-filled"),
+    })).optional().describe("3.7.0: optional fields to show the user, who may fill them in or skip them"),
   }).optional().describe("INPUT_REQUIRED (>= 3.3.0): what the server has, what it needs now, and what comes next"),
 });
 

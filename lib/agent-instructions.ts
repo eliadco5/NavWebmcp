@@ -34,6 +34,9 @@ what the user can choose (free times, say). Call it with what you already know; 
 the rest out. It answers INPUT_REQUIRED: ask the user every field in input.ask in ONE
 message (offer input.ask[].options when present), then re-call with input.known plus
 the answers. It may ask once more (input.later), then it runs.
+Operations whose describe_tool lists "offers" (book's comment) answer INPUT_REQUIRED once
+with input.offer, optional fields the site's form shows: mention them to the user in that
+same message; leave out the ones they skip.
 
 ## Navigation
 - explore() with no args → platform overview.

@@ -431,7 +431,8 @@ function withArgs(op: AnyOp, input: Record<string, unknown>, args: Record<string
 export function inputForm(request: InputRequest): { schema: { type: "object"; properties: Record<string, unknown>; required: string[] }; types: Record<string, FormType> } | undefined {
   const properties: Record<string, unknown> = {};
   const types: Record<string, FormType> = {};
-  for (const a of request.ask) {
+  // 3.7.0: the offered fields join the same form, not required.
+  for (const a of [...request.ask, ...(request.offer ?? [])]) {
     const type = a.schema.type;
     const description = typeof a.schema.description === "string" ? a.schema.description : undefined;
     // 3.6.0: a suggested answer, pre-filled.
@@ -478,15 +479,20 @@ function pendingInput(op: AnyOp, input: Record<string, unknown>, result: Result<
 
 function inputElicitation(p: NonNullable<ReturnType<typeof pendingInput>>) {
   const questions = p.request.ask.map((a) => `• ${a.prompt}`).join("\n");
+  const offer = p.request.offer ?? [];
+  const optional = offer.map((o) => `• ${o.prompt}`).join("\n");
+  const message = p.request.ask.length > 0
+    ? `To ${p.title.toLowerCase()}, an agent needs a few details from you:\n${questions}${optional && `\nOptional:\n${optional}`}`
+    : `Before an agent runs "${p.title}" for you, you can add these optional details (leave them empty to skip):\n${optional}`;
   return inputRequired({
     inputRequests: {
       [INPUT_ELICIT_KEY]: inputRequired.elicit({
         mode: "form",
-        message: `To ${p.title.toLowerCase()}, an agent needs a few details from you:\n${questions}`,
+        message,
         requestedSchema: p.form.schema as never,
       } as never),
     },
-    requestState: JSON.stringify({ v: 2, kind: "input", known: p.request.known, types: p.form.types }),
+    requestState: JSON.stringify({ v: 2, kind: "input", known: p.request.known, types: p.form.types, optional: offer.map((o) => o.field) }),
   });
 }
 
@@ -502,15 +508,20 @@ function inputAnswer(mcpReq: ToolCallContext["mcpReq"]): { declined: true } | { 
   let raw: unknown;
   try { raw = mcpReq?.requestState?.(); } catch { return undefined; }
   if (typeof raw !== "string" || raw.length > 64_000) return undefined;
-  let state: { v?: unknown; kind?: unknown; known?: unknown; types?: unknown };
+  let state: { v?: unknown; kind?: unknown; known?: unknown; types?: unknown; optional?: unknown };
   try { state = JSON.parse(raw); } catch { return undefined; }
   if (state?.v !== 2 || state.kind !== "input" || !state.known || typeof state.known !== "object") return undefined;
   const answer = inputResponse(mcpReq?.inputResponses, INPUT_ELICIT_KEY);
   if (answer.kind !== "elicit") return undefined;
   if (answer.action !== "accept") return { declined: true };
   const types = (state.types && typeof state.types === "object" ? state.types : {}) as Record<string, FormType>;
+  // 3.7.0: an offered field left empty is skipped, so it stays unset.
+  const optional = new Set(Array.isArray(state.optional) ? state.optional.filter((f): f is string => typeof f === "string") : []);
   const answers: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(answer.content ?? {})) answers[k] = coerce(v, types[k]);
+  for (const [k, v] of Object.entries(answer.content ?? {})) {
+    if (optional.has(k) && (v === "" || v === null || (Array.isArray(v) && v.length === 0))) continue;
+    answers[k] = coerce(v, types[k]);
+  }
   return { declined: false, args: { ...(state.known as Record<string, unknown>), ...answers } };
 }
 

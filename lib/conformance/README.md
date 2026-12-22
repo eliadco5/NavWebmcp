@@ -7,7 +7,7 @@ npm run conformance -- https://your-server.example --token "$TOKEN"
 ```
 
 ```
-NavWebMcp conformance: https://your-server.example/api/mcp (modern era, 38 checks)
+NavWebMcp conformance: https://your-server.example/api/mcp (modern era, 39 checks)
   ok   auth.no-token          §3.2
   ok   conn.connect           §3.1
   ok   list.always-on         §4.1
@@ -33,6 +33,7 @@ Each check names the spec rule it tests (Appendix B of the spec). A broken MUST 
 | `--push-event <name>` `--push-op <name>` `--push-op-args <json>` | Events by push (≥ 3.5.0), run by default: the kit opens an `events/stream` with a 5 s heartbeat and checks that `notifications/events/active` comes first, that a heartbeat with a cursor follows in the quiet, and that every message carries the subscription id. With `--push-op` it also runs that write once and checks the event arrives on the stream. Without `--push-event` it uses the first event type that offers push |
 | `--site-op <name>` `--site-args <json>` | Who approves (≥ 3.6.0), run by default: every tool with `requiresConfirmation` must say `approval: "client"` or `"site"`. With `--site-op` (a write with `approval: "site"`) the kit also checks that its `CONFIRMATION_REQUIRED` carries an absolute `approvalUrl`, that its token alone gives the same link back instead of running it, and, on 2026-07-28, that a client declaring only URL elicitation is sent the page and never a form. The kit declines there, so the write never runs |
 | `--gather-op <name>` `--gather-args <json>` | An operation that asks for missing input (≥ 3.3.0; `describe_tool` lists `asks`). The first field it asks for is left out of the arguments, and the answer must be `INPUT_REQUIRED` with a valid `input`. Nothing runs |
+| `--offer-op <name>` `--offer-args <json>` | An operation that offers optional fields (≥ 3.7.0; `describe_tool` lists `offers`), with every other argument it needs. The offered fields are left out, and the answer must be `INPUT_REQUIRED` with `input.offer` and `offersShown: true` in `known`. Nothing runs |
 | `--json` | Print `{ url, summary, results }` as JSON |
 
 ## As a library

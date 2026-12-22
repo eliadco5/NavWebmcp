@@ -103,6 +103,7 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 3.x B1 | 3.4.0 | Shipped (PR #59) | Events by webhook | ChatGPT (webhook only) can receive our events |
 | 3.x B2 | 3.5.0 | Shipped (PR #60) | Events by push (`events/stream`) | OpenCode (push only) can receive our events |
 | 3.x A4 | 3.6.0 | Shipped (PR #61) | Elicitation in both modes: "Are you sure?" forms, approval on the site (URL mode) | Money and access changes need the person's own approval on our site, which no client or model can fake |
+| 3.x A5 | 3.7.0 | This PR | Offers: optional fields the server shows the user once (a reservation comment) | The user sees what the site's own form would show, not only what the operation needs |
 | 3.x C | 3.x | Next | OAuth Client Credentials | Background services connect without a person signing in |
 | 3.x D | 3.x | | Tasks: long-running calls | Work longer than the 15-second deadline, and approvals that wait |
 | Later | — | | Code mode, second implementation, real-LLM benchmark | Proof the protocol carries the claim |
@@ -1008,6 +1009,30 @@ an approval the signed-in person gives on our own page can't.
   multi-select.
 - Not checked: a real host's URL consent UI.
 
+### 3.x A5: Offers, optional fields shown to the user (3.7.0)
+
+**Decided (2026-12-22):** `asks` covers what an operation needs; a person on the site
+also sees its optional boxes (a comment), an agent doesn't unless the user raises them.
+- **Always offer once:** an agent's call that leaves out an offered field gets one round,
+  even when it is otherwise complete; with missing asked fields, the same round.
+- **Name:** `offers`, next to `asks` (`suggest` stays the pre-filled default).
+- **First use:** a reservation `comment`, on `book`, `createReservation`, the record and the UI.
+
+**As built (this PR)**
+- `offers: { field: { prompt, suggest? } }` on `defineOperation` (`packages/server/src/asks.ts`,
+  `installOffers`): the field must be optional and not asked; `offersShown` is published and
+  stripped before the handler; `describe_tool` lists `offers`.
+- `execute()`: after the strict parse, with the asks check; only for `actor.type === "agent"`,
+  at the top level or under `invoke` (`meta.dispatches`), never under a composite, never for a
+  `dryRun`. `input.offer` and `offersShown: true` in `known`. Credits: read weight
+  (`missingOffers` in the policy).
+- MCP: offered fields join the form, not required; an empty answer is left out.
+- Reservation `comment` (`{ untrusted }` in results), the booking form, both reservation lists,
+  and the availability view (sends `offersShown: true`).
+- Cost: `describe_tool(book)` kept at 4,079 B (inside one 4 KB unit) by shortening the asks
+  note and `book`'s descriptions. A complete agent `book` takes one more round.
+- Not checked: a real host.
+
 ### 3.x C: OAuth Client Credentials (`io.modelcontextprotocol/oauth-client-credentials`)
 
 **Today:** every token belongs to a person who signed in. A background service (a
@@ -1082,7 +1107,8 @@ extension blocks as before; cancel, TTL expiry, and a restarted instance still s
    an IdP keep the built-in users (`AUTH_MODE=local`, the default).
 10. **3.x order:** A (MCP Apps), A2 (Zod 4 and the full Apps SDK), A3 (asking for missing
     input), B1 and B2 (webhook and push events) and A4 (elicitation in both modes) have
-    shipped, through 3.6.0. Left: C (OAuth Client Credentials), then D (Tasks). Change it?
+    shipped, through 3.6.0; A5 (offers) is 3.7.0. Left: C (OAuth Client Credentials), then D
+    (Tasks). Change it?
 11. **Webhook delivery queue (3.x B):** answered (2026-12-17). No queue product: the event
     log in Redis is the queue. The first attempt runs after the write (`after` /
     `waitUntil`), retries on later requests, and a daily Vercel Cron (Hobby) sweeps the rest.

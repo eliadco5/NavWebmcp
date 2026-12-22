@@ -71,7 +71,7 @@ async function admitInner(req: AdmitRequest): Promise<Admission> {
   noteCall(principal.key);
   const base = profile(principal.profile);
   const lookup = (n: string) => getOpByName().get(n);
-  const { charge, weight, estimatedOps } = chargeFor(req.op, req.args, lookup, base);
+  const { charge, weight, estimatedOps } = chargeFor(req.op, req.args, lookup, base, req.actor);
 
   let attempt = await tryReserve(principal.key, base, charge, Date.now());
   let heldMs = 0;

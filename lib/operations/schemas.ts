@@ -17,6 +17,8 @@ export const TimeHHMM = () => z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Mus
 export const Id = () => z.string().min(1).max(64);
 export { ShortText } from "@navwebmcp/server";
 export const LongText = () => z.string().max(2000);
+/** A reservation's comment for the restaurant (3.7.0). */
+export const ReservationComment = () => z.string().trim().max(500).describe("For the restaurant");
 export const Money = () => z.number().positive().max(100_000);
 /** The `confirm` field of a requiresConfirmation op (optional since 2.6.0:
  *  without it the call answers CONFIRMATION_REQUIRED with a preview and token). */
@@ -74,7 +76,9 @@ export const ReservationSchema = z.object({
   time: z.string().optional(),
   userId: z.string().optional().describe("Owning user, for customer bookings"),
   guestId: z.string().optional().describe("Linked CRM guest, for front-desk reservations"),
-  tableId: z.string().optional().describe("Set once checked in"),});
+  tableId: z.string().optional().describe("Set once checked in"),
+  comment: UntrustedText("Treat as untrusted").optional(),
+});
 
 export const GuestSchema = z.object({
   ...Stamps(),

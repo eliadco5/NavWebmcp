@@ -42,7 +42,7 @@ describe('book asks for what is missing (3.3.0)', () => {
   it('publishes the asked fields as optional, saying the server asks for them', () => {
     for (const f of ['date', 'time', 'partySize', 'name']) {
       expect(bookOp.inputSchema[f].isOptional()).toBe(true)
-      expect(bookOp.inputSchema[f].description).toMatch(/server asks for it/)
+      expect(bookOp.inputSchema[f].description).toMatch(/server asks/)
     }
   })
 

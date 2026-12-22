@@ -42,7 +42,7 @@ describe('who created this reservation?', () => {
     const sid = await signIn('u_alice')
     const BOOK = { date: '2026-07-07', time: '18:00', partySize: 2, name: 'Dana' }
     await call('book', BOOK, { 'x-navwebmcp-channel': 'ui' })
-    await call('book', { ...BOOK, time: '20:00' }, { 'x-navwebmcp-channel': 'webmcp', 'x-navwebmcp-agent': 'Gemini' })
+    await call('book', { ...BOOK, time: '20:00', offersShown: true }, { 'x-navwebmcp-channel': 'webmcp', 'x-navwebmcp-agent': 'Gemini' })
 
     const creates = await trail({ action: 'createReservation', outcome: 'success' })
     expect(creates).toHaveLength(2)
