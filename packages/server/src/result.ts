@@ -80,17 +80,17 @@ export interface InputAsk {
   options?: InputOption[];
   /** A suggested answer (3.6.0): pre-filled in a form, the user may change it. */
   default?: string | number | boolean;
-  /** 3.7.0: "url" for a secure field (a card, a wallet payment). The user
+  /** 3.8.0: "url" for a secure field (a card, a wallet payment). The user
    *  enters it on this server's page at `url`, never in the chat; the caller
    *  sends `ref` as the field's value. Absent ("form") for an ordinary answer. */
   mode?: "form" | "url";
-  /** 3.7.0, secure fields: where the user enters it (a path; absolute on MCP). */
+  /** 3.8.0, secure fields: where the user enters it (a path; absolute on MCP). */
   url?: string;
-  /** 3.7.0, secure fields: the opaque reference to send as the field's value. */
+  /** 3.8.0, secure fields: the opaque reference to send as the field's value. */
   ref?: string;
-  /** 3.7.0, secure fields: until when the page and the reference are valid. */
+  /** 3.8.0, secure fields: until when the page and the reference are valid. */
   expiresAt?: string;
-  /** 3.7.0, secure fields: the action's id. Once the user is done, the server
+  /** 3.8.0, secure fields: the action's id. Once the user is done, the server
    *  runs the call itself and announces it as an `action.completed` event with
    *  this actionId: no re-call needed. */
   actionId?: string;
@@ -106,6 +106,9 @@ export interface InputRequest {
   /** Fields still missing whose questions depend on the answers to `ask`:
    *  the next round asks for them. */
   later: string[];
+  /** Optional fields to show the user (3.7.0): they may fill them in or skip
+   *  them. Absent when there are none. `known` then has `offersShown: true`. */
+  offer?: InputAsk[];
 }
 
 /** What a write would do, said before it runs (NavWebMcp ≥ 2.6.0). */
@@ -126,7 +129,7 @@ export interface ConfirmationInfo {
    *  the user approves it (a path; absolute on MCP). The token runs the write
    *  only after they have. */
   approvalUrl?: string;
-  /** 3.7.0: with approvalUrl, when the server runs the write itself once the
+  /** 3.8.0: with approvalUrl, when the server runs the write itself once the
    *  user approves, announced as an `action.completed` event with this actionId. */
   actionId?: string;
 }
@@ -154,7 +157,7 @@ export const PROTOCOL_ERROR_CODES = {
   CONFIRMATION_STALE:    { retryable: false, hint: "The token doesn't match this call: the arguments changed, or it expired or was used. Show the user the new confirmation.preview, then use the new token." },
   CONFIRMATION_DENIED:   { retryable: false, hint: "The user refused. Stop; do not retry." },
   CANCELLED:             { retryable: false, hint: "You cancelled the call; nothing was done." },
-  INPUT_REQUIRED:        { retryable: false, hint: "Ask the user for every field in input.ask in one message (offer input.ask[].options when present), then re-call with input.known plus the answers. Nothing was done yet." },
+  INPUT_REQUIRED:        { retryable: false, hint: "In one message, ask the user for every field in input.ask (offer input.ask[].options when present) and mention each input.offer field as optional, then re-call with input.known plus the answers (leave out offered fields the user skips). Nothing was done yet." },
   INPUT_DECLINED:        { retryable: false, hint: "The user didn't give the details. Stop; do not retry." },
   SECURE_INPUT_PENDING:  { retryable: true,  hint: "The user hasn't finished on the secure page yet. Give them input.ask[].url if they don't have it, and wait for the action.completed event (input.ask[].actionId); without events, re-call with the same arguments once they say they're done. Never ask for card details in the chat." },
   SECURE_INPUT_INVALID:  { retryable: false, hint: "A secure field takes only the ref the server gave (sec_…), for exactly this call. Never put card numbers or other secrets in arguments: leave the field out and the server sends the user a secure page." },

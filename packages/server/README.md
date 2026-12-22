@@ -101,6 +101,23 @@ defineOperation({
 - On MCP, a 2026-07-28 client that supports elicitation gets one form per round instead, and the call continues with the answers. Declining is `INPUT_DECLINED`.
 - `missingAsks(op, args)` tells a credits policy that a call is an asking round, so it can charge it as a read.
 
+#### Offering optional fields (3.7.0)
+
+An agent asks only for what an operation needs, so an optional field a person would see on your own form (a comment, say) never reaches the user. Name it in `offers`:
+
+```ts
+defineOperation({
+  name: "book", /* … */
+  inputSchema: { /* … */ comment: z.string().max(500).optional() },
+  offers: { comment: { prompt: "Any comment for the restaurant?" } },
+});
+```
+
+- The field must be optional, and not in `asks`. `describe_tool` lists it in `offers`, and the operation accepts `offersShown`, a control field that never reaches the handler.
+- An agent's call (`actor.type === "agent"`, at the top level or through `invoke`) that leaves it out answers `INPUT_REQUIRED` once, with `input.offer` and `offersShown: true` in `input.known`. With missing asked fields too, it is the same round. People's own calls, a composite's nested calls and `dryRun` are never offered.
+- On MCP, offered fields join the elicitation form as not required; an empty answer leaves the field out.
+- `missingOffers(op, args, actor)` tells a credits policy that a call is an offer round.
+
 ### MCP (Next.js with `mcp-handler`)
 
 ```ts

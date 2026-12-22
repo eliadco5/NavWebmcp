@@ -9,7 +9,7 @@ import { installList, type ListInfo, type ListSpec } from "./paging.js";
 import type { TokenScope } from "./scope.js";
 import type { IdpIdentity, Principal } from "./access.js";
 import { REASON_FIELD, ReasonSchema, markReasonInjected } from "./reason.js";
-import { installAsks, type AskInfo, type AsksSpec } from "./asks.js";
+import { installAsks, installOffers, type AskInfo, type AsksSpec, type OfferInfo, type OffersSpec } from "./asks.js";
 
 export type { Role };
 export type Permission = "read" | "write";
@@ -82,6 +82,10 @@ export interface CallMeta {
   approvedBy?: ApprovedBy;
   /** This call ran as a dryRun: preview only, nothing written. Per call. */
   dryRun?: boolean;
+  /** This call's operation dispatches others for its caller (invoke). A call
+   *  nested under it is still the caller's own, so it may get an offer round
+   *  (3.7.0); one nested under a composite isn't. Set by execute(); per call. */
+  dispatches?: boolean;
   /** The user's answer to an MCP elicitation for this request, and the
    *  confirmation tokens it was about. Set by the MCP adapter; inherited by
    *  nested calls, and each token still only matches the one call it was
@@ -100,7 +104,7 @@ export interface CallMeta {
   /** Why the caller made this write, as it said (2.10.0): the `reason` control
    *  field, or the op's own `reason` input. Stored in the audit trail. Per call. */
   reason?: string;
-  /** 3.7.0: this request is the server finishing a call itself, after the user
+  /** 3.8.0: this request is the server finishing a call itself, after the user
    *  finished on its page: the approval or the secure-input session it runs
    *  under (and, for a payment, the field it fills). Set only by the host's page
    *  routes, never from a request; it applies only to the call it was recorded for. */
@@ -200,6 +204,13 @@ export interface Operation<
   asks?: AsksSpec;
   /** Filled by defineOperation from `asks`; read by execute(). */
   askInfo?: AskInfo;
+  /** Optional fields the server offers the user (3.7.0): an agent's call that
+   *  leaves them out answers INPUT_REQUIRED once, with them in `input.offer`,
+   *  so the user sees what the site's own form would show. Each must be
+   *  optional in `inputSchema`, and not in `asks`. */
+  offers?: OffersSpec;
+  /** Filled by defineOperation from `offers`; read by execute(). */
+  offerInfo?: OfferInfo;
 }
 
 /** Writes that accept dryRun: every write that runs on the server (the same
@@ -236,6 +247,10 @@ export function defineOperation<
   // Fields the server asks for (3.3.0): optional where they are published.
   if (op.asks && !op.askInfo) {
     op.askInfo = installAsks(op.name, op.asks, op.inputSchema);
+  }
+  // Optional fields the server offers (3.7.0).
+  if (op.offers && !op.offerInfo) {
+    op.offerInfo = installOffers(op.name, op.offers, op.inputSchema, op.asks);
   }
   return op;
 }

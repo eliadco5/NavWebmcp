@@ -1,4 +1,4 @@
-// What the user entered on a secure payment page (NavWebMcp 3.7.0): POST one of
+// What the user entered on a secure payment page (NavWebMcp 3.8.0): POST one of
 //   { card: { number, expMonth, expYear, cvc, name? } }   simulated gateway
 //   { wallet: { wallet, token, brand?, last4? } }          Payment Request (Google Pay)
 //   { stripePaymentMethod: "pm_…" }                        Stripe Payment Element
@@ -97,7 +97,7 @@ export async function POST(req: Request, route: { params: Promise<{ id: string }
     await audit("secure_input.cancel", r.ok ? "success" : "failure", {}, r.ok ? undefined : r.reason.toUpperCase());
     await flushFeedNow();
     if (!r.ok) return Response.json({ error: r.reason.toUpperCase(), message: REFUSALS[r.reason][1] }, { status: REFUSALS[r.reason][0], headers: noStore });
-    // 3.7.0: the agent hears it from action.completed.
+    // 3.8.0: the agent hears it from action.completed.
     await settleRefusal("payment", r.record);
     return Response.json({ ok: true, status: "cancelled" }, { headers: noStore });
   }
@@ -119,7 +119,7 @@ export async function POST(req: Request, route: { params: Promise<{ id: string }
   await audit("secure_input.complete", r.ok ? "success" : "failure", r.ok ? shown : {}, r.ok ? undefined : r.reason.toUpperCase());
   await flushFeedNow();
   if (!r.ok) return Response.json({ error: r.reason.toUpperCase(), message: REFUSALS[r.reason][1] }, { status: REFUSALS[r.reason][0], headers: noStore });
-  // 3.7.0: run the call the page was opened for, now, as the agent that asked;
+  // 3.8.0: run the call the page was opened for, now, as the agent that asked;
   // the agent learns the outcome from action.completed (or a retry).
   const outcome = shownOutcome(await runDeferred("payment", r.record));
   return Response.json({ ok: true, status: "completed", ...shown, ...(outcome && { outcome }) }, { headers: noStore });

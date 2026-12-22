@@ -267,7 +267,7 @@ describe('credits', () => {
     const { executeDetailed } = await setup()
     await import('@/lib/credits')
     const { REQUEST_COST } = await import('@/lib/credits/policy')
-    const args = { name: 'book', args: { ...BOOK, time: '12:00', name: 'Idem Relay', idempotencyKey: 'k-relay' } }
+    const args = { name: 'book', args: { ...BOOK, time: '12:00', name: 'Idem Relay', idempotencyKey: 'k-relay', offersShown: true } }
     const first = await executeDetailed('invoke', args, ctx())
     const replay = await executeDetailed('invoke', args, ctx())
     expect(first.credits!.charged).toBeGreaterThan(REQUEST_COST)

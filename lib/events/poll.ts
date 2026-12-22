@@ -205,7 +205,7 @@ export function checkSubscription(name: string, args: unknown, viewer: Viewer): 
 export function visible(type: EventType, viewer: Viewer, owner: string | undefined, audience?: string): boolean {
   if (!roleSatisfies(viewer.role, type.roles)) return false;
   if (!inScope(type, viewer)) return false;
-  // 3.7.0: the owner's own agent client only, whatever the role.
+  // 3.8.0: the owner's own agent client only, whatever the role.
   if (type.ownerOnly) return owner !== undefined && owner === viewer.userId && (audience === undefined || audience === viewer.clientId);
   if (type.ownerScoped && !roleSatisfies(viewer.role, ["support"])) return owner !== undefined && owner === viewer.userId;
   return true;

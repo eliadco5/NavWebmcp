@@ -312,7 +312,7 @@ function absoluteUrl(p: string): string {
 /** Every approvalUrl a result carries, made absolute: an error's, a dry run's, a batch item's. */
 function absolutizeApprovals(result: Result<unknown>): void {
   const fix = (c: ConfirmationInfo | undefined) => { if (c?.approvalUrl) c.approvalUrl = absoluteUrl(c.approvalUrl); };
-  // 3.7.0: a secure field's page, too.
+  // 3.8.0: a secure field's page, too.
   const fixAsks = (e: { input?: { ask?: { url?: string }[] } } | undefined) => {
     for (const a of e?.input?.ask ?? []) if (a.url) a.url = absoluteUrl(a.url);
   };
@@ -439,7 +439,8 @@ function withArgs(op: AnyOp, input: Record<string, unknown>, args: Record<string
 export function inputForm(request: InputRequest): { schema: { type: "object"; properties: Record<string, unknown>; required: string[] }; types: Record<string, FormType> } | undefined {
   const properties: Record<string, unknown> = {};
   const types: Record<string, FormType> = {};
-  for (const a of request.ask) {
+  // 3.7.0: the offered fields join the same form, not required.
+  for (const a of [...request.ask, ...(request.offer ?? [])]) {
     const type = a.schema.type;
     const description = typeof a.schema.description === "string" ? a.schema.description : undefined;
     // 3.6.0: a suggested answer, pre-filled.
@@ -477,7 +478,7 @@ export function inputForm(request: InputRequest): { schema: { type: "object"; pr
 /** The INPUT_REQUIRED a single operation answered, when it can become a form. */
 function pendingInput(op: AnyOp, input: Record<string, unknown>, result: Result<unknown>) {
   if (result.success || result.error.code !== "INPUT_REQUIRED" || !result.error.input) return undefined;
-  // 3.7.0: a secure field is never a form field (secureElicitation asks it by URL).
+  // 3.8.0: a secure field is never a form field (secureElicitation asks it by URL).
   if (result.error.input.ask.some((a) => a.mode === "url")) return undefined;
   const target = targetOf(op, input);
   if (!target) return undefined;
@@ -488,15 +489,20 @@ function pendingInput(op: AnyOp, input: Record<string, unknown>, result: Result<
 
 function inputElicitation(p: NonNullable<ReturnType<typeof pendingInput>>) {
   const questions = p.request.ask.map((a) => `• ${a.prompt}`).join("\n");
+  const offer = p.request.offer ?? [];
+  const optional = offer.map((o) => `• ${o.prompt}`).join("\n");
+  const message = p.request.ask.length > 0
+    ? `To ${p.title.toLowerCase()}, an agent needs a few details from you:\n${questions}${optional && `\nOptional:\n${optional}`}`
+    : `Before an agent runs "${p.title}" for you, you can add these optional details (leave them empty to skip):\n${optional}`;
   return inputRequired({
     inputRequests: {
       [INPUT_ELICIT_KEY]: inputRequired.elicit({
         mode: "form",
-        message: `To ${p.title.toLowerCase()}, an agent needs a few details from you:\n${questions}`,
+        message,
         requestedSchema: p.form.schema as never,
       } as never),
     },
-    requestState: JSON.stringify({ v: 2, kind: "input", known: p.request.known, types: p.form.types }),
+    requestState: JSON.stringify({ v: 2, kind: "input", known: p.request.known, types: p.form.types, optional: offer.map((o) => o.field) }),
   });
 }
 
@@ -512,19 +518,24 @@ function inputAnswer(mcpReq: ToolCallContext["mcpReq"]): { declined: true } | { 
   let raw: unknown;
   try { raw = mcpReq?.requestState?.(); } catch { return undefined; }
   if (typeof raw !== "string" || raw.length > 64_000) return undefined;
-  let state: { v?: unknown; kind?: unknown; known?: unknown; types?: unknown };
+  let state: { v?: unknown; kind?: unknown; known?: unknown; types?: unknown; optional?: unknown };
   try { state = JSON.parse(raw); } catch { return undefined; }
   if (state?.v !== 2 || state.kind !== "input" || !state.known || typeof state.known !== "object") return undefined;
   const answer = inputResponse(mcpReq?.inputResponses, INPUT_ELICIT_KEY);
   if (answer.kind !== "elicit") return undefined;
   if (answer.action !== "accept") return { declined: true };
   const types = (state.types && typeof state.types === "object" ? state.types : {}) as Record<string, FormType>;
+  // 3.7.0: an offered field left empty is skipped, so it stays unset.
+  const optional = new Set(Array.isArray(state.optional) ? state.optional.filter((f): f is string => typeof f === "string") : []);
   const answers: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(answer.content ?? {})) answers[k] = coerce(v, types[k]);
+  for (const [k, v] of Object.entries(answer.content ?? {})) {
+    if (optional.has(k) && (v === "" || v === null || (Array.isArray(v) && v.length === 0))) continue;
+    answers[k] = coerce(v, types[k]);
+  }
   return { declined: false, args: { ...(state.known as Record<string, unknown>), ...answers } };
 }
 
-// ── Secure input by URL (3.7.0) ─────────────────────────────────────────────
+// ── Secure input by URL (3.8.0) ─────────────────────────────────────────────
 //
 // A secure field (a card, a wallet payment) is asked as an MCP URL
 // elicitation: the client opens this server's page, the user enters it there,
@@ -749,7 +760,7 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
         const target = targetOf(op, input);
         if (target) input = withArgs(op, input, answered.args);
       }
-      // 3.7.0: back from a secure page: fill in the refs, once the user is done there.
+      // 3.8.0: back from a secure page: fill in the refs, once the user is done there.
       const secured = answered ? undefined : secureAnswer(sdkCtx?.mcpReq);
       if (secured?.declined) {
         return errorResult(fail("INPUT_DECLINED", "The user didn't open the secure page; nothing was done.").error, undefined, false, format);
@@ -803,7 +814,7 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
         const need = modes.form ? pendingInput(op, input, result) : undefined;
         if (need) return inputElicitation(need) as never;
       }
-      // 3.7.0: a secure field, by URL only, never as a form; without URL mode
+      // 3.8.0: a secure field, by URL only, never as a form; without URL mode
       // (or the site's origin) the agent gets the page's url to give the user.
       if (modes.url && /^https?:\/\//.test(absoluteUrl("/"))) {
         const secure = pendingSecure(op, input, result);

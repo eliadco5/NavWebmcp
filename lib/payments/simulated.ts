@@ -1,4 +1,4 @@
-// A simulated gateway (NavWebMcp 3.7.0): the default, for the demo and tests.
+// A simulated gateway (NavWebMcp 3.8.0): the default, for the demo and tests.
 // It checks the card the way a gateway would (Luhn, expiry, CVC), keeps only
 // a random token with the brand and last 4, and forgets the number. Test cards
 // follow Stripe's: 4242 4242 4242 4242 succeeds, 4000 0000 0000 0002 is

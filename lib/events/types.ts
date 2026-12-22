@@ -18,7 +18,7 @@ export interface EventType {
   modules: string[];
   /** A caller below support only receives events it owns (its own reservations). */
   ownerScoped?: boolean;
-  /** 3.7.0: private to its owner and the agent client it is for, whatever the
+  /** 3.8.0: private to its owner and the agent client it is for, whatever the
    *  role (action.completed: one agent's payment or approval). */
   ownerOnly?: boolean;
   /** Subscription arguments: filters, all optional. */
@@ -110,7 +110,7 @@ export const EVENT_TYPES: readonly EventType[] = [
     matches: (a, d) => same(a.assigneeId, d.assigneeId) && sameText(a.department, d.department) && same(a.priority, d.priority),
   },
   {
-    // 3.7.0: the user finished on the site's own page (a secure payment, a site
+    // 3.8.0: the user finished on the site's own page (a secure payment, a site
     // approval) and the server ran the call itself, or the user said no there.
     name: "action.completed",
     modules: ["frontoffice", "finance", "admin"],

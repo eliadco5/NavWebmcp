@@ -24,14 +24,14 @@ describe('degraded shared state', () => {
     const before = store.getReservations('u_alice').length
     const read = await runWithDegraded(true, () => execute('searchAvailability', { date: '2026-12-05', partySize: 2 }, ctx))
     expect(read.success).toBe(true)
-    const write = await runWithDegraded(true, () => execute('book', { date: '2026-12-05', time: '18:00', partySize: 2, name: 'Lost?' }, ctx))
+    const write = await runWithDegraded(true, () => execute('book', { date: '2026-12-05', time: '18:00', partySize: 2, name: 'Lost?', offersShown: true }, ctx))
     expect(write.success).toBe(false)
     if (write.success) return
     expect(write.error).toMatchObject({ code: 'HANDLER_ERROR', retryable: true })
     expect(write.error.message).toMatch(/nothing was changed/)
     expect(store.getReservations('u_alice').length).toBe(before)
     // Not degraded: the same write goes through.
-    const ok = await runWithDegraded(false, () => execute('book', { date: '2026-12-05', time: '18:00', partySize: 2, name: 'Kept' }, ctx))
+    const ok = await runWithDegraded(false, () => execute('book', { date: '2026-12-05', time: '18:00', partySize: 2, name: 'Kept', offersShown: true }, ctx))
     expect(ok.success).toBe(true)
   }, 30_000) // loads the whole registry: slow on a busy machine
 

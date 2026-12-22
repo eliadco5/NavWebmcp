@@ -92,7 +92,7 @@ async function startFakePage() {
 
 type Args = Record<string, unknown>
 /** One or more happy-path calls per op. `setup` runs other ops first, in the same fresh store. */
-// handlerArgs (3.7.0): what the handler gets in place of the published args,
+// handlerArgs (3.8.0): what the handler gets in place of the published args,
 // e.g. a secure field's resolved value instead of its ref.
 type Case = { args: () => Args; setup?: [string, () => Args][]; handlerArgs?: (args: Args) => Args }
 
@@ -156,7 +156,7 @@ const CASES: Record<string, Case[]> = {
     { args: () => ({ reservationId: 'res_001' }) },
     { setup: [['checkOutGuest', () => ({ reservationId: 'res_001', confirm: true })]], args: () => ({ reservationId: 'res_001' }) },
   ],
-  // 3.7.0: the published paymentMethod is a ref; the handler gets the method the page tokenized.
+  // 3.8.0: the published paymentMethod is a ref; the handler gets the method the page tokenized.
   payBill: [{
     setup: [['checkOutGuest', () => ({ reservationId: 'res_001', confirm: true })]],
     args: () => ({ reservationId: 'res_001', tip: 5, paymentMethod: 'sec_0123456789abcdef0123456789abcdef' }),

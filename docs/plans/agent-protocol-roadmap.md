@@ -26,7 +26,7 @@ instead of inventing our own versions of them.
 | Upstream | Status | Where it lands here |
 |---|---|---|
 | Spec **2026-07-28** (stateless; `server/discover`; protocol version in each request's `_meta`) | Current revision | Day 6, shipped in 2.4.0 (`mcp-handler` 2.4, `@modelcontextprotocol/server` 2.4) |
-| [Events](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`, SEP-3415) | SEP Final, extension Beta; not in the TypeScript SDK 2.4 | Day 7 shipped poll delivery (2.9.0); push and webhook delivery are 3.x B |
+| [Events](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`, SEP-3415) | SEP Final, extension Beta; not in the TypeScript SDK 2.4 | Day 7 shipped poll delivery (2.9.0); webhook in 3.4.0 (3.x B1), push in 3.5.0 (3.x B2) |
 | [Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview) (`io.modelcontextprotocol/skills`, SEP-2640) | Spec final; the TypeScript SDK 2.4 ships it (`@modelcontextprotocol/server/ext/skills`); host support still being built | Day 7, serves `skills/navwebmcp-agent` |
 | Token binding to the client ([#1932](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1932), now "DPoP Profile for MCP"), agent identity for cloud agents ([#1933](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1933), now "Workload Identity Federation") | Open SEPs, not merged (re-checked 2026-11-29) | Both are about OAuth access tokens; they land with Day 8b's authorization server. Day 8 binds each token to its agent client (`cid`) |
 | Enterprise-Managed Authorization (`io.modelcontextprotocol/enterprise-managed-authorization`) | Stable | Day 8b, option C |
@@ -100,10 +100,11 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 3.x A2-1 | 3.1.1 | Shipped (PR #50) | Zod 4 everywhere | One Zod in the app and the SDKs; unblocks the Apps SDK |
 | 3.x A2-2 | 3.2.0 | Shipped (PR #51) | The full MCP Apps SDK, views built from the site's components | Views look like the site, and get fullscreen, links, follow-up messages and streaming input |
 | 3.x A3 | 3.3.0 | Shipped (PR #58) | The server asks for what's missing (`INPUT_REQUIRED`, elicitation forms) | A client calls `book` without knowing the free times; the server asks the user and offers them |
-| 3.x A4 | 3.6.0 | This PR | Elicitation in both modes: "Are you sure?" forms, approval on the site (URL mode) | Money and access changes need the person's own approval on our site, which no client or model can fake |
 | 3.x B1 | 3.4.0 | Shipped (PR #59) | Events by webhook | ChatGPT (webhook only) can receive our events |
 | 3.x B2 | 3.5.0 | Shipped (PR #60) | Events by push (`events/stream`) | OpenCode (push only) can receive our events |
-| 3.x C | 3.x | | OAuth Client Credentials | Background services connect without a person signing in |
+| 3.x A4 | 3.6.0 | Shipped (PR #61) | Elicitation in both modes: "Are you sure?" forms, approval on the site (URL mode) | Money and access changes need the person's own approval on our site, which no client or model can fake |
+| 3.x A5 | 3.7.0 | This PR | Offers: optional fields the server shows the user once (a reservation comment) | The user sees what the site's own form would show, not only what the operation needs |
+| 3.x C | 3.x | Next | OAuth Client Credentials | Background services connect without a person signing in |
 | 3.x D | 3.x | | Tasks: long-running calls | Work longer than the 15-second deadline, and approvals that wait |
 | Later | — | | Code mode, second implementation, real-LLM benchmark | Proof the protocol carries the claim |
 
@@ -509,7 +510,7 @@ Connect cost unchanged (2,096 tokens); `AGENT_INSTRUCTIONS` +57 tokens.
     also still open.
   - Tested: unit (a mock IdP), and `test:idp` against Keycloak with a token exchange
     service in the script (Keycloak 26.4 doesn't issue ID-JAGs; 26.7 only accepts them).
-  - OAuth Client Credentials stays 3.x C (decided: not in this PR).
+  - OAuth Client Credentials stays 3.x C (decided: not in PR #39).
 
 **As built in 2.11.0** (where it differs from the design below):
 - Groups map to the three roles **and** to per-operation `grant` / `deny` lists
@@ -653,7 +654,7 @@ are app code again: `lib/untrusted.ts`, `lib/search/rank.ts` and `lib/conformanc
 the caller's field weights. Only `webmcp-polyfill` and the two bug-reporter packages stay in
 `packages/`.
 
-**As built in 9–10e (this PR; PR #43's design, redone on 3.2.0):**
+**As built in 9–10e (PR #56; PR #43's design, redone on 3.2.0):**
 - In the package: the result and error types, the schema helpers, `defineOperation` and the
   operation types, the registry, `execute()` with paging, `$ref` and fan-out, roles and token
   scope, the capability manifest and hash, the module tree and its ranked search, the twelve
@@ -874,7 +875,7 @@ availability view: 426 kB (120 kB gzipped) with React, 252 kB (68 kB) with Preac
 against ~30 kB for 3.1.0's plain views. The SDK itself is ~230 kB of that (it bundles the
 MCP client and Zod). Budget: 300 kB per view.
 
-**As built in 3.2.0 (this PR):**
+**As built in 3.2.0 (PR #51):**
 - **The site's look:** its colours, radii and primitives moved into custom properties
   (`app/base.css`, imported by the app and the views; the site renders as before).
   `AvailabilityList` and `ReservationList` use them instead of inline colours, and the views
@@ -918,7 +919,7 @@ doesn't know the free times has to find them first (`explore`, `describe_tool`,
   agent relays the questions.
 - A generic mechanism in `@navwebmcp/server`, applied to `book` first.
 
-**As built in 3.3.0 (this PR):**
+**As built in 3.3.0 (PR #58):**
 - `asks: { field: { prompt, dependsOn?, options?(known, ctx) } }` on `defineOperation`
   (`packages/server/src/asks.ts`). The asked fields are published as optional, with a
   note in their description; `describe_tool` lists them in `asks`.
@@ -950,7 +951,7 @@ doesn't know the free times has to find them first (`explore`, `describe_tool`,
 - Our own control handlers; the store and endpoint check follow `mcp-handler`'s
   experimental interfaces, and a switch runs its helper instead, on the same contract tests.
 
-**As built in 3.4.0 (this PR):**
+**As built in 3.4.0 (PR #59):**
 - `lib/events/webhooks/`: `store.ts` (one record per subscription, Redis or memory,
   secrets sealed with AES-GCM, `prepare`/`upsert`/`remove` fenced like the helper's
   contract), `verify.ts` (the challenge, cached a day per user and URL), `sign.ts`
@@ -966,30 +967,9 @@ doesn't know the free times has to find them first (`explore`, `describe_tool`,
   ours, so ours wins).
 - Not checked: ChatGPT itself (needs a public deployment).
 
-### 3.x A4: Elicitation in both modes (3.6.0)
-
-MCP elicitation has a form mode and a URL mode (2025-11-25; `client/elicitation` in
-2026-07-28). Form mode was used for confirmations (2.6.0) and missing input (3.3.0). An
-answer given through the client can be faked by the client or the model acting for it;
-an approval the signed-in person gives on our own page can't.
-
-**As built**
-- `approval: "client" | "site"` on confirmed writes. Cancel and delete: `client`, an "Are
-  you sure?" form. Money and access: `site`.
-- `site` writes record an approval (`@navwebmcp/server` `installApprovals`; Redis in the
-  app, `lib/approvals/store.ts`) and give its page, `/approve/<id>`. URL-mode clients are
-  sent there by URL elicitation, and the retried call waits up to 20 s; others get
-  `approvalUrl` in `CONFIRMATION_REQUIRED`. The token runs the write only once approved.
-- The page (`app/approve/[id]`) and `POST /api/approvals/<id>`: the same user, once, in
-  time, same origin; audited.
-- Modes read from the client (`{}` = form only; a URL-only client never gets a form).
-  Forms: `mode: "form"`, date pickers, `default` on asks (`book` offers the user's name),
-  multi-select.
-- Not checked: a real host's URL consent UI.
-
 ### 3.x B2: Events push (`events/stream`, 3.5.0)
 
-**As built**
+**As built (PR #60)**
 - `events/stream` (`lib/events/stream.ts`): `active` first, then `event` notifications with
   the cursor after each, and `heartbeat` with a cursor after `heartbeatMs` of quiet (5–30 s,
   30 s by default). The same log, filters, RBAC and cursors as `events/poll`
@@ -1008,30 +988,50 @@ an approval the signed-in person gives on our own page can't.
 - `mcp-handler`'s experimental helper has no push, so there is one control path.
 - Not checked: OpenCode itself.
 
-The design below is the original one for both parts; the webhook part shipped as B1.
+### 3.x A4: Elicitation in both modes (3.6.0)
 
-### 3.x B: Events push and webhook delivery (original design)
+MCP elicitation has a form mode and a URL mode (2025-11-25; `client/elicitation` in
+2026-07-28). Form mode was used for confirmations (2.6.0) and missing input (3.3.0). An
+answer given through the client can be faked by the client or the model acting for it;
+an approval the signed-in person gives on our own page can't.
 
-**Today:** poll only (`events/poll`, 2.9.0); `events/stream` and `events/subscribe`
-answer `-32601`, and no listed host polls.
+**As built (PR #61)**
+- `approval: "client" | "site"` on confirmed writes. Cancel and delete: `client`, an "Are
+  you sure?" form. Money and access: `site`.
+- `site` writes record an approval (`@navwebmcp/server` `installApprovals`; Redis in the
+  app, `lib/approvals/store.ts`) and give its page, `/approve/<id>`. URL-mode clients are
+  sent there by URL elicitation, and the retried call waits up to 20 s; others get
+  `approvalUrl` in `CONFIRMATION_REQUIRED`. The token runs the write only once approved.
+- The page (`app/approve/[id]`) and `POST /api/approvals/<id>`: the same user, once, in
+  time, same origin; audited.
+- Modes read from the client (`{}` = form only; a URL-only client never gets a form).
+  Forms: `mode: "form"`, date pickers, `default` on asks (`book` offers the user's name),
+  multi-select.
+- Not checked: a real host's URL consent UI.
 
-**Design**
-- **Webhook (`events/subscribe`):** the client registers an `https` callback URL under a
-  renewable TTL. The server verifies the endpoint before delivering, validates
-  destination IPs (no private ranges, against SSRF), and signs every delivery with
-  Standard Webhooks HMAC signatures. Delivery runs from a queue with retries and backoff,
-  not inside the request that wrote (serverless). Ordering is best-effort; `timestamp`
-  orders. A subscription is re-authorised on every delivery and dropped when its token or
-  client is revoked, or its scope no longer allows the event type.
-- **Push (`events/stream`):** the client holds a request open and gets events as
-  notifications. On serverless a stream can't outlive the function (60 s), so the server
-  ends it before then with a cursor and the client resumes; on a long-running deployment
-  it can stay open. `maxSubscriptions` and the credit gate bound how many are held.
-- `events/list` lists all three modes per event type once they exist.
+### 3.x A5: Offers, optional fields shown to the user (3.7.0)
 
-**Tests:** webhook signature, endpoint verification, SSRF refusal, retries and TTL
-expiry; a revoked client's subscriptions stop; push resumes from its cursor after the
-server ends the stream; the existing poll tests unchanged.
+**Decided (2026-12-22):** `asks` covers what an operation needs; a person on the site
+also sees its optional boxes (a comment), an agent doesn't unless the user raises them.
+- **Always offer once:** an agent's call that leaves out an offered field gets one round,
+  even when it is otherwise complete; with missing asked fields, the same round.
+- **Name:** `offers`, next to `asks` (`suggest` stays the pre-filled default).
+- **First use:** a reservation `comment`, on `book`, `createReservation`, the record and the UI.
+
+**As built (this PR)**
+- `offers: { field: { prompt, suggest? } }` on `defineOperation` (`packages/server/src/asks.ts`,
+  `installOffers`): the field must be optional and not asked; `offersShown` is published and
+  stripped before the handler; `describe_tool` lists `offers`.
+- `execute()`: after the strict parse, with the asks check; only for `actor.type === "agent"`,
+  at the top level or under `invoke` (`meta.dispatches`), never under a composite, never for a
+  `dryRun`. `input.offer` and `offersShown: true` in `known`. Credits: read weight
+  (`missingOffers` in the policy).
+- MCP: offered fields join the form, not required; an empty answer is left out.
+- Reservation `comment` (`{ untrusted }` in results), the booking form, both reservation lists,
+  and the availability view (sends `offersShown: true`).
+- Cost: `describe_tool(book)` kept at 4,079 B (inside one 4 KB unit) by shortening the asks
+  note and `book`'s descriptions. A complete agent `book` takes one more round.
+- Not checked: a real host.
 
 ### 3.x C: OAuth Client Credentials (`io.modelcontextprotocol/oauth-client-credentials`)
 
@@ -1105,9 +1105,10 @@ extension blocks as before; cancel, TTL expiry, and a restarted instance still s
 9. **Where an IdP user's permissions come from:** answered. A server setting
    (`IDP_PERMISSIONS_SOURCE`); the default is claims in the IdP token. Platforms without
    an IdP keep the built-in users (`AUTH_MODE=local`, the default).
-10. **3.x order:** planned A (MCP Apps, the only one Claude's hosts support), then A2 (Zod 4
-    and the full Apps SDK), then B (events that ChatGPT and OpenCode can receive), then C,
-    then D. Change it?
+10. **3.x order:** A (MCP Apps), A2 (Zod 4 and the full Apps SDK), A3 (asking for missing
+    input), B1 and B2 (webhook and push events) and A4 (elicitation in both modes) have
+    shipped, through 3.6.0; A5 (offers) is 3.7.0. Left: C (OAuth Client Credentials), then D
+    (Tasks). Change it?
 11. **Webhook delivery queue (3.x B):** answered (2026-12-17). No queue product: the event
     log in Redis is the queue. The first attempt runs after the write (`after` /
     `waitUntil`), retries on later requests, and a daily Vercel Cron (Hobby) sweeps the rest.

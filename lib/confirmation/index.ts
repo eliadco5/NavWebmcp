@@ -64,5 +64,5 @@ export const serverConfirmationPort: ConfirmationPort = {
 installConfirmation(serverConfirmationPort);
 // 3.6.0: approvals on this site's page, for the writes that need them.
 installApprovals(serverApprovalsPort);
-// 3.7.0: secure input (payments) on this site's page, never through the client.
+// 3.8.0: secure input (payments) on this site's page, never through the client.
 installSecureInput(serverSecureInputPort);

@@ -1,4 +1,4 @@
-// The server finishing a call itself (NavWebMcp 3.7.0). Server-only. Called by
+// The server finishing a call itself (NavWebMcp 3.8.0). Server-only. Called by
 // the secure payment route once the user paid, and by the approval route once
 // they approved: the call recorded with the page runs as the agent that made
 // it, so the agent needs neither the ref nor the confirmation token. It learns

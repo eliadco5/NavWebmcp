@@ -171,7 +171,7 @@ describe('money and access: approval on the site', { timeout: 20_000 }, () => {
     expect(urls[0]).not.toMatch(/bob|pay_001|refund/i)
     expect(r.isError).toBeFalsy()
     const { queryAudit } = await import('@/lib/audit')
-    // 3.7.0: the page's route ran it once; the agent's retry got that outcome, as a replay.
+    // 3.8.0: the page's route ran it once; the agent's retry got that outcome, as a replay.
     const ran = (await queryAudit({ action: 'issueRefund' })).events.filter((e: { approvedBy?: string }) => e.approvedBy === 'user-site')
     expect(ran).toHaveLength(1)
     expect(ran[0]).toMatchObject({ outcome: 'success', approvedBy: 'user-site' })
@@ -211,7 +211,7 @@ describe('money and access: approval on the site', { timeout: 20_000 }, () => {
     expect((await decide(idOf(approvalUrl)!, 'approved')).status).toBe(200)
     const after = await invoke('issueRefund', { ...refund, confirmationToken: token })
     expect(after.isError).toBeFalsy()
-    // Once only (3.7.0: the page's route ran it; the token gets that outcome, every time).
+    // Once only (3.8.0: the page's route ran it; the token gets that outcome, every time).
     const again = await invoke('issueRefund', { ...refund, confirmationToken: token })
     expect(again.isError).toBeFalsy()
     expect(textOf(again)).toEqual(textOf(after))
@@ -300,7 +300,7 @@ describe('form polish', { timeout: 20_000 }, () => {
   })
 })
 
-// 3.7.0: the server runs the approved write itself and announces it; the agent
+// 3.8.0: the server runs the approved write itself and announces it; the agent
 // needs no token, and a retry with one gets the same outcome.
 describe('approved on the site: the server runs it, action.completed tells the agent', { timeout: 20_000 }, () => {
   async function actionEvents(userId: string, clientId: string, since: number) {

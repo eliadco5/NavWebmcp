@@ -105,7 +105,7 @@ export const ErrorSchema = z.object({
     token: z.string(),
     expiresAt: z.string(),
     approvalUrl: z.string().optional().describe("3.6.0: a write the user must approve on this server's page: give them this link; the token runs the write once they have"),
-    actionId: z.string().optional().describe("3.7.0: the server runs the write itself once the user approves, announced as action.completed with this actionId"),
+    actionId: z.string().optional().describe("3.8.0: the server runs the write itself once the user approves, announced as action.completed with this actionId"),
   }).optional().describe("CONFIRMATION_REQUIRED / CONFIRMATION_STALE: what it would do, and the token that approves it"),
   input: z.object({
     known: z.record(z.string(), z.unknown()).describe("The arguments the server already has"),
@@ -119,13 +119,19 @@ export const ErrorSchema = z.object({
         description: z.string().optional(),
       })).optional().describe("The values the server offers; the answer is one of them"),
       default: z.union([z.string(), z.number(), z.boolean()]).optional().describe("3.6.0: a suggested answer, to offer pre-filled"),
-      mode: z.enum(["form", "url"]).optional().describe("3.7.0: \"url\" for a secure field: the user enters it on the page at url, never in the chat"),
-      url: z.string().optional().describe("3.7.0, secure fields: the server's page where the user enters it"),
-      ref: z.string().optional().describe("3.7.0, secure fields: send this as the field's value once the user is done"),
-      expiresAt: z.string().optional().describe("3.7.0, secure fields: until when the page and the ref are valid"),
-      actionId: z.string().optional().describe("3.7.0, secure fields: the server runs the call itself once the user is done, announced as action.completed with this actionId"),
+      mode: z.enum(["form", "url"]).optional().describe("3.8.0: \"url\" for a secure field: the user enters it on the page at url, never in the chat"),
+      url: z.string().optional().describe("3.8.0, secure fields: the server's page where the user enters it"),
+      ref: z.string().optional().describe("3.8.0, secure fields: send this as the field's value once the user is done"),
+      expiresAt: z.string().optional().describe("3.8.0, secure fields: until when the page and the ref are valid"),
+      actionId: z.string().optional().describe("3.8.0, secure fields: the server runs the call itself once the user is done, announced as action.completed with this actionId"),
     })).describe("The fields to ask the user for now, in one go"),
     later: z.array(z.string()).describe("Fields the next round asks for, once these are answered"),
+    offer: z.array(z.object({
+      field: z.string(),
+      prompt: z.string().describe("The question to put to the user"),
+      schema: z.record(z.string(), z.unknown()).describe("The field's JSON Schema"),
+      default: z.union([z.string(), z.number(), z.boolean()]).optional().describe("A suggested answer, to offer pre-filled"),
+    })).optional().describe("3.7.0: optional fields to show the user, who may fill them in or skip them"),
   }).optional().describe("INPUT_REQUIRED (>= 3.3.0): what the server has, what it needs now, and what comes next"),
 });
 

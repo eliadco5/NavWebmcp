@@ -8,7 +8,7 @@ export const REDACTED = "[REDACTED]";
 /** Never stored, not even masked: credentials and secrets. */
 const SECRET_KEY = /^(password|passwd|pass|secret|token|accessToken|refreshToken|agentToken|authorization|cookie|apiKey|uploadToken)$/i;
 
-/** 3.7.0: card data is never stored either, not even masked (PCI DSS). */
+/** 3.8.0: card data is never stored either, not even masked (PCI DSS). */
 const CARD_KEY = /^(cardNumber|card_number|pan|cvv|cvc|cvv2|csc|securityCode|expMonth|expYear|exp_month|exp_year|track1|track2)$/i;
 
 /** Personal data: the key is kept (so you can see it was supplied), the value isn't. */

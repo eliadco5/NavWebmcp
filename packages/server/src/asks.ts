@@ -8,7 +8,7 @@
 // The caller asks the user and calls again. Nothing is held on the server
 // between rounds, and nothing runs until every field is there.
 //
-// 3.7.0: a `secure` field (a card, a wallet payment) is never asked in the
+// 3.8.0: a `secure` field (a card, a wallet payment) is never asked in the
 // chat or a form. The server opens a session on its own page for it and asks
 // for it by URL; the caller only ever holds an opaque reference
 // (ports/secure-input.ts).
@@ -31,7 +31,7 @@ export interface SecurePaymentAmount {
   description: string;
 }
 
-/** A field the user enters on this server's page only (3.7.0). */
+/** A field the user enters on this server's page only (3.8.0). */
 export interface SecureAskSpec {
   kind: "payment";
   /** The amount, from the server's own records. A failure (no bill, say) is returned as is. */
@@ -51,7 +51,7 @@ export interface AskSpec {
   /** A suggested answer (3.6.0), shown pre-filled in a form: the caller's own
    *  name, say. Undefined for none. */
   suggest?: (known: Record<string, unknown>, ctx: OperationContext) => Promise<string | number | boolean | undefined> | string | number | boolean | undefined;
-  /** 3.7.0: the user enters this on the server's page, never through the
+  /** 3.8.0: the user enters this on the server's page, never through the
    *  client. Asked last, once every other asked field is known. The field
    *  accepts only the reference the server gives; the handler gets the
    *  resolved value (a SecurePaymentMethod) in its place. */
@@ -74,7 +74,75 @@ export interface AskInfo {
 }
 
 /** Added to an asked field's published description. */
-export const ASK_NOTE = "Optional: if left out, the server asks for it.";
+export const ASK_NOTE = "Omit: server asks.";
+
+// ── Offers (3.7.0) ──────────────────────────────────────────────────────────
+//
+// An optional field the user would see on the site's own form (a comment, say)
+// but that an agent only asks about if the user brings it up. An operation
+// names it in `offers`; an agent's call that leaves it out answers
+// INPUT_REQUIRED once, with the field in `input.offer`, so the user sees it and
+// may fill it in or skip it. `input.known` then carries `offersShown: true`, so
+// the re-call runs.
+
+/** How the server offers one optional field. */
+export interface OfferSpec {
+  /** The question to put to the user ("Any comment for the restaurant?"). */
+  prompt: string;
+  /** A suggested answer, shown pre-filled in a form. Undefined for none. */
+  suggest?: AskSpec["suggest"];
+}
+
+/** Optional fields the server offers the user, by input field name, in order. */
+export type OffersSpec = Record<string, OfferSpec>;
+
+/** Filled by defineOperation from `offers`; read by execute(). */
+export interface OfferInfo {
+  fields: Record<string, { spec: OfferSpec; schema: z.ZodType }>;
+}
+
+/** The control field that says the user has seen the offers: execute() strips
+ *  it before the handler runs. */
+export const OFFERS_SHOWN_FIELD = "offersShown";
+
+/** Added to an offered field's published description. */
+export const OFFER_NOTE = "Omit: offered to the user once.";
+
+// Kept short: every byte counts in describe_tool(book).
+export const OffersShownSchema = () => z.boolean().describe("From input.known");
+
+/** Mark every offered field in its published description, remember its schema,
+ *  and publish `offersShown`. Throws on a field the input doesn't have, a field
+ *  that isn't optional, or one that `asks` also names. */
+export function installOffers(opName: string, offers: OffersSpec, inputSchema: z.ZodRawShape, asks?: AsksSpec): OfferInfo {
+  const shape = inputSchema as unknown as Record<string, z.ZodType>;
+  const fields: OfferInfo["fields"] = {};
+  for (const [field, spec] of Object.entries(offers)) {
+    const schema = shape[field];
+    if (!schema) throw new Error(`${opName}: offers names "${field}", which isn't in its inputSchema`);
+    if (asks?.[field]) throw new Error(`${opName}: "${field}" is in both asks and offers`);
+    if (!schema.isOptional()) throw new Error(`${opName}: offers names "${field}", which isn't optional`);
+    // The question's schema is the field's own, without the optional wrapper;
+    // its description may sit on either.
+    const inner = schema instanceof z.ZodOptional ? (schema.unwrap() as z.ZodType) : schema;
+    const own = schema.description ?? inner.description;
+    fields[field] = { spec, schema: own && !inner.description ? inner.describe(own) : inner };
+    shape[field] = schema.describe([own, OFFER_NOTE].filter(Boolean).join(" "));
+  }
+  if (!(OFFERS_SHOWN_FIELD in shape)) shape[OFFERS_SHOWN_FIELD] = OffersShownSchema().optional();
+  return { fields };
+}
+
+/** The offered fields a call leaves out, in offering order: empty when the
+ *  call says the user has seen them (`offersShown: true`), or when the caller
+ *  isn't an agent (a person on the site sees the form itself). The credits
+ *  policy charges an offer round as a read: nothing runs. */
+export function missingOffers(op: { offerInfo?: OfferInfo } | undefined, args: unknown, actor?: { type: string }): string[] {
+  if (!op?.offerInfo || actor?.type !== "agent") return [];
+  const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
+  if (a[OFFERS_SHOWN_FIELD] === true || a[DRY_RUN_FIELD] === true) return [];
+  return Object.keys(op.offerInfo.fields).filter((f) => a[f] === undefined);
+}
 
 /** Publish every asked field as optional, and remember the field's own schema
  *  for the questions. Throws on a field the input doesn't have. */
@@ -100,7 +168,7 @@ export function installAsks(opName: string, asks: AsksSpec, inputSchema: z.ZodRa
   return { fields };
 }
 
-/** The secure fields of an operation, in asking order (3.7.0). */
+/** The secure fields of an operation, in asking order (3.8.0). */
 export function secureFields(op: { askInfo?: AskInfo } | undefined): string[] {
   if (!op?.askInfo) return [];
   return Object.entries(op.askInfo.fields).filter(([, f]) => f.spec.secure).map(([k]) => k);
@@ -111,7 +179,7 @@ export function secureFields(op: { askInfo?: AskInfo } | undefined): string[] {
  *  must agree on it, so the user pays for exactly what they were shown. */
 export async function secureBindingHash(op: object & { askInfo?: AskInfo }, data: Record<string, unknown>): Promise<string> {
   const bound = { ...data };
-  for (const k of [IDEMPOTENCY_KEY_FIELD, CONFIRMATION_TOKEN_FIELD, DRY_RUN_FIELD, "confirm", ...secureFields(op)]) delete bound[k];
+  for (const k of [IDEMPOTENCY_KEY_FIELD, CONFIRMATION_TOKEN_FIELD, DRY_RUN_FIELD, OFFERS_SHOWN_FIELD, "confirm", ...secureFields(op)]) delete bound[k];
   if (hasInjectedReason(op)) delete bound[REASON_FIELD];
   for (const [k, v] of Object.entries(bound)) if (v === undefined) delete bound[k];
   return sha256Hex(canonicalArgs(bound));
@@ -141,19 +209,28 @@ function fieldSchema(schema: z.ZodType): Record<string, unknown> {
 /** The INPUT_REQUIRED answer for a call that left out asked fields, or an
  *  options failure as is. `data` is the call's validated input. */
 export async function gatherInput(
-  op: { name: string; title: string; askInfo?: AskInfo },
+  op: { name: string; title: string; askInfo?: AskInfo; offerInfo?: OfferInfo },
   data: Record<string, unknown>,
   missing: string[],
   ctx: OperationContext,
+  offered: string[] = [],
 ): Promise<Failure> {
-  const fields = op.askInfo!.fields;
+  const fields = op.askInfo?.fields ?? {};
   const known: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(data)) if (v !== undefined) known[k] = v;
   const ask: InputAsk[] = [];
   const later: string[] = [];
-  // 3.7.0: a secure field waits for every ordinary one, so its page shows
+  // 3.8.0: a secure field waits for every ordinary one, so its page shows
   // (and its reference is bound to) the call's final arguments.
   const ordinaryMissing = missing.some((f) => !fields[f].spec.secure);
+  // 3.7.0: the optional fields to show the user, this round only.
+  const offer: InputAsk[] = [];
+  for (const field of offered) {
+    const { spec, schema } = op.offerInfo!.fields[field];
+    const suggested = spec.suggest ? await spec.suggest(known, ctx) : undefined;
+    offer.push({ field, prompt: spec.prompt, schema: fieldSchema(schema), ...(suggested !== undefined && { default: suggested }) });
+  }
+  if (offer.length > 0) known[OFFERS_SHOWN_FIELD] = true;
   for (const field of missing) {
     const { spec, schema } = fields[field];
     if ((spec.dependsOn ?? []).some((d) => known[d] === undefined)) {
@@ -177,7 +254,7 @@ export async function gatherInput(
         kind: spec.secure.kind,
         amount: priced.data.amount, currency: priced.data.currency, description: priced.data.description,
         expiresAt: new Date(Date.now() + secureInputTtlMs()).toISOString(),
-        // 3.7.0: the server runs this call itself once the user is done.
+        // 3.8.0: the server runs this call itself once the user is done.
         call: deferredCallOf(op.name, known, ctx),
       });
       ask.push(secureAsk(field, spec.prompt, { path: record.path, ref, expiresAt: record.expiresAt, actionId: record.id }));
@@ -197,15 +274,19 @@ export async function gatherInput(
   const where = secure.length
     ? ` The user enters ${secure.map((a) => a.field).join(", ")} on the secure page at input.ask[].url, not in the chat. Once they're done the server runs it and sends an action.completed event (actionId ${secure.map((a) => a.actionId).join(", ")}); without events, re-call with input.known plus each field set to its ref.`
     : "";
-  return fail("INPUT_REQUIRED", `${op.title} needs more details before it runs. ${questions}${where}`.trim(), {
-    input: { known, ask, later },
+  const optional = offer.length > 0 ? ` Optional, if the user wants: ${offer.map((o) => o.prompt).join(" ")}` : "";
+  const message = ask.length > 0
+    ? `${op.title} needs more details before it runs. ${questions}${optional}${where}`
+    : `Before ${op.title.toLowerCase()} runs, show the user the optional details they can add.${optional}`;
+  return fail("INPUT_REQUIRED", message.trim(), {
+    input: { known, ask, later, ...(offer.length > 0 && { offer }) },
     ...(secure.length && {
       hint: "Give the user input.ask[].url to open (never ask for card details in the chat). The server finishes the call when they're done and announces it as an action.completed event with input.ask[].actionId: subscribe (events/poll, events/stream or a webhook) and wait. Without events, once they say they're done, re-call with input.known plus the field set to its ref: you get the same outcome.",
     }),
   });
 }
 
-/** The call to record with a page, so the server can finish it itself (3.7.0). */
+/** The call to record with a page, so the server can finish it itself (3.8.0). */
 export function deferredCallOf(operation: string, args: Record<string, unknown>, ctx: OperationContext): DeferredCall {
   const actor = ctx.actor ?? { type: "system" as const, userId: ctx.userId, role: ctx.role, assurance: "asserted" as const };
   return {
@@ -218,7 +299,7 @@ export function deferredCallOf(operation: string, args: Record<string, unknown>,
   };
 }
 
-/** A secure field's reference, resolved for the handler (3.7.0): the value
+/** A secure field's reference, resolved for the handler (3.8.0): the value
  *  the user entered on the page, used once, for exactly this call. A failure
  *  says what to do; a pending page carries its ask again. A reference already
  *  used answers with that run's outcome (the server may have run the call

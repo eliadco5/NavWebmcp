@@ -23,7 +23,7 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
-## 3.7.0
+## 3.8.0
 
 Secure input: payments the model never sees. Additive: ordinary asks are unchanged.
 
@@ -61,7 +61,7 @@ Secure input: payments the model never sees. Additive: ordinary asks are unchang
 - **`payBill`** (new business operation, `frontoffice.checkout`): pays a closed bill, plus
   an optional tip, with a secure `paymentMethod`. The amount comes from the bill, never
   from the agent.
-- **The server finishes the call (§ 9.4.9).** A secure payment's session and a site
+- **The server finishes the call (§ 9.4.12).** A secure payment's session and a site
   approval (refunds, fees, revoking access) record the call that opened them: operation,
   arguments and caller (role, scope, principal, agent client), never a bearer token. When
   the user pays or approves on the page, the page's route runs it right away as that
@@ -80,7 +80,36 @@ Secure input: payments the model never sees. Additive: ordinary asks are unchang
   outcome, audited and charged as a replay, waiting up to 10 s while it is running
   (`DEFERRED_WAIT_MS`). A used ref or token used to answer `SECURE_INPUT_EXPIRED` /
   `CONFIRMATION_STALE`; now it answers the outcome.
-- **Spec:** § 9.4.8, 9.4.9; conformance check `input.secure` (39 checks, needs `--secure-op`).
+- **Spec:** § 9.4.11, 9.4.12; conformance check `input.secure` (40 checks, needs `--secure-op`).
+
+## 3.7.0
+
+Offers, roadmap step 3.x A5. `asks` (3.3.0) covers the fields an operation needs; offers
+cover the optional ones a person sees on the site's own form but an agent only asks about
+if the user brings them up.
+
+- **`offers`** on an operation names optional input fields to show the user.
+  `describe_tool` lists them in `offers`; the field's description ends "Omit: offered to
+  the user once."; the operation accepts a new control field, `offersShown`.
+- **The round:** an agent's call that leaves an offered field out answers `INPUT_REQUIRED`
+  once, with `input.offer: [{ field, prompt, schema, default? }]` (`ask` may be empty) and
+  `offersShown: true` in `input.known`, so the re-call runs. When asked fields are missing
+  too, the offers come in the same round. Nothing runs; it costs a read.
+- **Not offered:** a person's calls from the site's UI, a composite's own nested calls,
+  `dryRun`, and any call with `offersShown: true`. `invoke` relays the round as for asks.
+- **Elicitation:** offered fields join the same form, not required; a field left empty is
+  left out.
+- **First use:** reservations gain an optional `comment` (free text, `{ untrusted }` in
+  results): on `book` (offered) and `createReservation`, in the booking form, the
+  reservation lists, and the availability view, which sends `offersShown: true` because the
+  user sees the box.
+- **Behaviour change for agents:** a complete `book` call without `comment` now takes one
+  more round. To skip it, send `offersShown: true` once the user has said there's nothing to
+  add.
+- **Wording:** the note on asked fields is now "Omit: server asks." (was "Optional: if
+  left out, the server asks for it."), and `book`'s descriptions are shorter, so
+  `describe_tool(book)` stays inside one 4 KB credit size unit.
+- **Spec:** § 5.6.3 and 9.4.8–9.4.10; conformance check `input.offer` (`--offer-op`).
 
 ## 3.6.0
 

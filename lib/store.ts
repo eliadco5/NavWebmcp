@@ -27,6 +27,8 @@ export interface Reservation extends Provenanced {
   guestId?: string;
   /** Set once checked in. */
   tableId?: string;
+  /** The guest's comment for the restaurant (3.7.0), free text. */
+  comment?: string;
 }
 
 export interface Table {
@@ -44,7 +46,7 @@ export interface Bill {
   items: { name: string; qty: number; price: number }[];
   total: number;
   generatedAt: string;
-  /** Set once paid with payBill (3.7.0). */
+  /** Set once paid with payBill (3.8.0). */
   paidAt?: string;
   paymentId?: string;
 }
@@ -198,7 +200,8 @@ class BookingStore {
     name: string,
     partySize: number,
     userId: string,
-    createdBy?: Provenance
+    createdBy?: Provenance,
+    comment?: string
   ): Reservation | null {
     const slot = this.getSlot(slotId);
     if (!slot || !slot.available || slot.capacity < partySize) return null;
@@ -213,6 +216,7 @@ class BookingStore {
       createdAt: new Date().toISOString(),
       userId,
       status: "pending",
+      ...(comment && { comment }),
       ...(createdBy && { createdBy }),
     };
 

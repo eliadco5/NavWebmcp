@@ -71,7 +71,7 @@ describe('redact', () => {
     expect(out).not.toHaveProperty('agentToken')
     expect(out.name).toBe('Dana')
     expect(out.guest).toEqual({ email: REDACTED, phone: REDACTED, notes: 'window seat' })
-    // 3.7.0: card data is dropped, not masked (PCI DSS).
+    // 3.8.0: card data is dropped, not masked (PCI DSS).
     expect(out.cards).toEqual([{}])
   })
 

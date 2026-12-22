@@ -1,6 +1,6 @@
 "use client";
 
-// The payment form on /pay/<id> (NavWebMcp 3.7.0). Three ways to pay, by gateway:
+// The payment form on /pay/<id> (NavWebMcp 3.8.0). Three ways to pay, by gateway:
 //  - simulated: a card form posted to this site, which tokenizes and drops it;
 //    and Google Pay (TEST) through the browser's Payment Request API;
 //  - stripe: Stripe's Payment Element (cards, Google Pay, Apple Pay), so the

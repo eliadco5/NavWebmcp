@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:3.7.0:batch-result",
+  "$id": "urn:navwebmcp:spec:3.8.0:batch-result",
   "title": "NavWebMcp batch Result (invoke with calls)",
   "type": "object",
   "properties": {
@@ -165,7 +165,7 @@
                       },
                       "actionId": {
                         "type": "string",
-                        "description": "3.7.0: the server runs the write itself once the user approves, announced as action.completed with this actionId"
+                        "description": "3.8.0: the server runs the write itself once the user approves, announced as action.completed with this actionId"
                       }
                     },
                     "required": [
@@ -242,23 +242,23 @@
                                 "form",
                                 "url"
                               ],
-                              "description": "3.7.0: \"url\" for a secure field: the user enters it on the page at url, never in the chat"
+                              "description": "3.8.0: \"url\" for a secure field: the user enters it on the page at url, never in the chat"
                             },
                             "url": {
                               "type": "string",
-                              "description": "3.7.0, secure fields: the server's page where the user enters it"
+                              "description": "3.8.0, secure fields: the server's page where the user enters it"
                             },
                             "ref": {
                               "type": "string",
-                              "description": "3.7.0, secure fields: send this as the field's value once the user is done"
+                              "description": "3.8.0, secure fields: send this as the field's value once the user is done"
                             },
                             "expiresAt": {
                               "type": "string",
-                              "description": "3.7.0, secure fields: until when the page and the ref are valid"
+                              "description": "3.8.0, secure fields: until when the page and the ref are valid"
                             },
                             "actionId": {
                               "type": "string",
-                              "description": "3.7.0, secure fields: the server runs the call itself once the user is done, announced as action.completed with this actionId"
+                              "description": "3.8.0, secure fields: the server runs the call itself once the user is done, announced as action.completed with this actionId"
                             }
                           },
                           "required": [
@@ -276,6 +276,41 @@
                           "type": "string"
                         },
                         "description": "Fields the next round asks for, once these are answered"
+                      },
+                      "offer": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "prompt": {
+                              "type": "string",
+                              "description": "The question to put to the user"
+                            },
+                            "schema": {
+                              "type": "object",
+                              "additionalProperties": {},
+                              "description": "The field's JSON Schema"
+                            },
+                            "default": {
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean"
+                              ],
+                              "description": "A suggested answer, to offer pre-filled"
+                            }
+                          },
+                          "required": [
+                            "field",
+                            "prompt",
+                            "schema"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "description": "3.7.0: optional fields to show the user, who may fill them in or skip them"
                       }
                     },
                     "required": [

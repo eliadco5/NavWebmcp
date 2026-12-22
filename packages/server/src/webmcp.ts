@@ -54,7 +54,7 @@ function confirmationAsked(result: unknown): ConfirmationInfo | undefined {
   return r.error?.confirmation?.token ? r.error.confirmation : undefined;
 }
 
-/** 3.7.0: open a secure page (a payment) for the user, and resolve once they
+/** 3.8.0: open a secure page (a payment) for the user, and resolve once they
  *  finished there (true) or closed it (false). The page's contents never pass
  *  through the agent. */
 export type SecureInputHandler = (ask: InputAsk) => Promise<boolean>;
@@ -68,7 +68,7 @@ function secureAsked(result: unknown): { known: Record<string, unknown>; asks: I
   return { known: r.error.input.known, asks };
 }
 
-/** The message a secure page posts to its opener when it's done (3.7.0). */
+/** The message a secure page posts to its opener when it's done (3.8.0). */
 export const SECURE_INPUT_MESSAGE = "navwebmcp:secure-input";
 
 /** Default: the page in a popup window; done when it says so, or closed. */
@@ -96,7 +96,7 @@ export const openSecurePopup: SecureInputHandler = (ask) =>
 
 export interface AgentBridgeOptions {
   onConfirmation?: ConfirmationHandler;
-  /** 3.7.0: how a secure page is shown. Default: a popup window (openSecurePopup). */
+  /** 3.8.0: how a secure page is shown. Default: a popup window (openSecurePopup). */
   onSecureInput?: SecureInputHandler;
   getUserId?: () => string | null;
   getUserRole?: () => Role | null;
@@ -229,7 +229,7 @@ export class AgentBridge {
       delete withToken.confirm;
       result = await this.dispatch(reg, withToken, ctx, signal);
     }
-    // 3.7.0: a secure field. The user enters it on the site's own page, in a
+    // 3.8.0: a secure field. The user enters it on the site's own page, in a
     // popup; the agent gets only the outcome. The call is re-sent with the refs.
     const secure = secureAsked(result);
     if (secure) {

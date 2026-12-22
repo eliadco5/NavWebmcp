@@ -35,11 +35,11 @@ export interface ApprovalRecord {
   decidedAt?: string;
   /** The web session that decided. */
   decidedSession?: string;
-  /** 3.7.0: the hash of the arguments it approves (the token's binding). */
+  /** 3.8.0: the hash of the arguments it approves (the token's binding). */
   argsHash?: string;
-  /** 3.7.0: the call to run once approved, when an agent's call asked for it. */
+  /** 3.8.0: the call to run once approved, when an agent's call asked for it. */
   call?: DeferredCall;
-  /** 3.7.0: how that call ended, once it ran (or that it was declined). */
+  /** 3.8.0: how that call ended, once it ran (or that it was declined). */
   outcome?: ActionOutcome;
 }
 
@@ -66,9 +66,9 @@ export interface ApprovalsPort {
   get(id: string): Promise<ApprovalRecord | null>;
   /** Record the signed-in user's decision, once, before it expires. */
   decide(id: string, by: { userId: string; sessionId?: string }, decision: "approved" | "declined"): Promise<DecideResult>;
-  /** 3.7.0: take the right to run the approved call, once (the page's route or the agent's retry). */
+  /** 3.8.0: take the right to run the approved call, once (the page's route or the agent's retry). */
   claimRun(id: string): Promise<boolean>;
-  /** 3.7.0: store how it ended. */
+  /** 3.8.0: store how it ended. */
   setOutcome(id: string, outcome: ActionOutcome): Promise<void>;
 }
 

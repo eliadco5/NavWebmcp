@@ -26,11 +26,11 @@ import { captureEvents } from "./ports/events.js";
 import { accessOf, canAccess, principalRefusal, scopeRefusal, type Access } from "./scope.js";
 import { REASON_FIELD, hasInjectedReason, reasonOf } from "./reason.js";
 import { CALL_WINDOW_MS, callCounter, callWindow } from "./ports/call-limit.js";
-import { deferredCallOf, gatherInput, invalidSecure, missingAsks, resolveSecureFields, secureFields } from "./asks.js";
+import { OFFERS_SHOWN_FIELD, deferredCallOf, gatherInput, invalidSecure, missingAsks, missingOffers, resolveSecureFields, secureFields } from "./asks.js";
 import { SECURE_REF_PATTERN, secureInputPort } from "./ports/secure-input.js";
 import { announceAction, storedResult, waitForOutcome, type ActionKind, type DeferredCall } from "./ports/deferred.js";
 
-/** Store and announce how a page-backed action ended (3.7.0). Never throws. */
+/** Store and announce how a page-backed action ended (3.8.0). Never throws. */
 function actionSettler(kind: ActionKind, a: { id: string; userId: string; clientId: string }, operation: string) {
   return async (r: Result<unknown>) => {
     const outcome = { status: r.success ? "succeeded" as const : "failed" as const, at: new Date().toISOString(), result: storedResult(r) };
@@ -43,7 +43,7 @@ function actionSettler(kind: ActionKind, a: { id: string; userId: string; client
   };
 }
 
-/** The call's input for the logs, with every secure field's value hidden (3.7.0). */
+/** The call's input for the logs, with every secure field's value hidden (3.8.0). */
 function scrubSecure(op: Parameters<typeof secureFields>[0], args: Record<string, unknown>): Record<string, unknown> {
   const fields = secureFields(op);
   if (fields.length === 0 || !args || typeof args !== "object") return args;
@@ -203,13 +203,14 @@ export async function executeDetailed(
     childKeySeq: new Map(),
     approvedBy: undefined,
     dryRun: undefined,
+    dispatches: undefined,
     reason: undefined,
   };
   const callCtx: OperationContext = { ...ctx, actor, meta };
 
   const op = getOpByName().get(name);
   let settleCredits: ((o: CallOutcome) => Promise<(CreditInfo & { hinted: boolean }) | null>) | undefined;
-  // 3.7.0: the page-backed action this call runs under (a redeemed payment, a
+  // 3.8.0: the page-backed action this call runs under (a redeemed payment, a
   // claimed site approval): its outcome is stored and announced once it ends.
   let settleAction: ((r: Result<unknown>) => Promise<void>) | undefined;
 
@@ -238,7 +239,7 @@ export async function executeDetailed(
     }
     const call = {
       operation: name,
-      // 3.7.0: a secure field's value (a ref, or a secret pasted by mistake)
+      // 3.8.0: a secure field's value (a ref, or a secret pasted by mistake)
       // never reaches the activity feed, the audit trail or telemetry.
       input: scrubSecure(op, args),
       success: result.success,
@@ -320,7 +321,7 @@ export async function executeDetailed(
         }));
       }
     }
-    // 3.7.0: a secure field takes only a server-issued ref. Anything else (a
+    // 3.8.0: a secure field takes only a server-issued ref. Anything else (a
     // card number an agent was told, say) is refused before validation, with
     // a code of its own and without echoing the value.
     for (const f of secureFields(op)) {
@@ -338,23 +339,31 @@ export async function executeDetailed(
     // 3.3.0: an asked-for field left out. Answer with the questions (and the
     // choices, from the operation's own reads) instead of running: no
     // handler, no idempotency claim, no confirmation token.
-    // A dryRun opens no secure page: it never needs the secret.
+    // 3.7.0: optional fields the server offers an agent's caller once, in the
+    // same round as the questions when there are any. Only the agent's own
+    // calls (top level, or dispatched for it by invoke), never a composite's,
+    // and never the server finishing a call the user already saw (3.8.0).
+    meta.dispatches = op.dispatchesOps === true || undefined;
+    const ownCall = (!nested || parentMeta.dispatches === true) && !meta.deferred;
+    const offered = ownCall ? missingOffers(op, data, actor) : [];
+    // 3.8.0: a dryRun opens no secure page: it never needs the secret. The
+    // page's route finishing a payment fills that field itself.
     const previewOnly = acceptsDryRun(op) && data[DRY_RUN_FIELD] === true;
     const secure = secureFields(op);
-    // The page's route finishing a payment fills that field itself (3.7.0).
     const filledByPage = meta.deferred?.kind === "payment" && meta.deferred.field ? meta.deferred.field : undefined;
     const missing = missingAsks(op, data).filter((f) => !(previewOnly && secure.includes(f)) && f !== filledByPage);
-    if (missing.length > 0) {
-      return finish("input", await withDeadline(gatherInput(op, data, missing, callCtx), deadlineMs));
+    if (missing.length > 0 || offered.length > 0) {
+      return finish("input", await withDeadline(gatherInput(op, data, missing, callCtx, offered), deadlineMs));
     }
 
     // 2.6.0 control fields: they steer execute() and never reach the handler.
     const dryRun = acceptsDryRun(op) && data[DRY_RUN_FIELD] === true;
     const presentedToken = op.requiresConfirmation ? data[CONFIRMATION_TOKEN_FIELD] : undefined;
-    if (DRY_RUN_FIELD in data || CONFIRMATION_TOKEN_FIELD in data) {
+    if (DRY_RUN_FIELD in data || CONFIRMATION_TOKEN_FIELD in data || OFFERS_SHOWN_FIELD in data) {
       data = { ...data };
       delete data[DRY_RUN_FIELD];
       delete data[CONFIRMATION_TOKEN_FIELD];
+      delete data[OFFERS_SHOWN_FIELD];
     }
     // 2.10.0 audit reason: recorded for the call; the injected field never
     // reaches the handler (an op's own `reason` input does). A write inside a
@@ -438,7 +447,7 @@ export async function executeDetailed(
       if ("confirm" in op.inputSchema) data = { ...data, confirm: true };
     }
 
-    // 3.7.0: secure fields, last before the handler: the ref is redeemed (once)
+    // 3.8.0: secure fields, last before the handler: the ref is redeemed (once)
     // for the value the user entered on the site, which only the handler sees.
     if (secure.length > 0) {
       const resolved = await resolveSecureFields(op, data, callCtx);
@@ -592,7 +601,7 @@ async function mintWithBinding(op: AnyOp, binding: ConfirmationBinding, actor: A
     token: minted.token, expiresAt: minted.expiresAt, userId: actor.userId, clientId: binding.clientId,
     ...(actor.agent?.name && { clientName: actor.agent.name }), operation: op.name, summary,
     argsHash: binding.argsHash,
-    // 3.7.0: with the call, the server runs it itself once the user approves.
+    // 3.8.0: with the call, the server runs it itself once the user approves.
     ...(call && { call }),
   });
   return { ...minted, approvalUrl: rec.path, ...(call && { actionId: rec.id }) };
@@ -643,7 +652,7 @@ async function confirmationGate(
     if (!rec) return null;
     if (rec.status === "declined") return denied();
     if (rec.status === "approved") {
-      // 3.7.0: a recorded call runs once, here or from the page's route:
+      // 3.8.0: a recorded call runs once, here or from the page's route:
       // whoever claims it. The other gets that run's outcome.
       if (rec.call && !(await approvalsPort().claimRun(rec.id))) return ranElsewhere(rec);
       if ((await redeemConfirmationToken(t, binding)) !== "ok") return null;
@@ -663,7 +672,7 @@ async function confirmationGate(
     }) };
   };
 
-  // 3.7.0: the page's route running the call the user just approved (claimed
+  // 3.8.0: the page's route running the call the user just approved (claimed
   // there). Only the call it was recorded for: same operation, caller and arguments.
   if (meta.deferred?.kind === "approval") {
     const rec = await approvalsPort().get(meta.deferred.id);

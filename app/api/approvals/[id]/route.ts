@@ -57,7 +57,7 @@ export async function POST(req: Request, route: { params: Promise<{ id: string }
     const [status, message] = REFUSALS[result.reason];
     return Response.json({ error: result.reason.toUpperCase(), message, ...(result.record && { status: result.record.status }) }, { status });
   }
-  // 3.7.0: an approved call recorded with the page runs now, as the agent that
+  // 3.8.0: an approved call recorded with the page runs now, as the agent that
   // asked; a declined one is announced. The agent hears it from action.completed.
   if (result.record.status === "declined") {
     await settleRefusal("approval", result.record);

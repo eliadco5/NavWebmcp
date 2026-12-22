@@ -20,7 +20,7 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        // 3.7.0: the secure payment page. Same policy, plus only what Stripe's
+        // 3.8.0: the secure payment page. Same policy, plus only what Stripe's
         // Payment Element and Google Pay need; never cached, never framed, no referrer.
         source: "/pay/:path*",
         headers: [

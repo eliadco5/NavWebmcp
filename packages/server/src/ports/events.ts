@@ -12,7 +12,7 @@ export interface StoredEvent {
   timestamp: string;
   data: Record<string, unknown>;
   owner?: string;
-  /** 3.7.0: the one agent client it is for, when it is private to it (action.completed). */
+  /** 3.8.0: the one agent client it is for, when it is private to it (action.completed). */
   audience?: string;
 }
 

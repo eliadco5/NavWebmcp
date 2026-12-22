@@ -1,4 +1,4 @@
-// Calls the server finishes itself (NavWebMcp 3.7.0). Client-safe.
+// Calls the server finishes itself (NavWebMcp 3.8.0). Client-safe.
 //
 // A secure payment (/pay/<id>) and a site approval (/approve/<id>) both wait
 // on the user, on this server's own page. The call that asked is recorded with

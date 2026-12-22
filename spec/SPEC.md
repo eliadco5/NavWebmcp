@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 3.7.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.8.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
@@ -78,7 +78,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 ### 5.6 `describe_tool`
 - **5.6.1** It MUST accept one name or an array of names (the array form answers `{ tools }`). For each name it MUST return the operation's `inputSchema` and `outputSchema` as JSON Schema, its `permission`, `requiresConfirmation` and `credits`, or, per name, an `error` (`UNKNOWN_TOOL` with `suggestions`, or `FORBIDDEN`). **Check:** `describe.schema`, `describe.unknown`
 - **5.6.2** It SHOULD return `sideEffects` for every write, and MAY return `preconditions`, `nextSteps`, `compensatedBy` and, on request, `examples`.
-- **5.6.3** For an operation that asks for missing input (§ 9.4, ≥ 3.3.0), it MUST return `asks`: the fields a caller may leave out.
+- **5.6.3** For an operation that asks for missing input (§ 9.4, ≥ 3.3.0), it MUST return `asks`: the fields a caller may leave out. For an operation that offers optional fields (§ 9.4.8, ≥ 3.7.0), it MUST return `offers`.
 
 ## 6. Invocation
 
@@ -126,7 +126,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
   - the page MUST show the preview, MUST let only the user the approval was made for decide (MCP elicitation, "Phishing"), once, before it expires, and MUST take the decision only from its own origin;
   - where the client declares `url` mode, the server SHOULD send the page as a URL elicitation, and a retried call MAY wait a short time for the decision;
   - the approval MUST be audited as `approvedBy: "user-site"`. A person in the server's own UI approves as before (9.2.1a);
-  - (≥ 3.7.0) the server MAY run the approved write itself and announce it (9.4.9).
+  - (≥ 3.8.0) the server MAY run the approved write itself and announce it (9.4.12).
 
   **Check:** `confirm.modes` (needs `--site-op`)
 
@@ -147,16 +147,21 @@ An operation can name fields the server asks for when a caller doesn't know them
 - **9.4.5** A call with `known` plus an answer for each field in `ask` MUST behave as any call with those arguments: it runs, or answers `INPUT_REQUIRED` for the next round.
 - **9.4.6** Where the MCP client declares `elicitation` with form mode, the server MAY ask the user itself, one form per round, and continue the call with the answers; a refusal MUST be `INPUT_DECLINED`. Inside an `invoke` batch, an item's `INPUT_REQUIRED` MUST be returned as is.
 - **9.4.7** (≥ 3.6.0) An `ask` item MAY carry `default`, a suggested answer to offer pre-filled; the caller may send another.
-- **9.4.8** (≥ 3.7.0) Secure input. A field whose value must never pass through the client or the model (a card, a wallet payment) MAY be asked as **secure**:
+- **9.4.8** (≥ 3.7.0) An operation MAY name optional fields to **offer**: ones a person sees on the site's own form (a comment) but an agent would only ask about if the user raised them. They MUST stay optional, MUST NOT also be asked fields, and `describe_tool` MUST list them in `offers` (5.6.3). The operation MUST also accept the boolean control field `offersShown`, which never reaches the handler.
+- **9.4.9** A call from an agent that leaves out an offered field, without `offersShown: true` and not a `dryRun`, MUST answer `INPUT_REQUIRED` as in 9.4.2 (and MUST NOT run, claim a key or mint a token), with `input.offer`: each missing offered field as `{ field, prompt, schema, default? }`. `ask` MAY be empty. `known` MUST include `offersShown: true`, so a re-call with `known` plus the answers is never offered again. When the call also leaves out asked fields, the offers MUST come in the same round. Calls a person makes in the site's own UI, and calls an operation makes for itself (not `invoke`), MUST NOT be offered.
+
+  **Check:** `input.offer` (needs `--offer-op`)
+- **9.4.10** With form-mode elicitation (9.4.6), offered fields MUST be in the same form but not required; a field left empty MUST be treated as left out.
+- **9.4.11** (≥ 3.8.0) Secure input. A field whose value must never pass through the client or the model (a card, a wallet payment) MAY be asked as **secure**:
   - its published schema MUST accept only a reference string (`^sec_[0-9a-f]{32}$`), and its description SHOULD say not to ask the user for it in the chat;
   - it MUST be asked only once every other asked field is known; until then it is in `later`;
   - its `ask` item MUST carry `mode: "url"`, `url` (the server's own page, named by a random id and nothing about the user), `ref` and `expiresAt`, and MUST NOT carry `options` or `default`; the user enters the value on that page, which MUST let only the user it was made for submit, once, before it expires, and only from its own origin;
-  - the caller re-calls with the field set to `ref`. The server MUST resolve the reference only for the same user, agent client, operation and other arguments, once, after the user finished on the page, and MUST hand the operation the resolved value in its place. Before the user finished, the answer MUST be `SECURE_INPUT_PENDING` (retryable) with the same `ask`; a reference that was cancelled or expired MUST be `SECURE_INPUT_EXPIRED`; a reference already used MUST answer with that run's outcome (9.4.9) and MUST NOT run the operation again; any other value MUST be `SECURE_INPUT_INVALID`, which MUST NOT echo the value;
+  - the caller re-calls with the field set to `ref`. The server MUST resolve the reference only for the same user, agent client, operation and other arguments, once, after the user finished on the page, and MUST hand the operation the resolved value in its place. Before the user finished, the answer MUST be `SECURE_INPUT_PENDING` (retryable) with the same `ask`; a reference that was cancelled or expired MUST be `SECURE_INPUT_EXPIRED`; a reference already used MUST answer with that run's outcome (9.4.12) and MUST NOT run the operation again; any other value MUST be `SECURE_INPUT_INVALID`, which MUST NOT echo the value;
   - the value, and a secret sent in its place by mistake, MUST NOT be recorded in the audit trail, the activity feed or telemetry;
   - it MUST NOT be asked as a form elicitation. Where the MCP client declares `url` mode, the server SHOULD send the page as a URL elicitation, fill in the reference itself on the retried call, and MAY wait a short time for the user; a refusal to open it MUST be `INPUT_DECLINED`. Every other client gets the `INPUT_REQUIRED`, for the agent to give the user the `url`.
 
   **Check:** `input.secure` (needs `--secure-op`)
-- **9.4.9** (≥ 3.7.0) Actions the server finishes. A server MAY record the call that opened a secure page (9.4.8) or a site approval (9.2.5) — its operation, its arguments and its caller (role, scope, principal, agent client; never a bearer token) — and run it itself once the user finishes on the page. It then:
+- **9.4.12** (≥ 3.8.0) Actions the server finishes. A server MAY record the call that opened a secure page (9.4.11) or a site approval (9.2.5) — its operation, its arguments and its caller (role, scope, principal, agent client; never a bearer token) — and run it itself once the user finishes on the page. It then:
   - MUST say so with `actionId`, on the `ask` item or on `confirmation` (not on a dry run's, which records no call);
   - MUST run it as that caller, after checking again that the agent client and its session are not revoked and taking the user's role as it is now, with every other check of a normal call;
   - MUST run it at most once, whether from the page or from a retry with the `ref` or `confirmationToken`, and MUST answer every such retry with that run's outcome, audited as a replay;
@@ -263,7 +268,8 @@ A server that offers Events MAY offer push delivery (`events/stream`), as in the
 | `write.idempotent` | 9.1.2 | `--write-op`, an operation marked `idempotent` |
 | `list.paging` | 10.1.2 | `--list-op` |
 | `input.gather` | 9.4.2 | `--gather-op`, an operation that lists `asks` |
-| `input.secure` | 9.4.8 | `--secure-op`, `--secure-args` (an operation with a secure asked field; it never runs) |
+| `input.offer` | 9.4.9 | `--offer-op`, an operation that lists `offers`, and its other arguments in `--offer-args` |
+| `input.secure` | 9.4.11 | `--secure-op`, `--secure-args` (an operation with a secure asked field; it never runs) |
 | `events.webhook` | 13.4.1, 13.4.3, 13.4.4 | `--webhook-event`, `--webhook-op` (a write that emits it); the kit runs a receiver on `--webhook-port`, which the server must be allowed to reach |
 | `events.push` | 13.5.1, 13.5.2 | runs by default; `--push-op` (a write that emits the event) also checks a delivery |
 | `confirm.modes` | 9.2.4, 9.2.5 | runs by default (no form to a URL-only client); `--site-op`, `--site-args` (a write with `approval: "site"`) also check its token waits for the site |

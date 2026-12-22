@@ -73,6 +73,7 @@ export const DescribedToolSchema = () => z.object({
   idempotent: z.literal(true).optional().describe("Present on writes that accept idempotencyKey: retrying with the same key never writes twice"),
   credits: z.number().optional().describe(CREDIT_COST_DESCRIPTION),
   asks: z.array(z.string()).optional().describe("Fields you may leave out: the server asks for them (INPUT_REQUIRED, NavWebMcp >= 3.3.0)"),
+  offers: z.array(z.string()).optional().describe("Optional fields the server shows the user once if you leave them out (INPUT_REQUIRED input.offer, NavWebMcp >= 3.7.0)"),
   inputSchema: z.record(z.string(), z.unknown()).optional().describe("JSON Schema of the function's input"),
   outputSchema: z.record(z.string(), z.unknown()).optional().describe("JSON Schema of the function's success data"),
   sideEffects: z.string().optional().describe("What it changes"),

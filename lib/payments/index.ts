@@ -1,4 +1,4 @@
-// The gateway in use (NavWebMcp 3.7.0): Stripe when both its keys are set,
+// The gateway in use (NavWebMcp 3.8.0): Stripe when both its keys are set,
 // otherwise the simulated one. Server-only.
 import { simulatedPayments } from "./simulated";
 import { stripePayments } from "./stripe";

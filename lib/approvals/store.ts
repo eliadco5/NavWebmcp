@@ -16,7 +16,7 @@ const env = () => process.env.VERCEL_ENV ?? "dev";
 const recKey = (id: string) => `webmcp:approval:${env()}:rec:${id}`;
 const tokKey = (hash: string) => `webmcp:approval:${env()}:tok:${hash}`;
 const decKey = (id: string) => `webmcp:approval:${env()}:dec:${id}`;
-// 3.7.0: who runs the approved call (NX), and how it ended.
+// 3.8.0: who runs the approved call (NX), and how it ended.
 const runKey = (id: string) => `webmcp:approval:${env()}:run:${id}`;
 const outKey = (id: string) => `webmcp:approval:${env()}:out:${id}`;
 

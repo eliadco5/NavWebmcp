@@ -21,7 +21,7 @@ export function ApprovalCard({ id, summary, operationTitle, clientName, expiresA
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<"approved" | "declined" | null>(null);
-  // 3.7.0: the server ran the approved write itself.
+  // 3.8.0: the server ran the approved write itself.
   const [outcome, setOutcome] = useState<{ status: string; error?: { message: string } } | null>(null);
   const [error, setError] = useState<string | null>(null);
 

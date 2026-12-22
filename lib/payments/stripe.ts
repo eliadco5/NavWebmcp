@@ -1,4 +1,4 @@
-// Stripe (NavWebMcp 3.7.0), when STRIPE_SECRET_KEY and
+// Stripe (NavWebMcp 3.8.0), when STRIPE_SECRET_KEY and
 // NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY are set. The payment page mounts Stripe's
 // Payment Element (cards, Google Pay, Apple Pay), so the card goes from the
 // browser straight to Stripe and never touches this server (PCI SAQ A). The

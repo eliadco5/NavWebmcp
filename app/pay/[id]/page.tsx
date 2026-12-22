@@ -1,4 +1,4 @@
-// The secure payment page (NavWebMcp 3.7.0): where the signed-in user enters
+// The secure payment page (NavWebMcp 3.8.0): where the signed-in user enters
 // a card, or pays with Google Pay / Apple Pay, for a payment an agent started.
 // Opened by MCP URL elicitation, by the link in INPUT_REQUIRED, or in a popup
 // by the in-page agent. The client and the model never see this page or what

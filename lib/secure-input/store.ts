@@ -1,4 +1,4 @@
-// Secure-input sessions (NavWebMcp 3.7.0). Server-only. Installed by
+// Secure-input sessions (NavWebMcp 3.8.0). Server-only. Installed by
 // lib/confirmation, with the approvals store.
 //
 // With REDIS_URL, every instance shares the sessions, so the payment page can
@@ -18,7 +18,7 @@ const recKey = (id: string) => `webmcp:secure:${env()}:rec:${id}`;
 const refKey = (hash: string) => `webmcp:secure:${env()}:ref:${hash}`;
 const outKey = (id: string) => `webmcp:secure:${env()}:out:${id}`;
 const useKey = (id: string) => `webmcp:secure:${env()}:use:${id}`;
-// 3.7.0: how the call ended (or that the user cancelled).
+// 3.8.0: how the call ended (or that the user cancelled).
 const actKey = (id: string) => `webmcp:secure:${env()}:act:${id}`;
 
 function timeoutMs(): number {

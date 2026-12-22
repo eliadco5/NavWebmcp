@@ -68,7 +68,7 @@ export const payBill = defineOperation({
     status: z.literal("succeeded"),
     paidAt: z.string(),
   },
-  // 3.7.0: the card is entered on this site's page only; the handler gets the token.
+  // 3.8.0: the card is entered on this site's page only; the handler gets the token.
   asks: {
     paymentMethod: {
       prompt: "How would you like to pay?",

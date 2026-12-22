@@ -1,4 +1,4 @@
-// The payments port (NavWebMcp 3.7.0). Server-only. What the secure payment
+// The payments port (NavWebMcp 3.8.0). Server-only. What the secure payment
 // page and payBill need from a gateway: turn what the user entered (a card, a
 // wallet payment) into a reusable reference, and charge it. The card itself
 // never leaves this module: callers get back a token, a brand and the last 4.

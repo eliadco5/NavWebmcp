@@ -1,4 +1,4 @@
-// Secure input on the server's own page (NavWebMcp 3.7.0). Client-safe: this
+// Secure input on the server's own page (NavWebMcp 3.8.0). Client-safe: this
 // module holds the types and an in-memory fallback; a server installs a shared
 // store (Redis, say) with installSecureInput().
 //
@@ -62,7 +62,7 @@ export interface SecureInputRecord {
   completedSession?: string;
   /** Set once completed. Never shown to the agent. */
   value?: SecureValue;
-  /** The call to run once the user has entered it (3.7.0). */
+  /** The call to run once the user has entered it (3.8.0). */
   call?: DeferredCall;
   /** How that call ended, or that the user cancelled. */
   outcome?: ActionOutcome;

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:3.7.0:operations/describe_tool.output",
+  "$id": "urn:navwebmcp:spec:3.8.0:operations/describe_tool.output",
   "title": "describe_tool output (the success data)",
   "type": "object",
   "properties": {
@@ -59,6 +59,13 @@
         "type": "string"
       },
       "description": "Fields you may leave out: the server asks for them (INPUT_REQUIRED, NavWebMcp >= 3.3.0)"
+    },
+    "offers": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Optional fields the server shows the user once if you leave them out (INPUT_REQUIRED input.offer, NavWebMcp >= 3.7.0)"
     },
     "inputSchema": {
       "type": "object",
@@ -184,6 +191,13 @@
               "type": "string"
             },
             "description": "Fields you may leave out: the server asks for them (INPUT_REQUIRED, NavWebMcp >= 3.3.0)"
+          },
+          "offers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional fields the server shows the user once if you leave them out (INPUT_REQUIRED input.offer, NavWebMcp >= 3.7.0)"
           },
           "inputSchema": {
             "type": "object",

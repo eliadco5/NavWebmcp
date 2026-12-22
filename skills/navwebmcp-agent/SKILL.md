@@ -1,6 +1,6 @@
 ---
 name: navwebmcp-agent
-version: 3.7.0
+version: 3.8.0
 protocol: ">=2.0.0 <4.0.0"
 description: >
   How to drive a NavWebMcp server efficiently. Use when connected to a server
@@ -17,7 +17,7 @@ description: >
 
 # NavWebMcp agent guide
 
-NavWebMcp 2.x and 3.x · skill revision 3.7.0. This document is valid for any server whose
+NavWebMcp 2.x and 3.x · skill revision 3.8.0. This document is valid for any server whose
 `protocolVersion` satisfies `>=2.0.0 <4.0.0`. 3.0.0 changed two defaults, marked below:
 people's free text arrives wrapped (§ 8b), and a bare `confirm: true` is refused (§ 10). (On a 1.x server, a single `invoke` wraps
 the result twice and bad input may be `INVALID_ARGS`; see the 2.0.0 changelog.) If the server reports a version outside
@@ -309,6 +309,8 @@ invoke({ name: "book", args: {} })
 invoke({ name: "book", args: { date: "2026-12-18", partySize: 2, name: "Alice" } })
 // → INPUT_REQUIRED, input: { known: { … }, ask: [{ field: "time", prompt: "Which time?", options: [{ value: "18:00", label: "18:00 (8 seats)" }, …] }], later: [] }
 invoke({ name: "book", args: { date: "2026-12-18", partySize: 2, name: "Alice", time: "18:00" } })
+// → INPUT_REQUIRED, input: { known: { …, offersShown: true }, ask: [], later: [], offer: [{ field: "comment", prompt: "Any comment for the restaurant? …", schema }] }
+invoke({ name: "book", args: { date: "2026-12-18", partySize: 2, name: "Alice", time: "18:00", offersShown: true, comment: "Birthday" } })
 // → the reservation
 ```
 
@@ -320,8 +322,14 @@ invoke({ name: "book", args: { date: "2026-12-18", partySize: 2, name: "Alice", 
 - A 2026-07-28 client that supports MCP elicitation may have the server ask the user
   directly, as a form; then you just get the result. `INPUT_DECLINED` means the user didn't answer: stop.
 - If you already know every value, send them all, as before.
+- **Offers (≥ 3.7.0):** `describe_tool` may also list `offers`, optional fields the site's
+  own form shows (`book`'s `comment`). Left out, they come back once in `input.offer`,
+  with `ask` empty when nothing else is missing. Mention each one to the user, in the
+  same message as any questions, as optional; then re-call with `input.known` (it holds
+  `offersShown: true`) plus what the user gave. Leave out what they skip. If the user
+  already said there's nothing to add, send `offersShown: true` yourself.
 
-**Secure input: payments (≥ 3.7.0).** Some fields must never pass through you: a card
+**Secure input: payments (≥ 3.8.0).** Some fields must never pass through you: a card
 number, a CVC, a wallet payment. Never ask the user for them in the chat, and never put
 them in arguments (the server refuses them with `SECURE_INPUT_INVALID`). Leave the field
 out; once everything else is known, its `ask` has `mode: "url"`, a `url` (the site's own
@@ -338,7 +346,7 @@ invoke({ name: "payBill", args: { reservationId: "res_12", paymentMethod: "sec_9
 // → { paymentId, amount, brand: "visa", last4: "4242", status: "succeeded" }
 ```
 
-**No re-call needed (≥ 3.7.0).** The `ask` (and a site approval's `confirmation`) carries
+**No re-call needed (≥ 3.8.0).** The `ask` (and a site approval's `confirmation`) carries
 `actionId`. When the user pays (or approves) on the page, the server runs the call itself,
 as you, and sends an `action.completed` event. Subscribe once and wait instead of asking
 the user to tell you:

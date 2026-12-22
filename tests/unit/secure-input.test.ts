@@ -1,5 +1,5 @@
 // @vitest-environment node
-// Secure input (NavWebMcp 3.7.0): a payment the agent starts and the user
+// Secure input (NavWebMcp 3.8.0): a payment the agent starts and the user
 // finishes on the site's own page. The card never reaches the agent, the
 // arguments, the audit trail or the logs; the agent holds only a ref, used
 // once, for the same user, client, operation and arguments.
@@ -70,7 +70,7 @@ async function enter(id: string, body: object, origin = 'http://localhost') {
 
 const CARD = { number: '4242 4242 4242 4242', expMonth: 12, expYear: 2099, cvc: '123' }
 
-/** The action.completed events `userId`'s agent `clientId` may receive (3.7.0): the log, through delivery's own visibility check. */
+/** The action.completed events `userId`'s agent `clientId` may receive (3.8.0): the log, through delivery's own visibility check. */
 async function actionEvents(userId: string, clientId: string, role: 'customer' | 'support' | 'admin' = 'customer') {
   await import('@/lib/events')
   const { eventLog } = await import('@navwebmcp/server')
