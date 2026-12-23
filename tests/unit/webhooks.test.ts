@@ -413,6 +413,63 @@ describe('delivery', () => {
     expect(openSecret(rec.secret)).toBe(SECRET2)
   })
 
+  it('a pass whose final write loses to a refresh leaves the queued delivery, and its webhook-id, for the retry', async () => {
+    await connect('customer', 'u_alice')
+    const s = await sub()
+    await bookFor('u_alice')
+    const { getSubscription } = await import('@/lib/events/webhooks/store')
+    let posted: string | undefined
+    answer = (r) => {
+      if (!r.body.type) {
+        posted ??= r.headers['webhook-id']
+        // A refresh lands while the POST is out: the record's version moves, so the pass's final write is refused.
+        globalThis.__webhookMemory!.recs.get(s.id as string)!.version! += 1
+      }
+      return { status: 200 }
+    }
+    await deliver()
+    const rec = (await getSubscription(s.id as string))!
+    expect(rec.pending).toHaveLength(1)
+    expect(rec.pending[0].webhookId).toBe(posted)
+    // The retry sends it under the same id.
+    await deliver()
+    expect(events().map((e) => e.headers['webhook-id'])).toEqual([posted, posted])
+  })
+
+  it('a pass that started before an unsubscribe and resubscribe cannot touch the new grant (version restarts, generation does not)', async () => {
+    await connect('customer', 'u_alice')
+    const s = await sub()
+    const { getSubscription, remove, backend } = await import('@/lib/events/webhooks/store')
+    const old = (await getSubscription(s.id as string))!
+    await remove(s.id as string)
+    await sub()
+    const fresh = (await getSubscription(s.id as string))!
+    expect(fresh.version).toBe(old.version) // the same number again...
+    expect(fresh.gen).not.toBe(old.gen) // ...but another generation
+    const b = await backend()
+    expect(await b.delIf(old.id, old.version ?? 0, old.gen)).toBe(false)
+    expect(await b.commitDrain({ ...old, version: (old.version ?? 0) + 1 }, old.version ?? 0, null)).toBe(false)
+    expect(await getSubscription(s.id as string)).toMatchObject({ gen: fresh.gen })
+  })
+
+  it('every subscription to the type is marked due before the first POST, and a short budget leaves the rest to the sweep', async () => {
+    await connect('customer', 'u_alice')
+    await sub()
+    await connect('customer', 'u_bob')
+    await sub({ delivery: { mode: 'webhook', url: 'https://hooks.example.com/mcp/bob', secret: SECRET } })
+    await bookFor('u_alice')
+    const { backend } = await import('@/lib/events/webhooks/store')
+    const { drainForTypes, drainDue } = await import('@/lib/events/webhooks/deliver')
+    const b = await backend()
+    // No time at all: nothing is POSTed, yet both are due.
+    const before = received.length
+    expect(await drainForTypes(['reservation.created'], Date.now(), { deadline: Date.now() })).toBe(0)
+    expect(received.length).toBe(before)
+    expect((await b.due(Date.now(), 10)).length).toBe(2)
+    // The sweep picks them up.
+    expect(await drainDue(10)).toBe(2)
+  })
+
   it('an event queued for another user is not sent after the subscription is refreshed with a customer token', async () => {
     await connect('support', 'u_carol', 'c_carol')
     const s = await sub()

@@ -19,7 +19,7 @@ It implements NavWebMcp protocol **3.3.0** (`PROTOCOL_VERSION`). The package's o
 npm install @navwebmcp/server zod
 ```
 
-`zod` 4 is a peer dependency. For the MCP surface, add `@modelcontextprotocol/server` 2.x; for MCP Apps views, also `@modelcontextprotocol/ext-apps` 2.x. It needs Node 18 or later. The root entry point works in the browser too, because the WebMCP bridge carries the registry into the page; keep server-only code out of your operations' imports for the same reason.
+`zod` 4 is a peer dependency. For the MCP surface (`/mcp`), add both `@modelcontextprotocol/server` 2.x and `@modelcontextprotocol/ext-apps` 2.x: the entry point imports the Apps SDK even when no view is enabled, so without it the import fails with `ERR_MODULE_NOT_FOUND`. Neither is needed for the root entry point. It needs Node 18 or later. The root entry point works in the browser too, because the WebMCP bridge carries the registry into the page; keep server-only code out of your operations' imports for the same reason.
 
 ## Use
 

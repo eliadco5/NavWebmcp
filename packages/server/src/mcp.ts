@@ -340,7 +340,8 @@ function pendingConfirmations(op: AnyOp, input: Record<string, unknown>, result:
     if (r && !r.success && r.error?.confirmation) asks.push(r.error.confirmation);
     else if (r?.success) {
       const called = typeof calls[i]?.name === "string" ? getOpByName().get(calls[i].name as string) : undefined;
-      if (!called || called.permission === "write") return undefined;
+      // A dispatching op (invoke, a composite) is "read" itself but may have written inside.
+      if (!called || called.permission === "write" || called.dispatchesOps) return undefined;
     }
   }
   return asks.length > 0 ? asks : undefined;

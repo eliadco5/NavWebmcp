@@ -26,7 +26,8 @@
 // Who runs it, on a host without a long-lived worker (Vercel):
 // - right after a write emits an event (`after`, the first attempt within seconds);
 // - on every MCP request, for a few subscriptions whose retry is due;
-// - a daily Cron (/api/cron/webhooks) for the rest.
+// - a Cron every minute (/api/cron/webhooks) for the rest, so a retry is tried within
+//   its 15-minute window even when nothing else happens.
 // A lease per subscription keeps two instances from delivering the same one at once.
 // An append that finds the lease taken signals a rescan, and the pass that holds
 // it marks the subscription due again when it finishes: no event is left unread.
@@ -95,7 +96,7 @@ async function terminate(rec: WebhookRecord, why: Revocation, now: number): Prom
     url: rec.url, secrets: secretsOf(rec, now), webhookId: newWebhookId("terminated"), subscriptionId: rec.id,
     body: JSON.stringify({ type: "terminated", error: terminationError(why) }),
   }).catch(() => undefined);
-  await (await backend()).delIf(rec.id, rec.version ?? 0);
+  await (await backend()).delIf(rec.id, rec.version ?? 0, rec.gen);
 }
 
 export interface DrainResult {
@@ -150,13 +151,14 @@ async function passLeased(b: Awaited<ReturnType<typeof backend>>, id: string, no
     return null;
   }
   const rec = stored as Record_;
-  const base = rec.version ?? 0;
+  let base = rec.version ?? 0;
   const result: DrainResult = { delivered: 0, failed: 0, abandoned: 0 };
   // An expired grant just ends: the client stopped refreshing.
   if (rec.refreshBefore <= now) {
-    await b.delIf(id, base);
+    await b.delIf(id, base, rec.gen);
     return { ...result, expired: true };
   }
+  const persisted = new Set(rec.pending.map((p) => p.webhookId));
   const first = await accessOf(rec);
   if (!first.ok) return deny(b, rec, first.why, now, result);
   let viewer = first.viewer;
@@ -190,6 +192,18 @@ async function passLeased(b: Awaited<ReturnType<typeof backend>>, id: string, no
     rec.gapPending = true;
   }
 
+  // Write down what was just read before the first POST: the events found, each with
+  // its webhook-id. A pass that stops after a POST (a refresh wins the final write, the
+  // process ends) then still retries it under the same id, which is what lets the
+  // receiver deduplicate on `webhook-id`.
+  if (rec.pending.some((p) => !persisted.has(p.webhookId))) {
+    if (Date.now() > leaseUntil) return { ...result, discarded: true };
+    rec.version = base + 1;
+    // Due straight away: if the pass dies here, the next sweep delivers them.
+    if (!(await b.commitDrain(rec as WebhookRecord, base, now))) return { ...result, discarded: true };
+    base += 1;
+  }
+
   const secrets = secretsOf(rec, now);
   // 2. A gap the client doesn't know about yet.
   if (rec.gapPending && roomForPost()) {
@@ -213,7 +227,7 @@ async function passLeased(b: Awaited<ReturnType<typeof backend>>, id: string, no
     const current = await b.get(id);
     if (!current || (current.version ?? 0) !== base) return { ...result, discarded: true }; // unsubscribed or refreshed meanwhile
     if (current.refreshBefore <= clock()) {
-      await b.delIf(id, base);
+      await b.delIf(id, base, rec.gen);
       return { ...result, expired: true };
     }
     const access = await accessOf(rec);
@@ -274,15 +288,25 @@ async function deny(b: Awaited<ReturnType<typeof backend>>, rec: WebhookRecord, 
   return { ...result, terminated: true };
 }
 
-/** After a write: the subscriptions to these event types, right away. */
-export async function drainForTypes(names: string[], now = Date.now()): Promise<number> {
+/** What a request's background work may spend: Vercel stops the function at 60 s. */
+const BACKGROUND_BUDGET_MS = 45_000;
+
+/** After a write: the subscriptions to these event types, right away.
+ *  Every one is marked due before any POST goes out, so a slow receiver can't
+ *  leave the ones behind it unseen: whatever this pass doesn't reach within its
+ *  budget (`opts.deadline`) is picked up by drainDue() on a later request or
+ *  by the cron sweep. */
+export async function drainForTypes(names: string[], now = Date.now(), opts: DrainOptions = {}): Promise<number> {
   const b = await backend();
+  const deadline = opts.deadline ?? Date.now() + BACKGROUND_BUDGET_MS;
+  const ids = new Set<string>();
+  for (const name of new Set(names)) for (const id of await b.byType(name)) ids.add(id);
+  await Promise.all([...ids].map((id) => b.setDue(id, now)));
   let n = 0;
-  for (const name of new Set(names)) {
-    for (const id of await b.byType(name)) {
-      await drainSubscription(id, now).catch((err) => console.warn("[webhooks] drain failed:", (err as Error)?.message ?? err));
-      n++;
-    }
+  for (const id of ids) {
+    if (Date.now() + MIN_PASS_MS > deadline) break;
+    n++;
+    await drainSubscription(id, now, { deadline }).catch((err) => console.warn("[webhooks] drain failed:", (err as Error)?.message ?? err));
   }
   return n;
 }
