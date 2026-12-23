@@ -7,7 +7,7 @@ import { redirect } from "next/navigation";
 import { authenticateSession } from "@/lib/management/auth";
 import { serverApprovalsPort } from "@/lib/approvals/store";
 import { getOpByName } from "@navwebmcp/server";
-import "@/lib/operations";
+import "@/lib/operations/server";
 import { ApprovalCard } from "@/components/ApprovalCard";
 
 export const dynamic = "force-dynamic";

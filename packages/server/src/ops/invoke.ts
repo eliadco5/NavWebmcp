@@ -7,6 +7,7 @@ import { runOne, effectiveParallelSafe, getOpByName } from "../dispatch.js";
 import { ShortText } from "../schemas.js";
 import { findRefs, formatAt, parseRef, resolveRef, substitute, type ParsedRef } from "../refs.js";
 import type { OperationContext } from "../types.js";
+import { accessOf, hiddenFrom } from "../scope.js";
 
 const CallSchema = z.object({
   name: ShortText(128).min(1).describe("Function name"),
@@ -74,7 +75,7 @@ export const invokeOperation = () => defineOperation({
       const results: Awaited<ReturnType<typeof runOne>>[] = new Array(calls.length);
       const parallelIdx: number[] = [], seqIdx: number[] = [];
       for (let i = 0; i < calls.length; i++) {
-        const op = getOpByName().get(calls[i].name);
+        const op = visibleOp(calls[i].name, ctx);
         effectiveParallelSafe(op ?? { permission: "write" } as never, calls[i].parallelSafe) ? parallelIdx.push(i) : seqIdx.push(i);
       }
       await Promise.all(parallelIdx.map(async (i) => { results[i] = await runOne(calls[i].name, (calls[i].args ?? {}) as Record<string, unknown>, ctx); }));
@@ -88,6 +89,13 @@ export const invokeOperation = () => defineOperation({
 });
 
 type Call = { name: string; args: Record<string, unknown>; parallelSafe?: boolean };
+
+/** The op `name` names for this caller (3.9.0): an internal op it can't reach
+ *  is scheduled exactly like an unknown name, so a batch's timing can't tell. */
+function visibleOp(name: string, ctx: OperationContext) {
+  const op = getOpByName().get(name);
+  return op && !hiddenFrom(accessOf(ctx), op) ? op : undefined;
+}
 
 /** The `$ref`s that belong to this batch in call i's args. A nested invoke's own
  *  `calls` are left alone: their refs point into that inner batch. */
@@ -133,7 +141,7 @@ async function runDependentBatch(calls: Call[], ctx: OperationContext): Promise<
 
   const deps = refs.map((r) => [...new Set(r.map((x) => x.parsed.call))]);
   const seq = calls.map((c) => {
-    const op = getOpByName().get(c.name);
+    const op = visibleOp(c.name, ctx);
     return !effectiveParallelSafe(op ?? ({ permission: "write" } as never), c.parallelSafe);
   });
   // Does call i (transitively) wait on a write? Deps only point back, so one pass.

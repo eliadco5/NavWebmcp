@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
-import "@/lib/operations"; // populates the registry
+import "@/lib/operations/server"; // populates the registry
 import { executeDetailed, requestMeta } from "@navwebmcp/server";
 import type { ExecuteStage } from "@navwebmcp/server";
 import { authenticateSession, requestInfo } from "@/lib/management/auth";

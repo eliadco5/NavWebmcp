@@ -17,7 +17,8 @@ let tomorrow: string
 let bugId: string
 
 beforeEach(async () => {
-  await import('@/lib/operations/index')
+  // The server registry: internal operations (3.9.0) have contract cases too.
+  await import('@/lib/operations/server')
   registry = (await import('@navwebmcp/server')).registry
   schema = await import('@navwebmcp/server')
   const seed = await import('@/lib/seed/store')
@@ -278,7 +279,8 @@ describe('success data matches outputSchema exactly', () => {
         expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true)
         // Zod strips undeclared keys, so any difference here is a field the schema doesn't declare.
         expect(parsed.data).toEqual(wire)
-        if (i === 0) recordExample(name, resolve(c.args(), last), wire)
+        // examples.json ships to the browser: never an internal operation's (3.9.0).
+        if (i === 0 && op.visibility !== 'internal') recordExample(name, resolve(c.args(), last), wire)
       })
     })
   }

@@ -36,25 +36,55 @@ every existing operation is public and nothing about it changes.
   `search`, `getCapabilities` or its `capabilityHash` (adding one leaves the hash as it
   was), never suggested, and can't be named in an agent token's scope. `describe_tool`,
   `load_tools` and a call to it (MCP, WebMCP, `/api/call`, `invoke` single or batch)
-  answer `UNKNOWN_TOOL` with the same message as a name that doesn't exist. Credits admit
-  it as an unknown name too.
-- **Composites still reach it:** a call a composite makes through `makeDispatch` may run
-  an internal op, with the composite caller's role checked against the op's `roles`.
-  `invoke` dispatches for its caller, so its calls are held to the caller's view.
-- **Service identity:** `OperationContext.service` (`{ id, operations }`, built with
-  `serviceContext()`) is another service calling. It may call exactly the operations it
-  lists, internal or public, plus the always-on tools it discovers them with, which list
-  only those. A listed composite runs whole, without listing what it calls. No role,
-  grant, deny or token scope applies to a service. Its calls aren't metered. Its actor is
-  `type: "system"` with `service: { id }`, accountable as `service:<id>`, on the new
-  channel `"service"`. Audit, input validation, idempotency, dryRun, fan-out limits and
-  deadlines apply as usual.
+  answer `UNKNOWN_TOOL` with the same message as a name that doesn't exist; credits admit
+  it, and an `invoke` batch schedules it, as an unknown name too.
+- **Never named to them either:** a failure going back to a caller that names an internal
+  op it can't reach (a composite relaying its internal step's error) is masked:
+  `HANDLER_ERROR` (or the same `FORBIDDEN`, `HANDLER_TIMEOUT`, `IDEMPOTENCY_IN_PROGRESS`,
+  `RATE_LIMITED`, `FANOUT_LIMIT`) with the message "A step inside '<op>' failed (<code>)."
+  and no details, hint or suggestions. A name the caller gave itself (in its arguments, as
+  with `invoke`) is left alone, so it answers exactly like a made-up name. The composite
+  itself, and the audit trail, see the raw error. The demo's activity feed shows an
+  internal call to non-admins only as operation `"internal"`, and its admin audit tools
+  (`queryAudit`, `getEntityHistory`, `getUsageMetrics`) leave internal and service calls
+  out for an agent caller, and mask an event's output that names an internal op. Usage
+  metrics count an internal op's runs as `internal:<name>`. A caller's attempt at an
+  internal name is recorded everywhere (feed, trail, metrics) exactly like an attempt at
+  a made-up name, so none of them tells an op exists.
+- **`uses`:** a composite lists the internal ops it calls (`uses: ["opName"]`), and only
+  those are reachable from its handler, with its caller's role checked against the op's
+  `roles`. Anything else (`invoke`, which dispatches for its caller, or any op that runs a
+  name its caller gave) sees exactly the caller's view. Not allowed on a `dispatchesOps`
+  op.
+- **Service identity:** `OperationContext.service` (`{ id, operations, maxCallsPerHour? }`,
+  built with `serviceContext()`) is another service calling. It may call exactly the
+  operations it lists, internal or public, and the steps a listed composite declares in
+  `uses`, plus the always-on tools it discovers them with, which list only those. **It
+  never calls an op only a person can complete** (`requiresConfirmation`, site approval
+  included, or a secure field), listed or not, nested or as a `dryRun`: `FORBIDDEN`, and
+  no confirmation token or secure page is ever made for it. No role, grant, deny or token
+  scope applies to it. Its calls aren't metered; `maxCallsPerHour` gives `RATE_LIMITED`.
+  Its actor is `type: "system"` with `service: { id }`, accountable as `service:<id>`, on
+  the new channel `"service"`; `getContext` answers `service: { id }`. Audit, input
+  validation, idempotency, dryRun, fan-out limits and deadlines apply as usual.
 - **Transport (the demo host):** `POST /api/service/call` with
   `Authorization: Bearer svc.…` and `{ name, params }`. Service tokens are HMAC-signed in
   their own domain, are never accepted as a session or agent token (nor those as a
   service token), last 1 h by default and at most 24 h, and are minted by an admin with
   `POST /api/admin/service-tokens` (`{ id, operations, expiresInS? }`; every name must be
-  registered). The demo has one internal op, `getStoreStats`.
+  registered, and none may need a person). `DELETE /api/admin/service-tokens { id }`
+  revokes every token issued for that service so far. In production the server issues
+  and accepts none without `AUTH_SECRET`. Each service may have `SERVICE_MAX_INFLIGHT`
+  requests in progress per instance (default 8; 429) and `SERVICE_MAX_CALLS_PER_HOUR`
+  calls per hour (default 6000). Internal ops are registered by `lib/operations/server.ts`,
+  never bundled into the browser. The demo has one, `getStoreStats`.
+
+**Upgrading (hosts of `@navwebmcp/server`):** `Channel` gained `"service"`, so an
+exhaustive `Record<Channel, …>` or `switch` needs a case. `Actor.service`,
+`OperationContext.service`, `Operation.visibility`, `Operation.uses` and
+`CallRecord.internal`/`write` are new. `principalRefusal` is unchanged for every caller but
+a service; `canAccess` now also checks `hiddenFrom`. Audit readers with a fixed list of
+channels must accept `"service"`; service calls count as actor type `system` in metrics.
 
 ## 3.8.0
 

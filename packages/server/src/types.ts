@@ -96,6 +96,9 @@ export interface CallMeta {
    *  nested under it is still the caller's own, so it may get an offer round
    *  (3.7.0); one nested under a composite isn't. Set by execute(); per call. */
   dispatches?: boolean;
+  /** 3.9.0: the internal operations this call's operation declares in
+   *  `uses`, which calls nested under it may reach. Set by execute(); per call. */
+  uses?: readonly string[];
   /** The user's answer to an MCP elicitation for this request, and the
    *  confirmation tokens it was about. Set by the MCP adapter; inherited by
    *  nested calls, and each token still only matches the one call it was
@@ -178,6 +181,10 @@ export interface Operation<
   /** Who may reach it (3.9.0). Default "public". An "internal" op is for other
    *  services and for composites: see Visibility. */
   visibility?: Visibility;
+  /** The internal operations this one calls through makeDispatch (3.9.0).
+   *  Only these are reachable from its handler; any other internal op answers
+   *  UNKNOWN_TOOL there, as it does to its caller. Not for dispatchesOps ops. */
+  uses?: string[];
   /** In the in-page (WebMCP) surface, served by the page's own components
    *  instead of the server. `handler` is the server implementation, used by
    *  MCP clients through the UI relay. */
@@ -246,6 +253,11 @@ export function defineOperation<
     if (userFacing.length > 0) {
       throw new Error(`defineOperation: '${op.name}' is internal, so it can't use ${userFacing.join(", ")}`);
     }
+  }
+  // An op that dispatches by a name its caller gives calls for that caller,
+  // so it reaches only what the caller may: `uses` would widen that.
+  if (op.uses?.length && op.dispatchesOps) {
+    throw new Error(`defineOperation: '${op.name}' dispatches for its caller (dispatchesOps), so it can't declare uses`);
   }
   // Idempotency keys (2.1.0) are injected here, once, rather than added to every
   // write op's schema by hand: the field is published wherever the input schema

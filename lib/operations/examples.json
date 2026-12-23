@@ -886,28 +886,6 @@
    }
   }
  },
- "getStoreStats": {
-  "input": {},
-  "output": {
-   "reservations": {
-    "total": 3,
-    "byStatus": {
-     "checked-in": 1,
-     "pending": 2
-    }
-   },
-   "tables": {
-    "total": 5,
-    "byStatus": {
-     "available": 3,
-     "occupied": 1,
-     "reserved": 1
-    }
-   },
-   "bills": 0,
-   "at": "2026-12-22T16:32:21.107Z"
-  }
- },
  "getTableCleaningStatus": {
   "input": {},
   "output": {

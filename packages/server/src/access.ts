@@ -41,6 +41,8 @@ export interface Principal {
 export interface ServiceIdentity {
   id: string;
   operations: readonly string[];
+  /** Most top-level calls per clock hour (the host sets it); none when absent. */
+  maxCallsPerHour?: number;
 }
 
 /** The IdP part of an Actor (2.11.0): who the person is at the IdP and the

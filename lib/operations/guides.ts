@@ -76,8 +76,6 @@ export const GUIDES: Record<string, OpGuide> = {
   listUserSessions: { nextSteps: ["revokeSession: sessions[].sid as sessionId"] },
   listAgentClients: { nextSteps: ["revokeAgentClient: clients[].clientId"] },
   listWebhookSubscriptions: { nextSteps: ["revokeAgentClient: subscriptions[].clientId (also ends its webhook subscriptions)"] },
-  // Internal (3.9.0): described only to a service whose token lists it.
-  getStoreStats: {},
   revokeAgentClient: { sideEffects: "The agent's token stops working on its next call." },
   revokeSession: { sideEffects: "Ends the session and the agent tokens it authorised." },
   getCreditLedgers: { nextSteps: ["setClientCreditPolicy: kind and id"] },

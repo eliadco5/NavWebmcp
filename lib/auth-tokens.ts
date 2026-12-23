@@ -344,6 +344,14 @@ export interface ServiceClaims {
   id: string;
   operations: string[];
   exp: number;
+  /** When it was issued (ms): a revocation of the service refuses tokens issued before it. */
+  iat: number;
+}
+
+/** False in production without AUTH_SECRET: the built-in fallback secret is
+ *  public, and a service token signed with it could list any operation. */
+export function serviceTokensEnabled(): boolean {
+  return Boolean(process.env.AUTH_SECRET) || process.env.NODE_ENV !== "production";
 }
 
 /** Problems with a service id and operation list, as messages (empty: fine). */
@@ -357,24 +365,25 @@ export function serviceTokenProblems(id: unknown, operations: unknown): string[]
 
 /** Mint a service token. Throws on a malformed id or list (callers check first). */
 export function issueServiceToken(id: string, operations: readonly string[], expiresInS?: number, now = Date.now()): string {
+  if (!serviceTokensEnabled()) throw new Error("issueServiceToken: set AUTH_SECRET to issue service tokens");
   const problems = serviceTokenProblems(id, operations);
   if (problems.length) throw new Error(`issueServiceToken: ${problems.join(" ")}`);
   const ttlS = Math.min(SERVICE_TOKEN_TTL_S.max, Math.max(60, Math.floor(expiresInS ?? SERVICE_TOKEN_TTL_S.default)));
-  const payload = JSON.stringify({ i: id, o: [...new Set(operations)].sort(), e: now + ttlS * 1000, a: djb2(MCP_RESOURCE) });
+  const payload = JSON.stringify({ i: id, o: [...new Set(operations)].sort(), e: now + ttlS * 1000, t: now, a: djb2(MCP_RESOURCE) });
   return `${SERVICE_TOKEN_PREFIX}.${signPayload(DOMAIN_SERVICE, payload)}`;
 }
 
 /** Decode + verify a service token: signature, audience and expiry. */
 export function claimsForServiceToken(token: string, now = Date.now()): ServiceClaims | null {
   const prefix = `${SERVICE_TOKEN_PREFIX}.`;
-  if (!token.startsWith(prefix)) return null;
+  if (!serviceTokensEnabled() || !token.startsWith(prefix)) return null;
   const payload = verifySigned(DOMAIN_SERVICE, token.slice(prefix.length));
   if (!payload) return null;
   try {
-    const { i, o, e, a } = JSON.parse(payload) as { i?: unknown; o?: unknown; e?: unknown; a?: unknown };
-    if (typeof e !== "number" || e <= now || a !== djb2(MCP_RESOURCE)) return null;
+    const { i, o, e, t, a } = JSON.parse(payload) as { i?: unknown; o?: unknown; e?: unknown; t?: unknown; a?: unknown };
+    if (typeof e !== "number" || e <= now || typeof t !== "number" || a !== djb2(MCP_RESOURCE)) return null;
     if (serviceTokenProblems(i, o).length) return null;
-    return { id: i as string, operations: o as string[], exp: e };
+    return { id: i as string, operations: o as string[], exp: e, iat: t };
   } catch {
     return null;
   }

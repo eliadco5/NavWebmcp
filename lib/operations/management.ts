@@ -6,7 +6,7 @@
 // The handlers reach the server-side service through lib/management/port.ts
 // (this file is bundled into the browser along with the rest of the registry).
 import { z } from "zod";
-import { defineOperation } from "@navwebmcp/server";
+import { defineOperation, getOpByName } from "@navwebmcp/server";
 import { ok, fail } from "@navwebmcp/server";
 import { management } from "@/lib/management/port";
 import { AuditQueryShape, UsageQueryShape } from "@/lib/management/queries";
@@ -16,6 +16,33 @@ import type { OperationContext } from "@navwebmcp/server";
 function svc() {
   return management();
 }
+/** 3.9.0: what an agent may see of the trail and the metrics. Calls that ran
+ *  an internal operation, service-channel calls and service-token admin events
+ *  are for people (and services) only: an admin's agent never sees them, and
+ *  an event whose output names an internal op (a composite's raw error from an
+ *  internal step) has that output masked. A caller's own attempt at an
+ *  internal name is shown exactly as an attempt at a made-up one would be.
+ *  Undefined for anyone but an agent, who sees everything as before. */
+type AuditLike = { category: string; action: string; channel: string; errorCode?: string; output?: unknown; target?: { type: string } };
+function agentView(ctx: OperationContext) {
+  if (ctx.actor?.type !== "agent") return undefined;
+  const names = [...getOpByName().values()].filter((o) => o.visibility === "internal").map((o) => o.name);
+  const internal = new Set(names);
+  const mentions = names.length ? new RegExp(`\\b(?:${names.join("|")})\\b`) : null;
+  const lookupFailure = (e: AuditLike) =>
+    e.errorCode === "UNKNOWN_TOOL" && (e.output as { message?: unknown } | undefined)?.message === `No operation named '${e.action}'.`;
+  const keep = (e: AuditLike) =>
+    e.channel !== "service" && e.target?.type !== "service" && !(e.category === "operation" && internal.has(e.action) && !lookupFailure(e));
+  const scrub = <T extends AuditLike>(e: T): T =>
+    mentions && e.output !== undefined && mentions.test(JSON.stringify(e.output)) && !lookupFailure(e)
+      ? { ...e, output: { masked: true, ...(e.errorCode && { code: e.errorCode }) } }
+      : e;
+  return {
+    events: <T extends AuditLike>(events: T[]): T[] => events.filter(keep).map(scrub),
+    exclude: () => ({ channels: ["service"], operationPrefixes: ["internal:"] }),
+  };
+}
+
 // HANDLER_ERROR, not a new code: a new error code would be a protocol (MINOR) change.
 const UNAVAILABLE = () => fail("HANDLER_ERROR", "The management service isn't available on this surface.");
 
@@ -33,6 +60,9 @@ const ActorOut = () => z.object({
     version: z.string().optional(),
     sessionId: z.string().optional(),
   }).optional(),
+  // Every Actor field the trail stores, so a published (strict) schema matches it.
+  idp: z.looseObject({}).optional(),
+  service: z.object({ id: z.string() }).optional(),
 });
 
 const AuditEventOut = () => z.object({
@@ -125,10 +155,12 @@ export const queryAuditOp = defineOperation({
   },
   untrustedOutput: true,
   audit: { target: () => null },
-  async handler(input, _ctx) {
+  async handler(input, ctx) {
     const s = svc();
     if (!s) return UNAVAILABLE();
-    const { events, nextBeforeSeq } = await s.queryAudit(input);
+    const { events: all, nextBeforeSeq } = await s.queryAudit(input);
+    const view = agentView(ctx);
+    const events = view ? view.events(all) : all;
     return ok(clean({ count: events.length, events, ...(nextBeforeSeq !== undefined && { nextBeforeSeq }) }) as never);
   },
 });
@@ -167,15 +199,16 @@ export const getEntityHistory = defineOperation({
   },
   untrustedOutput: true,
   audit: { target: () => null },
-  async handler({ type, id }, _ctx) {
+  async handler({ type, id }, ctx) {
     const s = svc();
     if (!s) return UNAVAILABLE();
+    const view = agentView(ctx);
     const LIMIT = 500;
     const events: Awaited<ReturnType<typeof s.queryAudit>>["events"] = [];
     let beforeSeq: number | undefined;
     do {
       const page = await s.queryAudit({ targetType: type, targetId: id, limit: 200, beforeSeq });
-      events.push(...page.events);
+      events.push(...(view ? view.events(page.events) : page.events));
       beforeSeq = page.nextBeforeSeq;
     } while (beforeSeq !== undefined && events.length < LIMIT);
     const list = events.slice(0, LIMIT).reverse();
@@ -269,10 +302,10 @@ export const getUsageMetrics = defineOperation({
     })),
   },
   audit: { target: () => null },
-  async handler(input, _ctx) {
+  async handler(input, ctx) {
     const s = svc();
     if (!s) return UNAVAILABLE();
-    return ok(clean(await s.usageSummary(input)) as never);
+    return ok(clean(await s.usageSummary(input, agentView(ctx)?.exclude())) as never);
   },
 });
 

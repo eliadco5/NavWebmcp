@@ -69,8 +69,6 @@ import {
   getCreditLedgers, setClientCreditPolicy,
 } from "./management";
 import { listWebhookSubscriptions } from "./listWebhookSubscriptions";
-// Internal (3.9.0): for other services only, through /api/service/call
-import { getStoreStats } from "./getStoreStats";
 
 // What the always-on operations say about this platform (@navwebmcp/server).
 // The roles are the package's default ladder: customer < support < admin.
@@ -119,9 +117,9 @@ registerOperations(
   queryAuditOp, getEntityHistory, verifyAuditChain, getUsageMetrics,
   listUserSessions, listAgentClients, revokeAgentClient, revokeSession,
   getCreditLedgers, setClientCreditPolicy, listWebhookSubscriptions,
-  // Internal: other services only
-  getStoreStats,
 );
+// Internal operations (3.9.0) are registered by ./server.ts, on the server
+// only: this module is bundled into the browser.
 
 export { registry };
 export type { Operation } from "@navwebmcp/server";

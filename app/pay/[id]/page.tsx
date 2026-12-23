@@ -9,7 +9,7 @@ import { authenticateSession } from "@/lib/management/auth";
 import { serverSecureInputPort } from "@/lib/secure-input/store";
 import { paymentsPort } from "@/lib/payments";
 import { getOpByName } from "@navwebmcp/server";
-import "@/lib/operations";
+import "@/lib/operations/server";
 import { SecurePaymentCard } from "@/components/SecurePaymentCard";
 
 export const dynamic = "force-dynamic";
