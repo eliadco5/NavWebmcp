@@ -101,7 +101,7 @@ webhook delivery only). Additive: polling is unchanged.
   `cursor` is a safe watermark. Each event is retried on its own (5 attempts within 15
   minutes); `410` and `413` aren't retried. The subscriber is re-checked before every
   attempt, and a revoked one gets a signed `terminated` envelope. The event log is the
-  queue: deliveries run right after the write, on later requests, and from a daily Cron.
+  queue: deliveries run right after the write, on later requests, and from a Cron every minute.
 - **SSRF:** callback addresses are checked when connecting, on the very address used; no
   redirects. The same guard now fetches OAuth client metadata documents.
 - **`events/list`** lists `delivery: ["poll", "webhook"]`.

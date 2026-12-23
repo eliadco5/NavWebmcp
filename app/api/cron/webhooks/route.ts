@@ -1,5 +1,7 @@
-// The daily sweep of webhook deliveries (NavWebMcp 3.4.0), run by Vercel Cron
-// (vercel.json). Most retries happen sooner, on requests (lib/events/webhooks/
+// The sweep of webhook deliveries (NavWebMcp 3.4.0), run every minute by Vercel Cron
+// (vercel.json; sub-daily schedules need a Pro plan). It is what makes the retry
+// window (15 minutes) hold when no other request or event comes along. Many
+// retries happen sooner still, on requests (lib/events/webhooks/
 // deliver.ts); this catches what nothing else woke up. Vercel sends
 // `Authorization: Bearer $CRON_SECRET`; without CRON_SECRET it only runs outside
 // production.

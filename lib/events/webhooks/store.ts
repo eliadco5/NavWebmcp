@@ -57,6 +57,11 @@ export interface DeliveryStatus {
 export interface WebhookRecord extends SubscriptionKey {
   /** Bumped by every write; a write is made only against the version it read. */
   version?: number;
+  /** Who this record is: set when it is created, kept by refreshes. The version
+   *  restarts at 1 when a removed subscription is recreated, so a write is made
+   *  only against the version AND the generation it read: a delivery pass that
+   *  started on the old record can't touch the new one. */
+  gen?: string;
   subscriber: SubscriberInfo;
   /** Encrypted whsec_ secret; `previous` signs too until `previousUntil` (rotation). */
   secret: string;
@@ -113,7 +118,8 @@ export function openSecret(sealed: string): string {
 //  - commitDrain: a delivery pass's progress. Written only if the record is
 //    still the version the pass started from, so a pass can't undo a refresh,
 //    bring back an unsubscribed record, or overwrite another pass's work.
-//  - delIf: the same condition, for an expiry or a termination decided by a pass.
+//  - delIf: the same condition, for an expiry or a termination decided by a pass;
+//    it takes the subscription's type-index entry with it, in the same step.
 //  - reserveQuota: the per-principal limit, counting live grants and subscribe
 //    attempts still in flight.
 
@@ -123,8 +129,8 @@ interface Backend {
   get(id: string): Promise<WebhookRecord | null>;
   /** Remove a subscription whatever its version (unsubscribe), with its reservation. */
   del(id: string): Promise<void>;
-  /** Remove it only if it is still `version` (a delivery pass's decision). */
-  delIf(id: string, version: number): Promise<boolean>;
+  /** Remove it only if it is still `version` of generation `gen` (a delivery pass's decision). */
+  delIf(id: string, version: number, gen: string | undefined): Promise<boolean>;
   /** Ids subscribed to an event type. */
   byType(name: string): Promise<string[]>;
   /** Ids with something due at or before `now`, earliest first. */
@@ -148,7 +154,7 @@ interface Backend {
   /** Atomically: the reservation is still `token`, and the stored record is
    *  still `expectedVersion` (null: none), then write `rec`, clear the reservation. */
   commitGrant(rec: WebhookRecord, expectedVersion: number | null, token: string, dueAt: number): Promise<Commit>;
-  /** Write a delivery pass's result if the record is still `expectedVersion`; sets the due marker with it. */
+  /** Write a delivery pass's result if the record is still `expectedVersion` (and `rec.gen`); sets the due marker with it. */
   commitDrain(rec: WebhookRecord, expectedVersion: number, dueAt: number | null): Promise<boolean>;
   /** Endpoint verification cache, per (principal, url). */
   verified(principal: string, url: string): Promise<boolean>;
@@ -159,6 +165,7 @@ const env = () => process.env.VERCEL_ENV ?? "dev";
 const k = (...parts: string[]) => `webmcp:wh:${env()}:${parts.join(":")}`;
 const urlKey = (principal: string, url: string) => crypto.createHash("sha256").update(`${principal}\n${url}`).digest("hex").slice(0, 32);
 const versionOf = (r: { version?: number } | null | undefined): number => r?.version ?? 0;
+const genOf = (r: { gen?: string } | null | undefined): string => r?.gen ?? "";
 
 interface MemoryState {
   recs: Map<string, WebhookRecord>;
@@ -187,9 +194,9 @@ const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 const memoryBackend: Backend = {
   async get(id) { const r = mem().recs.get(id); return r ? clone(r) : null; },
   async del(id) { mem().recs.delete(id); mem().due.delete(id); mem().reservations.delete(id); },
-  async delIf(id, version) {
+  async delIf(id, version, gen) {
     const r = mem().recs.get(id);
-    if (!r || versionOf(r) !== version) return false;
+    if (!r || versionOf(r) !== version || genOf(r) !== (gen ?? "")) return false;
     mem().recs.delete(id);
     mem().due.delete(id);
     return true;
@@ -236,7 +243,7 @@ const memoryBackend: Backend = {
   async commitDrain(rec, expectedVersion, dueAt) {
     const m = mem();
     const cur = m.recs.get(rec.id);
-    if (!cur || versionOf(cur) !== expectedVersion) return false;
+    if (!cur || versionOf(cur) !== expectedVersion || genOf(cur) !== genOf(rec)) return false;
     m.recs.set(rec.id, clone(rec));
     if (dueAt === null) m.due.delete(rec.id); else m.due.set(rec.id, dueAt);
     return true;
@@ -285,25 +292,37 @@ redis.call('del', KEYS[2], KEYS[3])
 return 'ok'`;
 
 // KEYS: sub, due, grants:<principal>
-// ARGV: expectedVersion, json, ttl, id, dueAt ('' = none), refreshBefore
+// ARGV: expectedVersion, json, ttl, id, dueAt ('' = none), refreshBefore, generation
 const COMMIT_DRAIN = `
 local cur = redis.call('get', KEYS[1])
 if not cur then return 0 end
-if tostring(cjson.decode(cur).version or 0) ~= ARGV[1] then return 0 end
+local d = cjson.decode(cur)
+if tostring(d.version or 0) ~= ARGV[1] or (d.gen or '') ~= ARGV[7] then return 0 end
 redis.call('set', KEYS[1], ARGV[2], 'EX', ARGV[3])
 if ARGV[5] == '' then redis.call('zrem', KEYS[2], ARGV[4]) else redis.call('zadd', KEYS[2], ARGV[5], ARGV[4]) end
 redis.call('zadd', KEYS[3], ARGV[6], ARGV[4])
 return 1`;
 
-// KEYS: sub, due, grants:<principal>   ARGV: expectedVersion, id
+// KEYS: sub, due, grants:<principal>, type set   ARGV: expectedVersion, id, generation
+// The type-index entry goes in the same step: a subscribe that recreates the key
+// afterwards finds the index as it left it, never one this removal then empties.
 const DEL_IF = `
 local cur = redis.call('get', KEYS[1])
 if not cur then return 0 end
-if tostring(cjson.decode(cur).version or 0) ~= ARGV[1] then return 0 end
+local d = cjson.decode(cur)
+if tostring(d.version or 0) ~= ARGV[1] or (d.gen or '') ~= ARGV[3] then return 0 end
 redis.call('del', KEYS[1])
 redis.call('zrem', KEYS[2], ARGV[2])
 redis.call('zrem', KEYS[3], ARGV[2])
+redis.call('srem', KEYS[4], ARGV[2])
 return 1`;
+
+// KEYS: sub, type set   ARGV: id
+// Drops an index entry whose record Redis expired, unless the key was recreated meanwhile.
+const PRUNE_TYPE = `
+if redis.call('exists', KEYS[1]) == 1 then return 1 end
+redis.call('srem', KEYS[2], ARGV[1])
+return 0`;
 
 const grantsKey = (principal: string) => k("grants", principal);
 const inflightKey = (principal: string) => k("inflight", principal);
@@ -321,19 +340,18 @@ function redisBackend(r: Redis): Backend {
       if (reserved) m.zRem(inflightKey(reserved), id);
       await m.exec();
     },
-    async delIf(id, version) {
+    async delIf(id, version, gen) {
       const s = await r.get(k("sub", id));
       const rec = s ? (JSON.parse(s) as WebhookRecord) : null;
       if (!rec) return false;
-      const done = await r.eval(DEL_IF, { keys: [k("sub", id), k("due"), grantsKey(rec.principal)], arguments: [String(version), id] });
-      if (Number(done) !== 1) return false;
-      await r.sRem(k("type", rec.name), id);
-      return true;
+      const done = await r.eval(DEL_IF, { keys: [k("sub", id), k("due"), grantsKey(rec.principal), k("type", rec.name)], arguments: [String(version), id, gen ?? ""] });
+      return Number(done) === 1;
     },
     async byType(name) {
       const ids = await r.sMembers(k("type", name));
       // Drop index entries whose record Redis already expired.
-      const alive = await Promise.all(ids.map(async (id) => ((await r.exists(k("sub", id))) ? id : (await r.sRem(k("type", name), id), null))));
+      const alive = await Promise.all(ids.map(async (id) =>
+        Number(await r.eval(PRUNE_TYPE, { keys: [k("sub", id), k("type", name)], arguments: [id] })) === 1 ? id : null));
       return alive.filter((x): x is string => x !== null);
     },
     async due(now, limit) { return r.zRangeByScore(k("due"), 0, now, { LIMIT: { offset: 0, count: limit } }); },
@@ -365,7 +383,7 @@ function redisBackend(r: Redis): Backend {
     async commitDrain(rec, expectedVersion, dueAt) {
       const out = await r.eval(COMMIT_DRAIN, {
         keys: [k("sub", rec.id), k("due"), grantsKey(rec.principal)],
-        arguments: [String(expectedVersion), JSON.stringify(rec), String(ttlSeconds(rec)), rec.id, dueAt === null ? "" : String(dueAt), String(rec.refreshBefore)],
+        arguments: [String(expectedVersion), JSON.stringify(rec), String(ttlSeconds(rec)), rec.id, dueAt === null ? "" : String(dueAt), String(rec.refreshBefore), genOf(rec)],
       });
       return Number(out) === 1;
     },
@@ -458,7 +476,7 @@ export async function upsert(input: UpsertInput, operationId: string): Promise<{
       };
     } else {
       record = {
-        id: input.id, version, principal: input.principal, name: input.name, arguments: input.arguments, url: input.url,
+        id: input.id, version, gen: crypto.randomUUID(), principal: input.principal, name: input.name, arguments: input.arguments, url: input.url,
         subscriber: input.subscriber, secret: sealed, refreshBefore: input.refreshBefore, createdAt: now,
         scanPos: input.start.pos, scanT: input.start.t, pending: [], status: { active: true, lastError: null },
       };

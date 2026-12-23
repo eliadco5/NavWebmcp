@@ -2,6 +2,7 @@
 // surface (MCP, WebMCP, HTTP) and every nested call (invoke, composites)
 // looks operations up here.
 import type { Operation } from "./types.js";
+import { invalidateDiscoveryCache } from "./modules.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyOp = Operation<any, any>;
@@ -20,15 +21,17 @@ export function getOpByName(): Map<string, AnyOp> {
 /** Call after changing `registry` in place (registerOperations() does it for you). */
 export function invalidateOpCache(): void {
   _opByName = undefined;
+  invalidateDiscoveryCache();
 }
 
 /** Adds operations to the registry. A name already registered is an error. */
 export function registerOperations(...ops: AnyOp[]): void {
+  // Validate the whole batch first, so a failure leaves the registry untouched.
   const names = new Set(registry.map((op) => op.name));
   for (const op of ops) {
     if (names.has(op.name)) throw new Error(`registerOperations: '${op.name}' is already registered`);
     names.add(op.name);
-    registry.push(op);
   }
+  registry.push(...ops);
   invalidateOpCache();
 }
