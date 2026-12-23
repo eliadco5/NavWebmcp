@@ -1,6 +1,6 @@
 {
-  "$id": "urn:navwebmcp:spec:3.8.0:error-codes",
-  "version": "3.8.0",
+  "$id": "urn:navwebmcp:spec:3.9.0:error-codes",
+  "version": "3.9.0",
   "codes": {
     "UNAUTHENTICATED": {
       "retryable": false,

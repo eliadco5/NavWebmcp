@@ -3,7 +3,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { registerMcpTools as registerPackageTools } from "@navwebmcp/server/mcp";
 // Fills the registry (lib/operations/index.ts runs registerOperations).
-import "@/lib/operations";
+import "@/lib/operations/server";
 import { flushCurrentSharedState } from "@/lib/shared-state";
 import { noteAgentSoftware } from "@/lib/management/sessions";
 // Installs the UI relay the ui_* ops reach through the ui-relay port.

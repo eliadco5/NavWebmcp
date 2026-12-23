@@ -2,7 +2,7 @@ import { z } from "zod";
 import { roles } from "../roles.js";
 import { defineOperation } from "../types.js";
 import { ok } from "../result.js";
-import { accessOf, principalRefusal, scopeRefusal } from "../scope.js";
+import { accessOf, hiddenFrom, principalRefusal, scopeRefusal } from "../scope.js";
 import { addLoaded, getLoaded } from "../loaded-tools.js";
 import { getOpByName } from "../dispatch.js";
 import { ShortText } from "../schemas.js";
@@ -34,7 +34,8 @@ export const loadToolsOperation = () => defineOperation({
     const toLoad: string[] = [];
     for (const name of names) {
       const op = getOpByName().get(name);
-      if (!op) { results.push({ name, status: "UNKNOWN_TOOL", message: `No operation named '${name}'.` }); continue; }
+      // 3.9.0: an internal op this caller can't reach is a missing name.
+      if (!op || hiddenFrom(accessOf(ctx), op)) { results.push({ name, status: "UNKNOWN_TOOL", message: `No operation named '${name}'.` }); continue; }
       if (op.alwaysOn) { results.push({ name, status: "NO_OP", message: "Already always-on." }); continue; }
       const denied = principalRefusal(accessOf({ ...ctx, scope: undefined }), op);
       if (denied) { results.push({ name, status: "FORBIDDEN", message: denied }); continue; }

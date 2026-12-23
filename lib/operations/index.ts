@@ -118,6 +118,8 @@ registerOperations(
   listUserSessions, listAgentClients, revokeAgentClient, revokeSession,
   getCreditLedgers, setClientCreditPolicy, listWebhookSubscriptions,
 );
+// Internal operations (3.9.0) are registered by ./server.ts, on the server
+// only: this module is bundled into the browser.
 
 export { registry };
 export type { Operation } from "@navwebmcp/server";

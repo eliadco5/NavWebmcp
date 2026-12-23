@@ -35,6 +35,16 @@ export interface Principal {
   idp?: IdpIdentity;
 }
 
+/** Another service calling (3.9.0), as its verified service token names it:
+ *  its id, and the operations it may call by name. Nothing else: no role,
+ *  grants or token scope apply to it. */
+export interface ServiceIdentity {
+  id: string;
+  operations: readonly string[];
+  /** Most top-level calls per clock hour (the host sets it); none when absent. */
+  maxCallsPerHour?: number;
+}
+
 /** The IdP part of an Actor (2.11.0): who the person is at the IdP and the
  *  grants and denies in force, so the audit trail ties each action to them. */
 export function idpOf(principal: Principal | undefined): Pick<Actor, "idp"> {

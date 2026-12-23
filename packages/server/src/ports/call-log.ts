@@ -13,6 +13,12 @@ export interface CallRecord {
   meta: CallMeta;
   errorCode?: string;
   durationMs?: number;
+  /** 3.9.0: the operation is internal; a feed shown to people other than
+   *  admins must not name it. */
+  internal?: true;
+  /** 3.9.0: the operation is a write (so a feed can say "something changed"
+   *  without naming it). */
+  write?: true;
 }
 
 export type CallLog = (c: CallRecord) => void;

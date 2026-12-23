@@ -17,7 +17,7 @@ import { getUserById } from "@/lib/auth";
 import { getEnd } from "@/lib/management/sessions";
 import { withSharedState } from "@/lib/shared-state";
 // The same installers as every surface that runs operations (app/api/call).
-import "@/lib/operations";
+import "@/lib/operations/server";
 import "@/lib/ui-relay/store";
 import "@/lib/audit";
 import "@/lib/telemetry";

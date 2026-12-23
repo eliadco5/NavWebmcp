@@ -3,7 +3,7 @@ import { defineOperation } from "../types.js";
 import { ok } from "../result.js";
 import { getOpByName } from "../dispatch.js";
 import { suggestOpNames } from "../execute.js";
-import { accessOf, principalRefusal, scopeOf, scopeRefusal, type Access } from "../scope.js";
+import { accessOf, hiddenFrom, principalRefusal, scopeOf, scopeRefusal, type Access } from "../scope.js";
 import { inputObject, outputObject, toJsonSchema } from "../schema.js";
 import { ShortText, DescribedToolSchema } from "../schemas.js";
 import { creditCost } from "../credits-cost.js";
@@ -33,7 +33,8 @@ function bare(schema: Record<string, unknown>): Record<string, unknown> {
  *  output schema and the example say what it will actually receive. */
 function describeOne(name: string, access: Access, examples?: Record<string, Example>, wrap = false): z.infer<ReturnType<typeof DescribedToolSchema>> {
   const op = getOpByName().get(name);
-  if (!op) {
+  // 3.9.0: an internal op this caller can't reach is described as a missing name.
+  if (!op || hiddenFrom(access, op)) {
     const suggestions = suggestOpNames(name, access);
     return { name, error: "UNKNOWN_TOOL", message: `No operation named '${name}'.`, ...(suggestions.length > 0 ? { suggestions } : {}) };
   }

@@ -35,6 +35,7 @@ Each check names the spec rule it tests (Appendix B of the spec). A broken MUST 
 | `--gather-op <name>` `--gather-args <json>` | An operation that asks for missing input (≥ 3.3.0; `describe_tool` lists `asks`). The first field it asks for is left out of the arguments, and the answer must be `INPUT_REQUIRED` with a valid `input`. Nothing runs |
 | `--offer-op <name>` `--offer-args <json>` | An operation that offers optional fields (≥ 3.7.0; `describe_tool` lists `offers`), with every other argument it needs. The offered fields are left out, and the answer must be `INPUT_REQUIRED` with `input.offer` and `offersShown: true` in `known`. Nothing runs |
 | `--secure-op <name>` `--secure-args <json>` | An operation with a secure asked field, a payment, say (≥ 3.8.0). The field must be published as a ref only; left out, the answer must be `INPUT_REQUIRED` asking for it by URL with a `ref`; a card number in its place must be `SECURE_INPUT_INVALID` without the number in the answer; the ref before anyone used the page must be `SECURE_INPUT_PENDING`. Nothing runs |
+| `--internal-op <name>` | An internal operation (≥ 3.9.0) the token must not reach, `getStoreStats` on the demo. It must be absent from `tools/list`, `getCapabilities` and `search`, and `describe_tool`, `load_tools` and `invoke` (single and batch) must answer `UNKNOWN_TOOL` with the same message as a name that doesn't exist, never suggesting it. Nothing runs |
 | `--json` | Print `{ url, summary, results }` as JSON |
 
 ## As a library

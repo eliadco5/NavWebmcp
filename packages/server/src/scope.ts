@@ -48,19 +48,41 @@ export const TOKEN_TTL_S = { min: 15 * 60, max: 8 * 60 * 60 } as const;
  *  by a token scope (2.10.0). Every discovery helper accepts either. */
 export type Access =
   | Role
-  | { role: Role; scope?: TokenScope; grants?: readonly string[]; denies?: readonly string[] };
+  | {
+      role: Role;
+      scope?: TokenScope;
+      grants?: readonly string[];
+      denies?: readonly string[];
+      /** Another service (3.9.0): it reaches exactly the operations listed. */
+      service?: { id: string; operations: readonly string[] };
+    };
 
 /** The Access of an operation context: its role, its principal's grants and
- *  denies, and its token scope. A plain role when there are none. */
+ *  denies, its token scope, and the calling service (3.9.0). A plain role
+ *  when there are none. */
 export function accessOf(ctx: {
   role: Role;
   scope?: TokenScope;
   principal?: { grants?: readonly string[]; denies?: readonly string[] };
+  service?: { id: string; operations: readonly string[] };
 }): Access {
   const grants = ctx.principal?.grants?.length ? ctx.principal.grants : undefined;
   const denies = ctx.principal?.denies?.length ? ctx.principal.denies : undefined;
+  if (ctx.service) return { role: ctx.role, service: ctx.service };
   if (!ctx.scope && !grants && !denies) return ctx.role;
   return { role: ctx.role, ...(ctx.scope && { scope: ctx.scope }), ...(grants && { grants }), ...(denies && { denies }) };
+}
+
+function serviceOf(access: Access): { id: string; operations: readonly string[] } | undefined {
+  return typeof access === "string" ? undefined : access.service;
+}
+
+/** True when `op` is internal (3.9.0) and `access` isn't a service that lists
+ *  it: for that caller the op doesn't exist (never listed, hashed, suggested
+ *  or described; a call to it is UNKNOWN_TOOL). */
+export function hiddenFrom(access: Access, op: AnyOp): boolean {
+  if (op.visibility !== "internal") return false;
+  return !(serviceOf(access)?.operations.includes(op.name) ?? false);
 }
 
 export function roleOf(access: Access): Role {
@@ -112,6 +134,11 @@ export function scopeRefusal(scope: TokenScope | undefined, op: AnyOp): ScopeRef
  *  the role doesn't have. The always-on tools can't be denied: they are how an
  *  agent finds out what it may do. */
 export function principalRefusal(access: Access, op: AnyOp): string | null {
+  // 3.9.0: a service's reach is its list alone (plus the always-on tools it
+  // discovers with); no role, grant or deny applies to it. Visibility is a
+  // separate check (hiddenFrom), so this keeps its 3.8 meaning for everyone else.
+  const service = serviceOf(access);
+  if (service) return serviceRefusal(service, op, service.operations.includes(op.name));
   const role = roleOf(access);
   if (typeof access !== "string" && !op.alwaysOn && access.denies?.includes(op.name)) {
     return `'${op.name}' is not permitted for this user (denied by the organisation's access policy).`;
@@ -121,9 +148,25 @@ export function principalRefusal(access: Access, op: AnyOp): string | null {
   return `Role '${role}' is not permitted to call '${op.name}'.`;
 }
 
-/** May `access` see and call `op`: its principal, then its token scope. */
+/** True when only a person can complete `op` (3.9.0): it needs their
+ *  approval (requiresConfirmation, approval "site" included) or a secure
+ *  field they fill in on the site (a payment). No service may call it. */
+export function needsPerson(op: AnyOp): boolean {
+  if (op.requiresConfirmation) return true;
+  return Object.values(op.askInfo?.fields ?? {}).some((f) => (f as { spec?: { secure?: boolean } }).spec?.secure === true);
+}
+
+/** Why a service may not call `op`, or null when it may. `listed`: its token
+ *  lists the op, or the composite running it declares it in `uses`. */
+export function serviceRefusal(service: { id: string }, op: AnyOp, listed: boolean): string | null {
+  if (op.alwaysOn) return null;
+  if (needsPerson(op)) return `'${op.name}' needs a person's approval; a service can't call it.`;
+  return listed ? null : `Service '${service.id}' is not permitted to call '${op.name}'.`;
+}
+
+/** May `access` see and call `op`: its visibility, its principal, then its token scope. */
 export function canAccess(access: Access, op: AnyOp): boolean {
-  return !principalRefusal(access, op) && !scopeRefusal(scopeOf(access), op);
+  return !hiddenFrom(access, op) && !principalRefusal(access, op) && !scopeRefusal(scopeOf(access), op);
 }
 
 /** True when `access` may use at least one operation under one of `modules`
@@ -172,7 +215,7 @@ export function checkScope(
 ): { path: string; message: string }[] {
   const problems: { path: string; message: string }[] = [];
   const role = roleOf(who);
-  const allowed = (op: AnyOp) => !principalRefusal(typeof who === "string" ? who : { ...who, scope: undefined }, op);
+  const allowed = (op: AnyOp) => !hiddenFrom(who, op) && !principalRefusal(typeof who === "string" ? who : { ...who, scope: undefined }, op);
   scope.modules?.forEach((p, i) => {
     const base = p.endsWith(".*") ? p.slice(0, -2) : p;
     if (!modulePaths.includes(base)) problems.push({ path: `scope.modules.${i}`, message: `No module '${base}'.` });
@@ -181,7 +224,8 @@ export function checkScope(
     }
   });
   scope.operations?.forEach((name, i) => {
-    const op = ops.find((o) => o.name === name);
+    // An internal op (3.9.0) is no more nameable in an agent token's scope than one that doesn't exist.
+    const op = ops.find((o) => o.name === name && o.visibility !== "internal");
     if (!op) problems.push({ path: `scope.operations.${i}`, message: `No operation '${name}'.` });
     else if (!allowed(op)) problems.push({ path: `scope.operations.${i}`, message: `Role '${role}' cannot call '${name}'.` });
   });

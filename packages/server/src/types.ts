@@ -7,15 +7,23 @@ import {
 } from "./ports/confirmation.js";
 import { installList, type ListInfo, type ListSpec } from "./paging.js";
 import type { TokenScope } from "./scope.js";
-import type { IdpIdentity, Principal } from "./access.js";
+import type { IdpIdentity, Principal, ServiceIdentity } from "./access.js";
 import { REASON_FIELD, ReasonSchema, markReasonInjected } from "./reason.js";
 import { installAsks, installOffers, type AskInfo, type AsksSpec, type OfferInfo, type OffersSpec } from "./asks.js";
 
 export type { Role };
 export type Permission = "read" | "write";
 
-/** Which surface a call arrived through. */
-export type Channel = "ui" | "webmcp" | "mcp" | "internal";
+/** Which surface a call arrived through. "internal" is an in-process context
+ *  nobody labelled (tests, scripts, scheduled jobs); "service" (3.9.0) is
+ *  another service calling over the host's service-to-service route. */
+export type Channel = "ui" | "webmcp" | "mcp" | "internal" | "service";
+
+/** Who may reach an operation (3.9.0). "public" (the default): every surface
+ *  that the caller's role allows. "internal": only another service, with a
+ *  service identity that lists it, or a composite running it for its caller;
+ *  never listed, hashed or callable on the public surfaces. */
+export type Visibility = "public" | "internal";
 
 /** Who is acting: a person clicking in the UI, an AI agent acting on a
  *  person's behalf, or the platform itself (seed data, scheduled jobs). */
@@ -47,6 +55,8 @@ export interface Actor {
    *  and the groups and per-operation grants and denies in force for this call,
    *  so the audit trail ties every action to the organisation's identity. */
   idp?: IdpIdentity & { grants?: string[]; denies?: string[] };
+  /** For another service calling (3.9.0): which one. Its actor is "system". */
+  service?: { id: string };
 }
 
 export interface CallMeta {
@@ -86,6 +96,9 @@ export interface CallMeta {
    *  nested under it is still the caller's own, so it may get an offer round
    *  (3.7.0); one nested under a composite isn't. Set by execute(); per call. */
   dispatches?: boolean;
+  /** 3.9.0: the internal operations this call's operation declares in
+   *  `uses`, which calls nested under it may reach. Set by execute(); per call. */
+  uses?: readonly string[];
   /** The user's answer to an MCP elicitation for this request, and the
    *  confirmation tokens it was about. Set by the MCP adapter; inherited by
    *  nested calls, and each token still only matches the one call it was
@@ -123,6 +136,11 @@ export interface OperationContext {
    *  on top of `role`, and the IdP identity in idp mode. Absent for the
    *  built-in users, whose access is the role alone. Inherited by nested calls. */
   principal?: Principal;
+  /** Another service calling (3.9.0), from a verified service token: it may
+   *  call exactly the operations its identity lists (internal or public), and
+   *  its calls aren't metered. Set only by the host's service route. Inherited
+   *  by nested calls. */
+  service?: ServiceIdentity;
   /** Filled by execute() when the caller didn't supply one (tests, scripts). */
   actor?: Actor;
   meta?: CallMeta;
@@ -160,6 +178,13 @@ export interface Operation<
   module?: string;                // dot-path of owning leaf module (e.g. "reservation.booking")
   parallelSafe?: boolean;         // defaults: read=true, write=false
   alwaysOn?: boolean;             // always registered regardless of loaded-tools selection
+  /** Who may reach it (3.9.0). Default "public". An "internal" op is for other
+   *  services and for composites: see Visibility. */
+  visibility?: Visibility;
+  /** The internal operations this one calls through makeDispatch (3.9.0).
+   *  Only these are reachable from its handler; any other internal op answers
+   *  UNKNOWN_TOOL there, as it does to its caller. Not for dispatchesOps ops. */
+  uses?: string[];
   /** In the in-page (WebMCP) surface, served by the page's own components
    *  instead of the server. `handler` is the server implementation, used by
    *  MCP clients through the UI relay. */
@@ -221,6 +246,19 @@ export function defineOperation<
   TShape extends z.ZodRawShape,
   TOutShape extends z.ZodRawShape,
 >(op: Operation<TShape, TOutShape>): Operation<TShape, TOutShape> {
+  // 3.9.0: an internal op has nobody on the other end to ask, confirm with or
+  // show a page to, and the always-on and in-page tools are public by nature.
+  if (op.visibility === "internal") {
+    const userFacing = (["alwaysOn", "runsInPage", "requiresConfirmation", "asks", "offers"] as const).filter((k) => op[k]);
+    if (userFacing.length > 0) {
+      throw new Error(`defineOperation: '${op.name}' is internal, so it can't use ${userFacing.join(", ")}`);
+    }
+  }
+  // An op that dispatches by a name its caller gives calls for that caller,
+  // so it reaches only what the caller may: `uses` would widen that.
+  if (op.uses?.length && op.dispatchesOps) {
+    throw new Error(`defineOperation: '${op.name}' dispatches for its caller (dispatchesOps), so it can't declare uses`);
+  }
   // Idempotency keys (2.1.0) are injected here, once, rather than added to every
   // write op's schema by hand: the field is published wherever the input schema
   // is (MCP, describe_tool, getCapabilities' hash, WebMCP) and the strict-input

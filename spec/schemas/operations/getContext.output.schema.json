@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "urn:navwebmcp:spec:3.8.0:operations/getContext.output",
+  "$id": "urn:navwebmcp:spec:3.9.0:operations/getContext.output",
   "title": "getContext output (the success data)",
   "type": "object",
   "properties": {
@@ -43,8 +43,21 @@
     },
     "role": {
       "type": "string",
-      "description": "The caller's role; it decides which operations are visible",
+      "description": "The caller's role; it decides which operations are visible (for a service, its token's list does)",
       "minLength": 1
+    },
+    "service": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "description": "Present when the caller is another service (3.9.0)"
     },
     "now": {
       "type": "string",

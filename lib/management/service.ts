@@ -38,7 +38,7 @@ async function revoke(
 export const managementService: ManagementPort = {
   queryAudit: (q) => queryAudit(q),
   verifyAudit: () => verifyAuditChain(),
-  usageSummary: (q) => getUsageSummary(q),
+  usageSummary: (q, exclude) => getUsageSummary(q, Date.now(), exclude),
   listSessions: (f) => listSessions(f),
   listClients: (f) => listClients(f),
   async revokeSession(sid, by, info) {
