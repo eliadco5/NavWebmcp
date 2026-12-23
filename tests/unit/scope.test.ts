@@ -127,7 +127,7 @@ describe('execute() enforces every scope dimension after RBAC', () => {
     // book is in reservation.booking; createReservation, which it calls, too.
     // A token for book alone can't reach createReservation through it.
     const bookOnly = scoped(customerCtx, { operations: ['book'] })
-    const r = await execute('book', { date: DATE, time: '18:00', partySize: 2, name: 'Nested' }, bookOnly)
+    const r = await execute('book', { date: DATE, time: '18:00', partySize: 2, name: 'Nested', offersShown: true }, bookOnly)
     expect(JSON.stringify(r)).toMatch(/scope doesn't include '(searchAvailability|createReservation)'/)
   })
 
@@ -212,7 +212,7 @@ describe('events obey the scope', () => {
     const { listEventTypes, checkSubscription, pollEvents } = await import('@/lib/events/poll')
     const tasksOnly = { role: 'support' as const, scope: { modules: ['tasks'] } }
     expect(listEventTypes(tasksOnly).map((e) => e.name)).toEqual(['task.assigned'])
-    expect(listEventTypes({ role: 'support', scope: { permissions: ['read'] } })).toHaveLength(4)
+    expect(listEventTypes({ role: 'support', scope: { permissions: ['read'] } })).toHaveLength(5)
     const viewer = { userId: 'u_carol', clientId: 'c_t', ...tasksOnly }
     expect(() => checkSubscription('reservation.created', {}, viewer)).toThrow(/scope/)
     // A cursor opened before the scope changed (a new token on the same client)

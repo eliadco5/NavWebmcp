@@ -13,6 +13,14 @@ interface Props {
   action?: (r: Reservation) => ReactNode;
 }
 
+/** A reservation's comment (3.7.0) as text: MCP results wrap free text as
+ *  { untrusted }, the site's own calls get the string. React escapes it. */
+export function commentText(c: unknown): string | undefined {
+  if (typeof c === "string") return c || undefined;
+  if (c && typeof c === "object" && typeof (c as { untrusted?: unknown }).untrusted === "string") return (c as { untrusted: string }).untrusted || undefined;
+  return undefined;
+}
+
 // Shared with the MCP Apps reservations view (lib/apps/views/reservations.tsx):
 // colours come from app/base.css's tokens, so it follows the chat's theme there.
 export function ReservationList({ reservations, onCancel, cancelling, action }: Props) {
@@ -35,6 +43,11 @@ export function ReservationList({ reservations, onCancel, cancelling, action }: 
               #{r.id}
             </span>
             <ProvenanceBadge p={r.createdBy} />
+            {commentText(r.comment) && (
+              <div className="muted" {...bugSource("listReservations", "reservations[].comment", r.id)} style={{ fontSize: 12, marginTop: 2, fontStyle: "italic" }}>
+                “{commentText(r.comment)}”
+              </div>
+            )}
           </div>
           {action ? action(r) : onCancel && (
             <button

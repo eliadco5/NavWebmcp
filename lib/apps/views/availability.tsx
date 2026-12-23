@@ -8,13 +8,14 @@ import { ErrorNote, FullscreenButton, Header, SiteLink, Skeleton, formatDate, mo
 
 type In = { date?: string; partySize?: number; time?: string };
 type Out = { slots?: Slot[]; message?: string };
-type Booked = { id: string; date: string; time: string; partySize: number; name: string; status: string };
+type Booked = { id: string; date: string; time: string; partySize: number; name: string; status: string; comment?: string };
 
 
 function AvailabilityView() {
   const view = useView<In, Out>("availability");
   const [picked, setPicked] = useState<Slot>();
   const [name, setName] = useState("");
+  const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ code: string; message: string }>();
   const [booked, setBooked] = useState<Booked>();
@@ -50,6 +51,7 @@ function AvailabilityView() {
             <dt>Name</dt><dd>{booked.name}</dd>
             <dt>When</dt><dd>{formatDate(booked.date)} at {booked.time}</dd>
             <dt>Party</dt><dd>{booked.partySize}</dd>
+            {booked.comment && <><dt>Comment</dt><dd>{booked.comment}</dd></>}
             <dt>Reference</dt><dd><code>{booked.id}</code></dd>
           </dl>
           <div className="inline">
@@ -71,6 +73,8 @@ function AvailabilityView() {
     key.current ??= `view-${picked.id}-${Math.random().toString(36).slice(2, 10)}`;
     const r = await view.call<{ reservation: Booked }>("book", {
       date: picked.date, time: picked.time, partySize: args.partySize ?? picked.capacity, name: name.trim(), idempotencyKey: key.current,
+      // 3.7.0: the user sees the comment box here, so no offer round.
+      ...(comment.trim() && { comment: comment.trim() }), offersShown: true,
     });
     setBusy(false);
     if (!r.success) { setError(r.error); return; }
@@ -89,6 +93,10 @@ function AvailabilityView() {
           <label className="stack" style={{ gap: 4 }}>
             <span className="muted">Name for the booking</span>
             <input id="guest-name" value={name} maxLength={100} autoComplete="name" onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label className="stack" style={{ gap: 4 }}>
+            <span className="muted">Comment for the restaurant (optional)</span>
+            <textarea id="guest-comment" value={comment} maxLength={500} rows={2} placeholder="An occasion, an allergy, a seating wish" onChange={(e) => setComment(e.target.value)} />
           </label>
           <div className="inline">
             <button type="button" className="btn-primary" disabled={busy || !name.trim()} onClick={() => void book()}>{busy ? "Booking…" : "Confirm booking"}</button>

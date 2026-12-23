@@ -109,7 +109,7 @@ const dExplore = (await c.callTool({ name: "describe_tool", arguments: { name: "
 check("describe_tool still returns an always-on tool's outputSchema", dExplore?.outputSchema?.type === "object", dExplore?.outputSchema);
 
 console.log("confirmation gate");
-const book = await c.callTool({ name: "invoke", arguments: { name: "book", args: { date, time: av.structuredContent.slots.find((s) => s.available)?.time ?? "18:00", partySize: 2, name: "E2E" } } });
+const book = await c.callTool({ name: "invoke", arguments: { name: "book", args: { date, time: av.structuredContent.slots.find((s) => s.available)?.time ?? "18:00", partySize: 2, name: "E2E", offersShown: true } } });
 check("book composite succeeds and validates", !book.isError && book.structuredContent?.validated === true, book.structuredContent ?? text(book));
 const resId = book.structuredContent?.reservation?.id;
 const noConfirm = await c.callTool({ name: "invoke", arguments: { name: "cancelReservation", args: { reservationId: resId, confirm: false } } });
@@ -127,7 +127,7 @@ check("getCapabilities: idempotent on writes only", capBook?.idempotent === true
 const dBook = (await c.callTool({ name: "describe_tool", arguments: { name: "book" } })).structuredContent;
 check("describe_tool: idempotent + optional idempotencyKey in the input schema", dBook.idempotent === true && "idempotencyKey" in dBook.inputSchema.properties && !(dBook.inputSchema.required ?? []).includes("idempotencyKey"), dBook);
 const slot2 = av.structuredContent.slots.filter((s) => s.available).at(-1);
-const keyed = { date, time: slot2?.time ?? "20:00", partySize: 2, name: `E2E idem ${run}`, idempotencyKey: `e2e-${run}` };
+const keyed = { date, time: slot2?.time ?? "20:00", partySize: 2, name: `E2E idem ${run}`, idempotencyKey: `e2e-${run}`, offersShown: true };
 const k1 = await c.callTool({ name: "invoke", arguments: { name: "book", args: keyed } });
 const k2 = await c.callTool({ name: "invoke", arguments: { name: "book", args: keyed } });
 check("keyed book succeeds", !k1.isError && k1.structuredContent?.reservation?.id, k1.structuredContent ?? text(k1));
@@ -466,7 +466,7 @@ console.log("2.10.0: scoped agent tokens, RATE_LIMITED, reason");
   const why = `e2e reason ${Date.now().toString(36)}`;
   const ca = await mcp(alice.token);
   const open = (await ca.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: rDate, partySize: 2 } } })).structuredContent?.slots?.find((x) => x.available);
-  const bk = await ca.callTool({ name: "invoke", arguments: { name: "book", args: { date: rDate, time: open?.time ?? "18:00", partySize: 2, name: "E2E reason", reason: why } } });
+  const bk = await ca.callTool({ name: "invoke", arguments: { name: "book", args: { date: rDate, time: open?.time ?? "18:00", partySize: 2, name: "E2E reason", reason: why, offersShown: true } } });
   const trail = await (await fetch(`${BASE}/api/admin/audit?action=createReservation&limit=20`, { headers: { Cookie: bob.cookie } })).json();
   check("a write's reason (via a composite) is in the audit trail", !bk.isError && (trail.data?.events ?? []).some((e) => e.reason === why), { bk: bk.isError ? text(bk) : "ok", n: trail.data?.events?.length });
 }
@@ -610,7 +610,7 @@ console.log("2.8.0: ranked search and describe_tool guides");
   const dx = await call(cb, "describe_tool", { name: ["book", "issueRefund"], examples: true });
   check("describe_tool({ examples: true }) adds one example per operation", dx.tools?.every((t) => t.examples?.length === 1 && typeof t.examples[0].input === "object"), dx.tools?.map((t) => t.examples?.length));
   const ex = dx.tools?.find((t) => t.name === "book")?.examples?.[0]?.input;
-  const exRun = await call(cb, "invoke", { name: "book", args: { ...ex, date, time: free.at(-2) ?? "21:00", name: `E2E example ${run}` } });
+  const exRun = await call(cb, "invoke", { name: "book", args: { ...ex, date, time: free.at(-2) ?? "21:00", name: `E2E example ${run}`, offersShown: true } });
   check("an example's input is a call the server accepts", exRun.reservation?.id !== undefined || exRun.code === "NO_AVAILABILITY", exRun);
   await Promise.all([cb.close(), ca.close()]);
 }
@@ -719,9 +719,10 @@ console.log("2.14.0: the conformance kit against this server (spec/SPEC.md)");
     "--write-op", "createReservation", "--write-args", JSON.stringify({ slotId: slot?.id, name: "Conformance", partySize: 2 }), "--allow-write",
     "--list-op", "listAllReservations", "--list-args", "{}",
     "--gather-op", "book", "--gather-args", JSON.stringify({ date: far, partySize: 2, name: "Conformance" }),
+    "--offer-op", "book", "--offer-args", JSON.stringify({ date: far, time: "12:00", partySize: 2, name: "Conformance offer" }),
     "--site-op", "issueRefund", "--site-args", JSON.stringify({ paymentId: "pay_001", reason: "Conformance check", amount: 1 }),
-    "--push-event", "reservation.created", "--push-op", "book", "--push-op-args", JSON.stringify({ date: far, time: "14:00", partySize: 2, name: "Conformance push" }),
-    ...(process.env.E2E_WEBHOOKS === "1" ? ["--webhook-event", "reservation.created", "--webhook-op", "book", "--webhook-op-args", JSON.stringify({ date: far, time: "20:00", partySize: 2, name: "Conformance hook" }), "--webhook-port", "4101"] : [])], { ...process.env, NAVWEBMCP_TOKEN: bob.token });
+    "--push-event", "reservation.created", "--push-op", "book", "--push-op-args", JSON.stringify({ date: far, time: "14:00", partySize: 2, name: "Conformance push", offersShown: true }),
+    ...(process.env.E2E_WEBHOOKS === "1" ? ["--webhook-event", "reservation.created", "--webhook-op", "book", "--webhook-op-args", JSON.stringify({ date: far, time: "20:00", partySize: 2, name: "Conformance hook", offersShown: true }), "--webhook-port", "4101"] : [])], { ...process.env, NAVWEBMCP_TOKEN: bob.token });
   let report = null;
   try { report = JSON.parse(kit.stdout); } catch { /* reported below */ }
   check("the kit ran and exited 0", kit.status === 0 && report !== null, { status: kit.status, stderr: kit.stderr?.slice(0, 300) });
@@ -767,7 +768,7 @@ console.log("3.1.0: MCP Apps (io.modelcontextprotocol/ui)");
   const host2 = await appsClient(alice.token);
   const slots = (await host2.callTool({ name: "searchAvailability", arguments: { date: "2026-12-22", partySize: 2 } })).structuredContent.slots;
   const slot = slots.find((s) => s.available);
-  const booked = (await host2.callTool({ name: "book", arguments: { date: slot.date, time: slot.time, partySize: 2, name: "E2E review" } })).structuredContent.reservation;
+  const booked = (await host2.callTool({ name: "book", arguments: { date: slot.date, time: slot.time, partySize: 2, name: "E2E review", offersShown: true } })).structuredContent.reservation;
   const review = await host2.callTool({ name: "review_action", arguments: { name: "cancelReservation", args: { reservationId: booked.id } } });
   const reviewToken = review._meta?.["io.navwebmcp/confirmationToken"];
   check("review_action: a preview, nothing run, the token only in _meta", !review.isError && /Cancel reservation/.test(review.structuredContent?.preview?.summary) && typeof reviewToken === "string" && !review.content[0].text.includes(reviewToken), review.structuredContent ?? review.content);
@@ -791,6 +792,7 @@ console.log("3.3.0: the server asks for what's missing");
   check("describe_tool lists what book asks for", JSON.stringify(d1.asks) === JSON.stringify(["date", "partySize", "name", "time"]) && !(d1.inputSchema.required ?? []).includes("date"), d1.asks);
   const r1 = text(await a.callTool({ name: "invoke", arguments: { name: "book", args: {} } }));
   check("book({}) → INPUT_REQUIRED: date, party size and name now, time later", r1.code === "INPUT_REQUIRED" && r1.input.ask.map((q) => q.field).join() === "date,partySize,name" && r1.input.later.join() === "time", r1);
+  check("3.7.0: ...and the comment offered in the same round", r1.input.offer?.map((q) => q.field).join() === "comment" && r1.input.known.offersShown === true, r1.input);
   const r2 = text(await a.callTool({ name: "invoke", arguments: { name: "book", args: { date, partySize: 2, name: "E2E asks" } } }));
   const times = r2.input?.ask?.[0]?.options ?? [];
   check("...with them, the free times as choices", r2.code === "INPUT_REQUIRED" && r2.input.ask[0].field === "time" && times.length > 0, r2);
@@ -812,12 +814,41 @@ console.log("3.3.0: the server asks for what's missing");
   await e.connect(t);
   const r4 = await e.callTool({ name: "invoke", arguments: { name: "book", args: {} } });
   if (ERA === "modern") {
-    check("with elicitation: two forms (details, then the times), then booked", forms.length === 2 && forms[1].join() === "time" && !r4.isError && r4.structuredContent?.reservation?.name === "E2E form", { forms, r: r4.structuredContent ?? r4.content });
+    check("with elicitation: two forms (details and the optional comment, then the times), then booked", forms.length === 2 && forms[0].includes("comment") && forms[1].join() === "time" && !r4.isError && r4.structuredContent?.reservation?.name === "E2E form", { forms, r: r4.structuredContent ?? r4.content });
   } else {
     // The 2025 handshake has no stateless elicitation (as for confirmation, above): the agent is asked instead.
     check("legacy era: no form; INPUT_REQUIRED for the agent instead", forms.length === 0 && r4.isError && text(r4).code === "INPUT_REQUIRED", { forms, r: r4.content });
   }
   await e.close();
+}
+
+console.log("3.7.0: offers (book's comment)");
+{
+  const a = await mcp(alice.token);
+  const today = text(await a.callTool({ name: "getContext", arguments: {} })).today;
+  let slot;
+  for (let i = 1; i < 14 && !slot; i++) {
+    const d = new Date(`${today}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + i);
+    const iso = d.toISOString().slice(0, 10);
+    const s = await a.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: iso, partySize: 2 } } });
+    const open = s.structuredContent?.slots?.filter((x) => x.available) ?? [];
+    if (open.length >= 3) slot = { date: iso, times: open.map((x) => x.time) };
+  }
+  const full = { date: slot.date, time: slot.times[0], partySize: 2, name: "E2E offer" };
+  const d = text(await a.callTool({ name: "describe_tool", arguments: { name: "book" } }));
+  check("describe_tool lists book's offers", JSON.stringify(d.offers) === '["comment"]' && d.inputSchema.properties.offersShown?.type === "boolean", d.offers);
+  const o = text(await a.callTool({ name: "invoke", arguments: { name: "book", args: full } }));
+  check("a complete agent call → INPUT_REQUIRED with only the comment offered, nothing booked", o.code === "INPUT_REQUIRED" && o.input.ask.length === 0 && o.input.offer?.[0]?.field === "comment" && o.input.known.offersShown === true, o);
+  const withComment = await a.callTool({ name: "invoke", arguments: { name: "book", args: { ...o.input.known, comment: "E2E birthday" } } });
+  check("...re-called with known and a comment: booked with it, wrapped as untrusted", !withComment.isError && withComment.structuredContent?.reservation?.comment?.untrusted === "E2E birthday", withComment.structuredContent ?? withComment.content);
+  const skipped = await a.callTool({ name: "invoke", arguments: { name: "book", args: { ...full, time: slot.times[1], offersShown: true } } });
+  check("...with offersShown and no comment: booked without one", !skipped.isError && skipped.structuredContent?.reservation?.comment === undefined, skipped.structuredContent ?? skipped.content);
+  // What is still open now, for the booking from the form.
+  const left = (await a.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: slot.date, partySize: 2 } } })).structuredContent?.slots?.filter((x) => x.available) ?? [];
+  await a.close();
+  // A person on the site's own form is never stopped.
+  const ui = await fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: alice.cookie, "x-navwebmcp-channel": "ui" }, body: JSON.stringify({ name: "book", params: { ...full, time: left[0]?.time, name: "E2E offer UI", comment: "From the form" } }) }).then((r) => r.json());
+  check("/api/call from the UI: booked at once, comment stored as a string", ui.success === true && ui.data?.reservation?.comment === "From the form", ui);
 }
 
 console.log("3.5.0: events by push (events/stream)");
@@ -841,7 +872,7 @@ console.log("3.5.0: events by push (events/stream)");
       const d = new Date(today + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + i);
       const iso = d.toISOString().slice(0, 10);
       for (const sl of (await pc.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: iso, partySize: 2 } } })).structuredContent?.slots ?? []) {
-        const b = await pc.callTool({ name: "invoke", arguments: { name: "book", args: { date: iso, time: sl.time, partySize: 2, name } } });
+        const b = await pc.callTool({ name: "invoke", arguments: { name: "book", args: { date: iso, time: sl.time, partySize: 2, name, offersShown: true } } });
         if (!b.isError) return b.structuredContent.reservation;
       }
     }
@@ -991,7 +1022,7 @@ console.log("3.6.0: elicitation in both modes (Are you sure? forms, approval on 
         const d = new Date(today + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + i);
         const iso = d.toISOString().slice(0, 10);
         for (const sl of (await pc.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: iso, partySize: 2 } } })).structuredContent?.slots ?? []) {
-          const b = await pc.callTool({ name: "invoke", arguments: { name: "book", args: { date: iso, time: sl.time, partySize: 2, name: "E2E approve" } } });
+          const b = await pc.callTool({ name: "invoke", arguments: { name: "book", args: { date: iso, time: sl.time, partySize: 2, name: "E2E approve", offersShown: true } } });
           if (!b.isError) return b.structuredContent.reservation.id;
         }
       }
@@ -1052,7 +1083,7 @@ if (process.env.E2E_WEBHOOKS === "1") {
     const iso = d.toISOString().slice(0, 10);
     const sl = (await w.callTool({ name: "invoke", arguments: { name: "searchAvailability", args: { date: iso, partySize: 2 } } })).structuredContent?.slots?.[0];
     if (!sl) continue;
-    const b = await w.callTool({ name: "invoke", arguments: { name: "book", args: { date: iso, time: sl.time, partySize: 2, name: "E2E webhook" } } });
+    const b = await w.callTool({ name: "invoke", arguments: { name: "book", args: { date: iso, time: sl.time, partySize: 2, name: "E2E webhook", offersShown: true } } });
     if (!b.isError) booked = b.structuredContent.reservation;
   }
   const until = Date.now() + 15_000;

@@ -57,6 +57,8 @@ const MAX_PENDING = 500;
 interface PendingEvent extends PendingDelivery {
   /** The user the event belongs to: who may see it is decided again before every POST. */
   owner?: string;
+  /** The agent client an owner-only event is for (3.8.0): checked again before every POST. */
+  audience?: string;
   event: { eventId: string; name: string; timestamp: string; data: Record<string, unknown> };
   done?: boolean;
 }
@@ -177,10 +179,11 @@ async function passLeased(b: Awaited<ReturnType<typeof backend>>, id: string, no
   for (const entry of batch) {
     rec.scanPos = entry.pos;
     const e = entry.event;
-    if (!visible(type, viewer, e.owner) || !type.matches(rec.arguments, e.data)) continue;
+    if (!visible(type, viewer, e.owner, e.audience) || !type.matches(rec.arguments, e.data)) continue;
     rec.pending.push({
       pos: entry.pos, eventId: e.eventId, webhookId: newWebhookId(), attempts: 0, firstAt: now, nextAt: now,
       ...(e.owner !== undefined && { owner: e.owner }),
+      ...(e.audience !== undefined && { audience: e.audience }),
       event: { eventId: e.eventId, name: e.name, timestamp: e.timestamp, data: wrapUntrusted(z.object(type.payload), e.data) as Record<string, unknown> },
     });
   }
@@ -237,7 +240,7 @@ async function passLeased(b: Awaited<ReturnType<typeof backend>>, id: string, no
       return { ...result, terminated: true };
     }
     viewer = access.viewer;
-    if (!visible(type, viewer, p.owner)) { p.done = true; continue; } // not theirs (any more): never sent
+    if (!visible(type, viewer, p.owner, p.audience)) { p.done = true; continue; } // not theirs (any more): never sent
     posts++;
     const body = JSON.stringify({ ...p.event, cursor: await watermarkCursor(rec) });
     const out = body.length > MAX_BODY_BYTES

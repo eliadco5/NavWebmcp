@@ -2,7 +2,7 @@ import { z } from "zod";
 import { getModelContext } from "@navwebmcp/webmcp-polyfill";
 import type { ModelContextLike, ToolAnnotations } from "@navwebmcp/webmcp-polyfill";
 import { inputObject, envelopeSchema, outputObject, toJsonSchema } from "./schema.js";
-import { fail, invalidInput, type ActionPreview, type ConfirmationInfo } from "./result.js";
+import { fail, invalidInput, type ActionPreview, type ConfirmationInfo, type InputAsk } from "./result.js";
 import type { OperationContext } from "./types.js";
 import type { Role } from "./roles.js";
 import { roleSatisfies } from "./roles.js";
@@ -54,8 +54,50 @@ function confirmationAsked(result: unknown): ConfirmationInfo | undefined {
   return r.error?.confirmation?.token ? r.error.confirmation : undefined;
 }
 
+/** 3.8.0: open a secure page (a payment) for the user, and resolve once they
+ *  finished there (true) or closed it (false). The page's contents never pass
+ *  through the agent. */
+export type SecureInputHandler = (ask: InputAsk) => Promise<boolean>;
+
+/** The secure pages a result asks for: INPUT_REQUIRED whose every ask is by URL. */
+function secureAsked(result: unknown): { known: Record<string, unknown>; asks: InputAsk[] } | undefined {
+  const r = result as { success?: boolean; error?: { code?: string; input?: { known: Record<string, unknown>; ask: InputAsk[] } } } | null;
+  if (!r || r.success !== false || r.error?.code !== "INPUT_REQUIRED" || !r.error.input) return undefined;
+  const asks = r.error.input.ask;
+  if (asks.length === 0 || !asks.every((a) => a.mode === "url" && a.url && a.ref)) return undefined;
+  return { known: r.error.input.known, asks };
+}
+
+/** The message a secure page posts to its opener when it's done (3.8.0). */
+export const SECURE_INPUT_MESSAGE = "navwebmcp:secure-input";
+
+/** Default: the page in a popup window; done when it says so, or closed. */
+export const openSecurePopup: SecureInputHandler = (ask) =>
+  new Promise((resolve) => {
+    if (typeof window === "undefined" || !ask.url) return resolve(false);
+    const popup = window.open(ask.url, "navwebmcp-secure", "popup,width=480,height=720");
+    if (!popup) return resolve(false);
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("message", onMessage);
+      clearInterval(timer);
+      resolve(ok);
+    };
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin || e.source !== popup) return;
+      const m = e.data as { type?: unknown; status?: unknown } | null;
+      if (m?.type === SECURE_INPUT_MESSAGE) done(m.status === "completed");
+    };
+    window.addEventListener("message", onMessage);
+    const timer = setInterval(() => { if (popup.closed) done(false); }, 500);
+  });
+
 export interface AgentBridgeOptions {
   onConfirmation?: ConfirmationHandler;
+  /** 3.8.0: how a secure page is shown. Default: a popup window (openSecurePopup). */
+  onSecureInput?: SecureInputHandler;
   getUserId?: () => string | null;
   getUserRole?: () => Role | null;
   /** Behavioral instructions exposed on document.modelContext.instructions for in-page agents. */
@@ -71,6 +113,7 @@ export interface AgentBridgeOptions {
 export class AgentBridge {
   private registrations: AgentBridgeRegistration[] = [];
   private confirmationHandler: ConfirmationHandler;
+  private secureInputHandler: SecureInputHandler;
   private getUserId: () => string | null;
   private getUserRole: () => Role | null;
   private onCall?: AgentBridgeOptions["onCall"];
@@ -84,6 +127,7 @@ export class AgentBridge {
     this.mc = getModelContext();
     this.confirmationHandler =
       options.onConfirmation ?? (() => Promise.resolve(true));
+    this.secureInputHandler = options.onSecureInput ?? openSecurePopup;
     this.getUserId = options.getUserId ?? (() => null);
     this.getUserRole = options.getUserRole ?? (() => null);
     this.onCall = options.onCall;
@@ -184,6 +228,20 @@ export class AgentBridge {
       const withToken: Record<string, unknown> = { ...args, confirmationToken: asked.token };
       delete withToken.confirm;
       result = await this.dispatch(reg, withToken, ctx, signal);
+    }
+    // 3.8.0: a secure field. The user enters it on the site's own page, in a
+    // popup; the agent gets only the outcome. The call is re-sent with the refs.
+    const secure = secureAsked(result);
+    if (secure) {
+      for (const ask of secure.asks) {
+        if (!(await this.secureInputHandler(ask))) {
+          const declined = fail("INPUT_DECLINED", "The user closed the secure page; nothing was done.");
+          this.onCall?.(name, input, false, declined.error);
+          return declined;
+        }
+      }
+      if (signal?.aborted) return fail("CANCELLED", "The caller cancelled this call.");
+      result = await this.dispatch(reg, { ...secure.known, ...Object.fromEntries(secure.asks.map((a) => [a.field, a.ref])) }, ctx, signal);
     }
     const success = (result as { success?: boolean }).success !== false;
     const output = success ? (result as { data?: unknown }).data : (result as { error?: unknown }).error;

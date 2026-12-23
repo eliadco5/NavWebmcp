@@ -4,34 +4,34 @@ import type { InputOption, OperationContext } from "@navwebmcp/server";
 import { bookOrchestration } from "@/lib/core/book";
 import { makeDispatch } from "@navwebmcp/server";
 import { getUserById } from "@/lib/auth";
-import { IsoDate, TimeHHMM, ShortText, ReservationSchema } from "./schemas";
+import { IsoDate, TimeHHMM, ShortText, ReservationComment, ReservationSchema } from "./schemas";
 
 export const bookOp = defineOperation({
   name: "book",
   title: "Book a Table",
   description:
-    "Book a table in ONE step: finds the matching open slot for the date and time, " +
-    "reserves it, and validates the booking. Prefer this over calling " +
-    "searchAvailability + createReservation separately.",
+    "Book a table in ONE step: finds the open slot for the date and time, reserves it " +
+    "and checks it. Prefer this over searchAvailability + createReservation.",
   permission: "write",
   credits: { weight: 4 }, // runs 4 operations (lib/core/book.ts)
   roles: ["customer", "support", "admin"],
   module: "reservation.booking",
   tags: ["booking", "reserve", "table", "dinner", "people"],
   inputSchema: {
-    date: IsoDate().describe("Date in YYYY-MM-DD format"),
-    time: TimeHHMM().describe("Desired time slot in 24-hour HH:MM, e.g. '18:00'"),
+    date: IsoDate().describe("Date"),
+    time: TimeHHMM().describe("Time, HH:MM 24h"),
     partySize: z
       .number()
       .int()
       .min(1)
       .max(20)
-      .describe("Number of guests (1–20)"),
-    name: ShortText(100).min(1).describe("Guest name for the reservation"),
+      .describe("Guests"),
+    name: ShortText(100).min(1).describe("Guest name"),
+    comment: ReservationComment().optional(),
   },
   outputSchema: {
     reservation: ReservationSchema.describe("The created reservation"),
-    validated: z.boolean().describe("True when the post-booking check confirmed the slot is no longer open"),
+    validated: z.boolean().describe("Post-booking check: the slot is no longer open"),
   },
   // 3.3.0: called without some of these, book asks for them instead of failing,
   // and offers the free times once it knows the date and the party size.
@@ -41,6 +41,10 @@ export const bookOp = defineOperation({
     // 3.6.0: the signed-in person's own name, offered pre-filled.
     name: { prompt: "Whose name is the booking under?", suggest: (_known, ctx) => getUserById(ctx.userId)?.displayName },
     time: { prompt: "Which time?", dependsOn: ["date", "partySize"], options: freeTimes },
+  },
+  // 3.7.0: the site's booking form has a comment box; an agent shows it too.
+  offers: {
+    comment: { prompt: "Any comment for the restaurant? (an occasion, an allergy, a seating wish)" },
   },
   async handler(input, ctx) {
     return bookOrchestration(input, makeDispatch(ctx));

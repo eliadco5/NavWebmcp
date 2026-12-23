@@ -21,6 +21,8 @@ export function ApprovalCard({ id, summary, operationTitle, clientName, expiresA
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<"approved" | "declined" | null>(null);
+  // 3.8.0: the server ran the approved write itself.
+  const [outcome, setOutcome] = useState<{ status: string; error?: { message: string } } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -35,7 +37,10 @@ export function ApprovalCard({ id, summary, operationTitle, clientName, expiresA
     try {
       const res = await fetch(`/api/approvals/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision }) });
       const body = await res.json().catch(() => ({}));
-      if (res.ok) setDone(decision);
+      if (res.ok) {
+        setDone(decision);
+        if (body.outcome) setOutcome(body.outcome);
+      }
       else setError(body.message ?? "Could not record your decision.");
     } catch {
       setError("Could not reach the server.");
@@ -66,7 +71,11 @@ export function ApprovalCard({ id, summary, operationTitle, clientName, expiresA
       )}
       {done === "approved" && (
         <p role="status" style={{ fontSize: 14, padding: "10px 12px", borderRadius: "var(--nav-radius-sm)", background: "var(--nav-ok-bg)", color: "var(--nav-ok-text)" }}>
-          Approved. Go back to the chat: the agent will finish it.
+          {outcome?.status === "succeeded"
+            ? "Approved and done. The agent has been told: you can close this page."
+            : outcome?.status === "failed"
+              ? `Approved, but it didn't go through: ${outcome.error?.message ?? "it failed"}. The agent has been told.`
+              : "Approved. Go back to the chat: the agent will finish it."}
         </p>
       )}
       {done === "declined" && (
