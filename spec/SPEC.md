@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 3.2.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.6.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
@@ -9,7 +9,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 ## 1. Conventions
 
 - **1.1** The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as in RFC 2119 and RFC 8174, when in capitals.
-- **1.2** A **server** exposes one registry of **operations**. An operation has a name, an input schema, an output schema, a `permission` (`read` or `write`) and the `roles` that may call it.
+- **1.2** A **server** exposes one registry of **operations**. An operation has a name, an input schema, an output schema, a `permission` (`read` or `write`) and the `roles` that may call it. Role names are the server's own: any non-empty string, and the schemas in `spec/schemas/` accept any. Roles are ranked, and a higher role may call what a lower one may.
 - **1.3** The **always-on operations** are the twelve in § 4. Every other operation is a **business operation**.
 - **1.4** A **surface** is a way to reach the registry: MCP Streamable HTTP (§ 3), and optionally the in-page WebMCP `document.modelContext` (§ 13).
 - **1.5** **Conformance.** A server conforms to this version when it meets every MUST in §§ 2–10 for the features it implements. §§ 3–8 are required of every server; §§ 9–12 apply to the optional features each one names, and a server that implements one of them MUST implement it as written. The conformance kit fails a server on a broken MUST and warns on a broken SHOULD.
@@ -78,6 +78,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 ### 5.6 `describe_tool`
 - **5.6.1** It MUST accept one name or an array of names (the array form answers `{ tools }`). For each name it MUST return the operation's `inputSchema` and `outputSchema` as JSON Schema, its `permission`, `requiresConfirmation` and `credits`, or, per name, an `error` (`UNKNOWN_TOOL` with `suggestions`, or `FORBIDDEN`). **Check:** `describe.schema`, `describe.unknown`
 - **5.6.2** It SHOULD return `sideEffects` for every write, and MAY return `preconditions`, `nextSteps`, `compensatedBy` and, on request, `examples`.
+- **5.6.3** For an operation that asks for missing input (§ 9.4, ≥ 3.3.0), it MUST return `asks`: the fields a caller may leave out.
 
 ## 6. Invocation
 
@@ -98,7 +99,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 
 ## 8. Errors
 
-- **8.1** Every error MUST have `code`, `message` and `retryable`, on every surface. It MAY have `details` (`[{ path, message }]`), `hint`, `suggestions`, `requestId`, `callId` and `confirmation`. Schema: [`error.schema.json`](schemas/error.schema.json). **Check:** `errors.shape`
+- **8.1** Every error MUST have `code`, `message` and `retryable`, on every surface. It MAY have `details` (`[{ path, message }]`), `hint`, `suggestions`, `requestId`, `callId`, `confirmation` and `input` (§ 9.4). Schema: [`error.schema.json`](schemas/error.schema.json). **Check:** `errors.shape`
 - **8.2** The protocol codes and their `retryable` value are in [`error-codes.json`](schemas/error-codes.json). A server MUST use those codes for those meanings and MUST set `retryable` as listed, with one exception: `HANDLER_TIMEOUT` is retryable when the call carried an `idempotencyKey`. **Check:** `errors.retryable`
 - **8.3** Operations MAY add domain codes (`NO_AVAILABILITY`, …). A domain code MUST NOT reuse a protocol code's name and SHOULD default to `retryable: false`.
 - **8.4** `INVALID_INPUT` MUST list each bad field in `details`, `path` dot-joined (`""` for the root). **Check:** `invoke.invalid-input`
@@ -118,10 +119,33 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 - **9.2.1a** An agent's approval MUST be the `confirmationToken` from that answer, or the user's answer to an elicitation (9.2.4). A bare `confirm: true` from an agent MUST be refused with `CONFIRMATION_REQUIRED` (≥ 3.0.0), unless the server is configured to accept it; a server that accepts it MUST audit the approval as asserted by the agent. A person approving in the server's own UI is not affected.
 - **9.2.2** The token MUST approve exactly one call: this caller, this operation, these arguments, once, before `expiresAt`. A token that doesn't match MUST be `CONFIRMATION_STALE`, with a new preview and token.
 - **9.2.3** The preview MUST be computed without writing. If the action is impossible, that failure MUST be the answer instead of a confirmation.
-- **9.2.4** Where the MCP client declares `elicitation`, the server MAY ask the user itself; a refusal MUST be `CONFIRMATION_DENIED`.
+- **9.2.4** Where the MCP client declares `elicitation`, the server MAY ask the user itself; a refusal MUST be `CONFIRMATION_DENIED`. It MUST use only the modes the client declared: `form` and `url`, where an empty `elicitation` object means form only (≥ 3.6.0). **Check:** `confirm.modes`
+- **9.2.5** (≥ 3.6.0) A `requiresConfirmation` operation MUST say who approves an agent's call, as `approval` in `describe_tool` and `getCapabilities`: `"client"` (the default) or `"site"`. A `"site"` write MUST run for an agent only after the signed-in user approved it on the server's own page:
+  - its `CONFIRMATION_REQUIRED` and dry-run `confirmation` MUST carry `approvalUrl`, a URL that names the approval by a random id and nothing about the user;
+  - its token, and an answer to a form elicitation, MUST NOT run it until that approval is recorded; until then the answer MUST be `CONFIRMATION_REQUIRED` again, with the same token and `approvalUrl`; a decline on the page MUST be `CONFIRMATION_DENIED`; an agent's `confirm: true` MUST NOT run it, whatever the server's configuration;
+  - the page MUST show the preview, MUST let only the user the approval was made for decide (MCP elicitation, "Phishing"), once, before it expires, and MUST take the decision only from its own origin;
+  - where the client declares `url` mode, the server SHOULD send the page as a URL elicitation, and a retried call MAY wait a short time for the decision;
+  - the approval MUST be audited as `approvedBy: "user-site"`. A person in the server's own UI approves as before (9.2.1a).
+
+  **Check:** `confirm.modes` (needs `--site-op`)
 
 ### 9.3 `dryRun` (≥ 2.6.0)
 - **9.3.1** Every server-side write MUST accept `dryRun: true`: the same checks as a real call, then only the preview, returning `{ dryRun: true, preview, confirmation? }`. Nothing is written and no idempotency key is claimed. **Check:** `write.dry-run` (needs `--write-op`)
+
+### 9.4 Asking for missing input (optional feature, ≥ 3.3.0)
+An operation can name fields the server asks for when a caller doesn't know them yet (the free times, say), instead of requiring the caller to find them out first.
+- **9.4.1** Those fields MUST be optional in every published input schema (`tools/list`, `describe_tool`, WebMCP), and `describe_tool` MUST list them in `asks` (5.6.3).
+- **9.4.2** A call that leaves out one or more of them, with every other field valid, MUST NOT run the operation, claim an idempotency key or mint a confirmation token. It MUST fail with `INPUT_REQUIRED` carrying `input: { known, ask, later }`:
+  - `known`: the validated arguments the call carried;
+  - `ask`: every missing asked field whose question doesn't depend on another missing field, each as `{ field, prompt, schema, options? }`, with `schema` the field's JSON Schema and `options` (`[{ value, label, description? }]`) where the server can work out the values;
+  - `later`: the other missing asked fields.
+
+  **Check:** `input.gather` (needs `--gather-op`)
+- **9.4.3** A field that is present but invalid, and a missing field the operation doesn't ask for, MUST still be `INVALID_INPUT` (8.4).
+- **9.4.4** Working out `options` MAY run other operations; they MUST run as the caller, with the same checks (6.7). When that fails (no free time that day), the failure MUST be the answer instead.
+- **9.4.5** A call with `known` plus an answer for each field in `ask` MUST behave as any call with those arguments: it runs, or answers `INPUT_REQUIRED` for the next round.
+- **9.4.6** Where the MCP client declares `elicitation` with form mode, the server MAY ask the user itself, one form per round, and continue the call with the answers; a refusal MUST be `INPUT_DECLINED`. Inside an `invoke` batch, an item's `INPUT_REQUIRED` MUST be returned as is.
+- **9.4.7** (≥ 3.6.0) An `ask` item MAY carry `default`, a suggested answer to offer pre-filled; the caller may send another.
 
 ## 10. Lists and output options
 
@@ -152,6 +176,26 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 ## 13. Extensions and the in-page surface
 
 - **13.1** A server MAY offer the MCP Events extension (`io.modelcontextprotocol/events`), Skills over MCP (`io.modelcontextprotocol/skills`), MCP Apps (`io.modelcontextprotocol/ui`, ≥ 3.1.0) and enterprise-managed authorization; it MUST advertise each one it offers in `server/discover` capabilities.
+
+### 13.4 Events by webhook (optional feature, ≥ 3.4.0)
+A server that offers Events MAY offer webhook delivery, as in the Events extension (SEP-3415, `specification/beta/events`); these rules are the parts this protocol adds or pins down.
+- **13.4.1** `events/list` MUST list `"webhook"` in an event type's `delivery` exactly when `events/subscribe` accepts it. **Check:** `events.webhook` (needs `--webhook-event`)
+- **13.4.2** `events/subscribe` MUST require an authenticated principal, an `https` `delivery.url` and a `whsec_` `delivery.secret` (24–64 bytes), and MUST apply the same role, token scope and argument checks as `events/poll`.
+- **13.4.3** Before the first delivery to a `(principal, url)`, the server MUST verify the endpoint with a signed `verification` challenge the endpoint echoes; a failure is `-32027` with `data.reason`. **Check:** `events.webhook`
+- **13.4.4** Every POST MUST carry `webhook-id`, `webhook-timestamp`, `webhook-signature` (Standard Webhooks, HMAC-SHA256 with the client's secret) and `X-MCP-Subscription-Id`. An event's body MUST be an `EventOccurrence` whose `cursor` is a safe watermark. **Check:** `events.webhook`
+- **13.4.5** The server MUST re-check the subscriber before every delivery (grant unexpired, agent client and authorising session not revoked, role and scope still allow the type, a customer only its own records), and MUST end a subscription that fails with a signed `terminated` envelope.
+- **13.4.6** The server MUST validate the destination address at delivery time and connect to the address it validated, and MUST NOT follow redirects.
+- **13.4.7** A grant is always finite: `refreshBefore` is never `null` (between 1 minute and 24 hours; 1 hour by default).
+- **13.4.8** Each event is retried on its own with backoff, at most 5 attempts within 15 minutes; `410` and `413` are not retried. Delivery is at least once: receivers drop duplicates by `webhook-id`, and by `eventId` within a subscription.
+
+### 13.5 Events by push (optional feature, ≥ 3.5.0)
+A server that offers Events MAY offer push delivery (`events/stream`), as in the Events extension; these rules are the parts this protocol adds or pins down.
+- **13.5.1** `events/list` MUST list `"push"` in an event type's `delivery` exactly when `events/stream` accepts it. A subscription `events/poll` would refuse (role, token scope, arguments, cursor) MUST be refused the same way, as a JSON-RPC error before any notification. **Check:** `events.push`
+- **13.5.2** The first message on the stream MUST be `notifications/events/active` with `cursor`, `truncated` and the granted `heartbeatMs`; every `notifications/events/*` message MUST carry the request id in `_meta["io.modelcontextprotocol/subscriptionId"]`; the server MUST send `notifications/events/heartbeat` with a `cursor` whenever `heartbeatMs` passes without another message. **Check:** `events.push`
+- **13.5.3** A server MAY end a stream itself (a serverless function's time limit); it then SHOULD send the empty final result, and every cursor it sent MUST be safe to resume from. Clients resume with their last cursor. Push and poll cursors are interchangeable.
+- **13.5.4** The server MUST re-check the subscriber while the stream is open (agent client and authorising session not revoked, role and scope still allow the type, a customer only its own records), and MUST end a stream that fails with `notifications/events/terminated`.
+- **13.5.5** `events/stream` MUST be exempt from general caps on concurrent requests; a server MAY bound open streams on their own, answering `-32025` with `data.limit: "streams"`. It MUST be sent on its own, not in a JSON-RPC batch.
+- **13.5.6** The server MUST stop a stream when the client aborts the request. A server SHOULD also stop it on `notifications/cancelled` naming the request (2025-era clients cancel that way and leave the request open); a stateless server that receives it elsewhere MAY let the stream run to its own close.
 
 ### 13.3 MCP Apps (optional feature, ≥ 3.1.0)
 - **13.3.1** A client is an Apps host when it declares `io.modelcontextprotocol/ui` with `text/html;profile=mcp-app` among its `mimeTypes`: in a request's client capabilities (2026-07-28), or in `initialize` (2025-era clients; a stateless server SHOULD remember that per bearer token). Only Apps hosts MAY be given the tools below; every other client's `tools/list` MUST be unchanged.
@@ -201,3 +245,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 | `write.dry-run` | 9.3.1 | `--write-op` |
 | `write.idempotent` | 9.1.2 | `--write-op`, an operation marked `idempotent` |
 | `list.paging` | 10.1.2 | `--list-op` |
+| `input.gather` | 9.4.2 | `--gather-op`, an operation that lists `asks` |
+| `events.webhook` | 13.4.1, 13.4.3, 13.4.4 | `--webhook-event`, `--webhook-op` (a write that emits it); the kit runs a receiver on `--webhook-port`, which the server must be allowed to reach |
+| `events.push` | 13.5.1, 13.5.2 | runs by default; `--push-op` (a write that emits the event) also checks a delivery |
+| `confirm.modes` | 9.2.4, 9.2.5 | runs by default (no form to a URL-only client); `--site-op`, `--site-args` (a write with `approval: "site"`) also check its token waits for the site |

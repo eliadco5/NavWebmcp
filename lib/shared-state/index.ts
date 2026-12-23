@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from "async_hooks";
 import { getRedis } from "./redis";
 import { withStateLock } from "./mutex";
-import { installDegradedProbe } from "./degraded";
-export { sharedStateDegraded } from "./degraded";
+import { installDegradedProbe } from "@navwebmcp/server";
+export { sharedStateDegraded } from "@navwebmcp/server";
 import { ALL_DESCRIPTORS, type StoreDescriptor } from "./registry";
 import { merge3 } from "./merge";
 import { auditLog, type AuditEntry } from "@/lib/auditlog";

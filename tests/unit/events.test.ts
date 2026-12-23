@@ -4,14 +4,14 @@
 // at delivery, stable eventIds, cursor binding, and the payloads' wrapped text.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { adminCtx, customerCtx, supportCtx, executeApproved } from '@/tests/helpers'
-import type { OperationContext } from '@/lib/operations/types'
+import type { OperationContext } from '@navwebmcp/server'
 
 const DATE = '2026-12-01'
 
 async function setup() {
   await import('@/lib/operations/index')
   await import('@/lib/events')
-  const exec = await import('@/lib/operations/execute')
+  const exec = await import('@navwebmcp/server')
   const poll = await import('@/lib/events/poll')
   const { store } = await import('@/lib/store')
   return { ...exec, ...poll, store }
@@ -33,14 +33,14 @@ afterEach(() => {
 })
 
 describe('events/list', () => {
-  it('lists the event types a role may subscribe to, each with poll delivery and both schemas', async () => {
+  it('lists the event types a role may subscribe to, each with poll, push (3.5.0) and webhook delivery and both schemas', async () => {
     const { listEventTypes } = await setup()
     const names = (role: 'customer' | 'support' | 'admin') => listEventTypes(role).map((t) => t.name)
     expect(names('customer')).toEqual(['reservation.created', 'reservation.cancelled'])
     expect(names('support')).toEqual(['reservation.created', 'reservation.cancelled', 'table.status_changed', 'task.assigned'])
     expect(names('admin')).toEqual(names('support'))
     for (const t of listEventTypes('admin')) {
-      expect(t.delivery).toEqual(['poll'])
+      expect(t.delivery).toEqual(['poll', 'push', 'webhook'])
       expect((t.inputSchema as { type: string }).type).toBe('object')
       expect((t.inputSchema as { additionalProperties: boolean }).additionalProperties).toBe(false)
       expect((t.payloadSchema as { type: string }).type).toBe('object')
@@ -283,7 +283,7 @@ describe('what emits', () => {
       expect(names.has(op), op).toBe(true)
       expect(registry.find((o) => o.name === op)!.permission, op).toBe('write')
     }
-    const { memoryEventLog } = await import('@/lib/events/port')
+    const { memoryEventLog } = await import('@navwebmcp/server')
     // Run one of each, then check the stored payloads (before wrapping) against the schemas.
     const { execute } = await setup()
     await book(customerCtx, 'Schema')
@@ -309,7 +309,7 @@ describe('the server log', () => {
   })
 
   it('the in-process log drops entries past the retention and past the per-type cap', async () => {
-    const { memoryEventLog, comparePos } = await import('@/lib/events/port')
+    const { memoryEventLog, comparePos } = await import('@navwebmcp/server')
     process.env.EVENTS_MAX_PER_TYPE = '3'
     try {
       for (let i = 0; i < 5; i++) await memoryEventLog.append({ eventId: `e${i}`, name: 'cap.test', timestamp: '', data: {} })

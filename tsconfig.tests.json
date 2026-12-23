@@ -4,5 +4,5 @@
     "noEmit": true
   },
   "include": ["tests/**/*.ts", "packages/*/test/**/*.ts", "next-env.d.ts"],
-  "exclude": ["node_modules"]
+  "exclude": ["node_modules", "packages/server/test"]
 }

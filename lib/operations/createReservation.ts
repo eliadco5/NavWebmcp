@@ -1,8 +1,8 @@
 import { stamp } from "@/lib/provenance";
 import { z } from "zod";
-import { defineOperation } from "./types";
+import { defineOperation } from "@navwebmcp/server";
 import { store } from "@/lib/store";
-import { ok, fail } from "@/lib/result";
+import { ok, fail } from "@navwebmcp/server";
 import { Id, ShortText, ReservationSchema } from "./schemas";
 
 export const createReservation = defineOperation({

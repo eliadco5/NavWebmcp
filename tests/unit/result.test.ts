@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { ok, fail, invalidInput } from "@/lib/result";
-import type { Result } from "@/lib/result";
+import { ok, fail, invalidInput } from "@navwebmcp/server";
+import type { Result } from "@navwebmcp/server";
 
 describe("ok", () => {
   it("wraps a value in a success shape", () => {

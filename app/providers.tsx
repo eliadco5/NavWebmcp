@@ -3,7 +3,7 @@
 import { useEffect, useRef, createContext, useContext, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import type { AuditEntry } from "@/lib/auditlog";
-import { fail, type ActionPreview } from "@/lib/result";
+import { fail, type ActionPreview } from "@navwebmcp/server";
 import { getModelContext } from "@navwebmcp/webmcp-polyfill";
 import { initAgentBridge } from "@/lib/adapters/webmcp";
 import { book } from "@/lib/ui-tools/book";

@@ -1,13 +1,13 @@
 // @vitest-environment node
 import { describe, it, expect, beforeEach } from 'vitest'
-import { adminCtx, supportCtx, customerCtx } from '@/tests/helpers'
+import { adminCtx, supportCtx, customerCtx, alwaysOnOp } from '@/tests/helpers'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let invoke: any
 
 beforeEach(async () => {
   await import('@/lib/operations/index')
-  const mod = await import('@/lib/operations/invoke')
+  const mod = await alwaysOnOp('invoke')
   invoke = mod.invoke
 })
 

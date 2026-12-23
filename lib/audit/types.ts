@@ -1,5 +1,5 @@
-import type { Actor, Channel } from "@/lib/operations/types";
-import type { ApprovedBy } from "@/lib/confirmation/port";
+import type { Actor, Channel } from "@navwebmcp/server";
+import type { ApprovedBy } from "@navwebmcp/server";
 
 /** Bump when the event shape changes; verifiers and exporters key off it. */
 export const AUDIT_EVENT_VERSION = 1 as const;

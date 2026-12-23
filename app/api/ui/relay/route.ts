@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { authenticateSession } from "@/lib/management/auth";
-import { TabRef } from "@/lib/ui-components/contract";
+import { TabRef } from "@navwebmcp/server";
 import { claimCommands, putResult } from "@/lib/ui-relay/store";
 import { readJsonCapped } from "@/lib/http-limits";
 

@@ -1,5 +1,5 @@
-import { defineOperation } from "./types";
-import { ok } from "@/lib/result";
+import { defineOperation } from "@navwebmcp/server";
+import { ok } from "@navwebmcp/server";
 import { housekeepingTableStatus } from "@/lib/seed";
 import { z } from "zod";
 import { TableCleaningSchema } from "./schemas";

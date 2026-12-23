@@ -3,7 +3,7 @@
 // the audit event that has the full story.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { adminCtx, customerCtx } from '@/tests/helpers'
-import type { Actor } from '@/lib/operations/types'
+import type { Actor } from '@navwebmcp/server'
 
 const { jar } = vi.hoisted(() => ({ jar: new Map<string, string>() }))
 vi.mock('next/headers', () => ({
@@ -62,7 +62,7 @@ describe('records carry who created them', () => {
   })
 
   it('updates record who last changed a record, separately from who created it', async () => {
-    const { execute } = await import('@/lib/operations/execute')
+    const { execute } = await import('@navwebmcp/server')
     const created = await execute('createTask', { title: 'Fix lamp', department: 'maintenance', priority: 'low' }, adminCtx)
     const taskId = (created as { data: { task: { taskId: string } } }).data.task.taskId
     const agent: Actor = { type: 'agent', userId: 'u_bob', role: 'admin', assurance: 'verified', agent: { clientId: 'c_9' } }

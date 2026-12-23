@@ -1,7 +1,7 @@
 import { stamp } from "@/lib/provenance";
 import { z } from "zod";
-import { defineOperation } from "./types";
-import { ok, fail } from "@/lib/result";
+import { defineOperation } from "@navwebmcp/server";
+import { ok, fail } from "@navwebmcp/server";
 import { financeAdjustments, type Adjustment } from "@/lib/seed";
 import { Id, Money, LongText, Confirm } from "./schemas";
 
@@ -15,6 +15,8 @@ export const applyNoShowFee = defineOperation({
     "and a confirmationToken.",
   permission: "write",
   requiresConfirmation: true,
+  // 3.6.0: money moves only after the user approves on this site.
+  approval: "site",
   roles: ["admin"],
   module: "finance.adjustments",
   tags: ["no-show", "fee", "charge", "penalty", "didn't show", "missed"],

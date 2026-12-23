@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, beforeEach } from 'vitest'
-import { adminCtx, supportCtx, customerCtx } from '@/tests/helpers'
+import { adminCtx, supportCtx, customerCtx, alwaysOnOp } from '@/tests/helpers'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let registry: any[]
@@ -26,16 +26,16 @@ let getLoaded: any
 beforeEach(async () => {
   await import('@/lib/operations/index')
   const mods = await Promise.all([
-    import('@/lib/operations/registry'),
-    import('@/lib/operations/explore'),
-    import('@/lib/operations/search'),
-    import('@/lib/operations/describeTool'),
-    import('@/lib/operations/invoke'),
-    import('@/lib/operations/loadTools'),
-    import('@/lib/operations/unloadTools'),
-    import('@/lib/operations/getContext'),
-    import('@/lib/operations/getCapabilities'),
-    import('@/lib/loadedTools'),
+    import('@navwebmcp/server'),
+    alwaysOnOp('explore'),
+    alwaysOnOp('search'),
+    alwaysOnOp('describeTool'),
+    alwaysOnOp('invoke'),
+    alwaysOnOp('loadTools'),
+    alwaysOnOp('unloadTools'),
+    alwaysOnOp('getContext'),
+    alwaysOnOp('getCapabilities'),
+    import('@navwebmcp/server'),
   ])
   registry = mods[0].registry
   explore = mods[1].explore
@@ -564,7 +564,7 @@ describe('getCapabilities', () => {
   })
 
   it('protocolVersion is semver and matches PROTOCOL_VERSION', async () => {
-    const { PROTOCOL_VERSION } = await import('@/lib/protocol')
+    const { PROTOCOL_VERSION } = await import('@navwebmcp/server')
     const result = await getCapabilities.handler({}, adminCtx)
     expect(result.data.protocolVersion).toMatch(/^\d+\.\d+\.\d+$/)
     expect(result.data.protocolVersion).toBe(PROTOCOL_VERSION)

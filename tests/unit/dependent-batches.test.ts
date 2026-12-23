@@ -9,7 +9,7 @@ const DATE = '2026-07-07'
 
 async function setup() {
   await import('@/lib/operations/index')
-  const exec = await import('@/lib/operations/execute')
+  const exec = await import('@navwebmcp/server')
   const { store } = await import('@/lib/store')
   return { ...exec, store }
 }
@@ -28,7 +28,7 @@ const bookingBatch = (name: string, time = '18:00') => [
 
 describe('refs module', () => {
   it('parses indexes, keys and [n] steps, and rejects anything else', async () => {
-    const { parseRef } = await import('@/lib/operations/refs')
+    const { parseRef } = await import('@navwebmcp/server')
     expect(parseRef('0.data.slots[0].id')).toEqual({ call: 0, steps: [{ key: 'data' }, { key: 'slots' }, { index: 0 }, { key: 'id' }] })
     expect(parseRef('3')).toEqual({ call: 3, steps: [] })
     for (const bad of ['', 'data.x', '0.', '0..a', '0.slots[?time==1]', '0.slots[*]', '0.a | b', 'x0', '-1.a', 5]) {
@@ -37,7 +37,7 @@ describe('refs module', () => {
   })
 
   it('only { $ref } with no other key is a ref', async () => {
-    const { isRef, findRefs } = await import('@/lib/operations/refs')
+    const { isRef, findRefs } = await import('@navwebmcp/server')
     expect(isRef({ $ref: '0' })).toBe(true)
     expect(isRef({ $ref: '0', x: 1 })).toBe(false)
     expect(findRefs({ a: [{ b: { $ref: '0.data.x' } }], c: 'd' })).toEqual([{ at: ['a', 0, 'b'], raw: '0.data.x' }])

@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
 import "@/lib/operations"; // populates the registry
-import { getOpByName, requestMeta } from "@/lib/operations/execute";
+import { getOpByName, requestMeta } from "@navwebmcp/server";
 import { roleSatisfies } from "@/lib/auth";
 import { auditLog } from "@/lib/auditlog";
 import { flushFeedNow } from "@/lib/shared-state";

@@ -1,6 +1,6 @@
-import { ok, fail, type Result } from "@/lib/result";
+import { ok, fail, type Result } from "@navwebmcp/server";
 import { getUiRegistry, type UiComponentRegistry } from "./registry";
-import { UI_ERROR, type UiKind } from "./contract";
+import { UI_ERROR, type UiKind } from "@navwebmcp/server";
 
 // In-page implementation of the ui_* ops (lib/operations/ui.ts holds the server
 // one). lib/adapters/webmcp.ts routes ops marked `runsInPage` here, so an

@@ -1,14 +1,14 @@
 # Protocol changelog
 
-Versions the **NavWebMcp wire protocol** (`PROTOCOL_VERSION` in `lib/protocol.ts`).
+Versions the **NavWebMcp wire protocol** (`PROTOCOL_VERSION` in `packages/server/src/protocol.ts`).
 Not the app version (`package.json`) — the two are deliberately independent.
 
 ## When to bump
 
-The protocol surface is: the capability manifest shape (`lib/capabilities.ts`), the
+The protocol surface is: the capability manifest shape (`packages/server/src/capabilities.ts`), the
 always-on meta-op names and input schemas (including the `ui_*` ops), the UI component
-kinds and contract (`lib/ui-components/contract.ts`), the `Result` envelope
-(`lib/result.ts`), and the error-code vocabulary.
+kinds and contract (`packages/server/src/ui/contract.ts`), the `Result` envelope
+(`packages/server/src/result.ts`), and the error-code vocabulary.
 
 | Bump | Trigger |
 |---|---|
@@ -22,6 +22,117 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
+
+## 3.6.0
+
+Elicitation in both modes, roadmap step 3.x A4. Form mode was used since 2.6.0
+(confirmations) and 3.3.0 (missing input); URL mode, where the user approves on the
+server's own page outside the chat, is new.
+
+- **Who approves:** every confirmed write says `approval: "client"` or `"site"` in
+  `describe_tool` and `getCapabilities`. Cancel and delete are `client`. Money and access
+  (`issueRefund`, `applyNoShowFee`, `checkOutGuest`, `revokeAgentClient`,
+  `revokeSession`, `setClientCreditPolicy`) are `site`.
+- **`client`:** a client that declares form mode gets an "Are you sure?" form ("Yes,
+  cancel reservation"). A client that only opens URLs gets the site approval instead.
+- **`site`:** a client that declares URL mode is sent to `/approve/<id>` on the server
+  (an MCP URL elicitation). The signed-in user approves or declines there; the agent's
+  retry waits up to 20 s for the decision (`CONFIRMATION_SITE_WAIT_MS`) and then runs,
+  audited `approvedBy: "user-site"`, or answers `CONFIRMATION_DENIED`. Every other client
+  gets `CONFIRMATION_REQUIRED` with `confirmation.approvalUrl`, for the agent to give the
+  user; the token runs the write only once the user approved there. Tokens for these
+  writes live 10 minutes (`CONFIRMATION_SITE_TTL_SECONDS`).
+- **Behaviour change for agents:** a `confirmationToken`, a form answer or `confirm: true`
+  alone no longer runs a `site` write, even with `REQUIRE_CONFIRMATION_TOKEN=false`.
+  People in the UI and the in-page agent's dialog approve as before.
+- **The page** checks that the signed-in user is the one the approval was made for,
+  takes one decision before it expires, and only from its own origin. With `REDIS_URL`
+  approvals are shared, so the page and the retry can be on different instances.
+- **Modes:** the server reads `elicitation.form` and `elicitation.url`; an empty object
+  is form only, and a URL-only client never gets a form (before, any `elicitation` got one).
+- **Forms:** every form says `mode: "form"`; date fields are `format: "date"`; an `ask`
+  may carry `default` (`book` offers the signed-in user's name); a list with choices is a
+  multi-select.
+- `review_action`'s view links to the approval page for a `site` write.
+- **Spec:** § 9.2.4–9.2.5 and 9.4.7; conformance check `confirm.modes` (38 checks).
+
+## 3.5.0
+
+Events by push, part B2 of the 3.x line, for hosts that only take a pushed stream
+(OpenCode). Additive: poll and webhook delivery are unchanged.
+
+- **`events/stream`** (MCP Events push delivery, SEP-3415): the client holds one request
+  open per subscription and gets `notifications/events/active` first (the start `cursor`,
+  `truncated`, the granted `heartbeatMs`: 5–30 s, 30 s by default), then
+  `notifications/events/event` per match, each with the cursor after it, and
+  `notifications/events/heartbeat` with a cursor whenever the stream has been quiet for
+  `heartbeatMs`. Every message carries the request id in
+  `_meta["io.modelcontextprotocol/subscriptionId"]`. Same log, filters, RBAC and cursors
+  as `events/poll`: a cursor from either mode resumes the other.
+- **Serverless:** the server ends a stream itself after 50 s (`EVENTS_STREAM_MAX_MS`) with
+  the empty final result; the client resumes with its last cursor. Events written on the
+  same instance arrive at once; from other instances within 5 s (`EVENTS_STREAM_POLL_MS`).
+- **Re-authorised while open** (every 5 s): a revoked agent client or session, or a role
+  or scope that no longer allows the type, ends the stream with
+  `notifications/events/terminated` (`-32024`, or `-32023` for a removed type).
+- **Bounds:** exempt from the request gate, as the spec requires; instead at most 5 open
+  streams per agent client per instance (`EVENTS_MAX_STREAMS`) and 200 per instance
+  (`-32025`, `data.limit: "streams"`). Charged once when it opens, like a poll; out of
+  credits is `-32025`, `data.limit: "credits"`. Not allowed in a JSON-RPC batch (`-32602`).
+- **Cancelling:** a 2026-07-28 client aborts the request. A 2025-era client sends
+  `notifications/cancelled` and keeps the request open: the stream stops when that
+  notification reaches the same instance, and otherwise at its 50 s close.
+- `events/list` gives each type `delivery: ["poll", "push", "webhook"]`.
+- **Spec:** § 13.5; conformance check `events.push` (37 checks), run by default.
+
+## 3.4.0
+
+Events by webhook, part B1 of the 3.x line, for hosts that don't poll (ChatGPT supports
+webhook delivery only). Additive: polling is unchanged.
+
+- **`events/subscribe` and `events/unsubscribe`** (MCP Events webhook delivery, SEP-3415):
+  the client gives an `https` callback URL and its own `whsec_` secret. The server
+  verifies the endpoint with a signed challenge first (`-32027` and `data.reason` when it
+  fails), grants a finite TTL (1 minute to 24 hours, 1 hour by default) that the client
+  renews by subscribing again, and returns the subscription `id`, `refreshBefore`, a
+  `cursor` and `truncated`. At most 10 per user (`EVENTS_MAX_WEBHOOKS`; `-32025`).
+- **Delivery:** every event an RBAC-allowed subscriber may see is POSTed, signed with
+  Standard Webhooks headers and `X-MCP-Subscription-Id`, as an `EventOccurrence` whose
+  `cursor` is a safe watermark. Each event is retried on its own (5 attempts within 15
+  minutes); `410` and `413` aren't retried. The subscriber is re-checked before every
+  attempt, and a revoked one gets a signed `terminated` envelope. The event log is the
+  queue: deliveries run right after the write, on later requests, and from a Cron every minute.
+- **SSRF:** callback addresses are checked when connecting, on the very address used; no
+  redirects. The same guard now fetches OAuth client metadata documents.
+- **`events/list`** lists `delivery: ["poll", "webhook"]`.
+- **`listWebhookSubscriptions`** (admin): who receives events by webhook and how delivery
+  is going. The admin role's `capabilityHash` changes.
+- **Spec 3.4.0:** § 13.4; conformance check `events.webhook`.
+
+## 3.3.0
+
+The server asks for what's missing, part A3 of the 3.x line. Additive: a call that
+sends every field behaves as before.
+
+- **`asks` on an operation** (`@navwebmcp/server`'s `defineOperation`): the fields
+  the server may ask for. They are optional in every published input schema, their
+  description says so, and `describe_tool` lists them in a new optional `asks`.
+- **`INPUT_REQUIRED`** (new code, `retryable: false`): a call that leaves out asked
+  fields doesn't run. The error carries `input: { known, ask, later }`: the arguments
+  it has, the fields to ask the user now (each with a `prompt`, its JSON Schema and,
+  where the server can work them out from its own reads, `options`), and the fields
+  the next round asks for. No idempotency key is claimed and no token minted, and the
+  round is charged as a read. A present-but-invalid field, or a missing field the
+  operation doesn't ask for, is still `INVALID_INPUT`.
+- **MCP elicitation:** a 2026-07-28 client that declares `elicitation` is shown a form per round
+  (choices as a list), and the call continues with the answers. A refusal is
+  **`INPUT_DECLINED`** (new code). Inside an `invoke` batch, `INPUT_REQUIRED` is
+  returned as is. A 2025-era client gets `INPUT_REQUIRED`, as for confirmation.
+- **`book` asks for** `date`, `partySize` and `name`, then offers the free times
+  for that date and party size. Every role's `capabilityHash` changes once, because
+  `book`'s input schema does.
+- **Spec 3.3.0:** rules 5.6.3, 8.1 (`input`) and § 9.4; conformance check
+  `input.gather` (`--gather-op`).
 
 ## 3.2.0
 
@@ -116,6 +227,13 @@ nothing else on the wire changes.
 ## 2.14.0
 
 The specification, part 1 of Days 9–10. Additive: one new optional output field.
+
+- **Spec correction (Days 9–10e, no wire change):** role names are the server's own. The
+  JSON Schemas of `getContext`, `getCapabilities` and `describe_tool` had published this
+  implementation's three (`customer`, `support`, `admin`) as an enum, so a server with
+  other role names failed `cap.schema`, `ctx.schema` and `describe.schema`. They now
+  accept any non-empty name, and § 1.2 says so. No version bump: no server's output
+  changes, and a server that passed before still passes.
 
 - **`spec/SPEC.md`**, the normative definition of the protocol: numbered MUST / SHOULD
   rules (versioning, transport and auth, the twelve always-on operations, discovery,

@@ -6,7 +6,7 @@ type T = { taskId: string; priority: "low" | "medium" | "high"; status: string; 
 
 async function search(args: Record<string, unknown>): Promise<T[]> {
   await import("@/lib/operations/index");
-  const { runOne } = await import("@/lib/operations/dispatch");
+  const { runOne } = await import("@navwebmcp/server");
   const r = await runOne("searchTasks", args, adminCtx);
   if (!r.success) throw new Error(r.error.message);
   return (r.data as { tasks: T[] }).tasks;
@@ -41,7 +41,7 @@ describe("searchTasks sorting", () => {
 
   it("rejects an unknown sort column", async () => {
     await import("@/lib/operations/index");
-    const { runOne } = await import("@/lib/operations/dispatch");
+    const { runOne } = await import("@navwebmcp/server");
     const r = await runOne("searchTasks", { sortBy: "assigneeId" }, adminCtx);
     expect(!r.success && r.error.code).toBe("INVALID_INPUT");
   });

@@ -1,11 +1,11 @@
 {
-  "hash": "cb746f63378380ec4422968df9fc2922c1cad10e2ff5805cd123c8d7150f58ad",
+  "hash": "47ac7d119a4c8bc723f87b4104467b2bf0af9e93ffd3c7d3b85f1577731b4071",
   "budgetBytes": 300000,
   "views": {
     "availability": 265425,
     "reservations": 267590,
     "report": 268019,
-    "confirm": 264329
+    "confirm": 264876
   },
   "packages": {
     "preact": "11.2.0",

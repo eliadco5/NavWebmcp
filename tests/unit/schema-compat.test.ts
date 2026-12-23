@@ -5,8 +5,8 @@
 // And INVALID_INPUT details keep "Required" and a union's real reason.
 import { describe, it, expect } from 'vitest'
 import { z } from 'zod'
-import { toJsonSchema, inputObject, outputObject } from '@/lib/schema'
-import { issueDetails } from '@/lib/result'
+import { toJsonSchema, inputObject, outputObject } from '@navwebmcp/server'
+import { issueDetails } from '@navwebmcp/server'
 
 const props = (s: Record<string, unknown>) => s.properties as Record<string, Record<string, unknown>>
 

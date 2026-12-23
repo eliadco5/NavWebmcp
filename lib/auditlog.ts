@@ -1,7 +1,8 @@
 import type { Role } from "@/lib/auth";
-import type {
-  Actor, ActorAssurance, ActorType, AgentIdentity, CallMeta, Channel,
-} from "@/lib/operations/types";
+import {
+  installCallLog,
+  type ActorAssurance, type ActorType, type AgentIdentity, type CallRecord, type Channel,
+} from "@navwebmcp/server";
 
 export interface AuditEntry {
   id: string;
@@ -48,16 +49,7 @@ export function scopeFeed(entries: AuditEntry[], viewer: { id: string; role: Rol
   );
 }
 
-export interface CallRecord {
-  operation: string;
-  input: Record<string, unknown>;
-  success: boolean;
-  output?: unknown;
-  actor: Actor;
-  meta: CallMeta;
-  errorCode?: string;
-  durationMs?: number;
-}
+export type { CallRecord };
 
 /** Longest JSON an entry keeps of a call's input or output. The whole feed is
  *  one shared-state blob that every request reads from Redis; with full
@@ -167,3 +159,6 @@ declare global {
 
 export const auditLog: AuditLog =
   globalThis.__auditLog ?? (globalThis.__auditLog = new AuditLog());
+
+// Every call execute() runs lands in this feed (GET /api/audit).
+installCallLog((c) => { auditLog.recordCall(c); });

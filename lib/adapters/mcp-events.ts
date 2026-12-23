@@ -1,27 +1,35 @@
-// MCP Events on the MCP surface (NavWebMcp 2.9.0): events/list and events/poll
-// as custom request handlers on the SDK server, and the extension advertised in
-// server/discover. Poll is the only delivery mode: it keeps no state per client,
-// which fits a stateless, serverless MCP endpoint. A client asking for
-// events/stream or events/subscribe gets -32601 (Method not found), as the spec
-// says for an unoffered method.
+// MCP Events on the MCP surface: events/list and events/poll (2.9.0), webhook
+// delivery's events/subscribe and events/unsubscribe (3.4.0), and push delivery's
+// events/stream (3.5.0), as custom request handlers on the SDK server, with the
+// extension advertised in server/discover.
+//
+// EVENTS_WEBHOOK_CONTROL=experimental registers mcp-handler's experimental
+// webhook control methods instead of ours (lib/events/webhooks/experimental.ts),
+// on the same store, endpoint check and delivery worker.
 import { ProtocolError, type McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Role } from "@/lib/auth";
-import type { TokenScope } from "@/lib/scope";
-import type { Principal } from "@/lib/access/types";
+import type { TokenScope } from "@navwebmcp/server";
+import type { Principal } from "@navwebmcp/server";
 import { idpOf } from "@/lib/audit";
-import { credits as creditsPort } from "@/lib/credits/port";
+import { credits as creditsPort } from "@navwebmcp/server";
 import { bytesOf } from "@/lib/credits/policy";
-import { requestMeta } from "@/lib/operations/execute";
-import type { Actor } from "@/lib/operations/types";
+import { requestMeta } from "@navwebmcp/server";
+import type { Actor } from "@navwebmcp/server";
 import { EVENTS_ERRORS, EVENTS_EXTENSION_ID, EventsError, listEventTypes, pollEvents, type Viewer } from "@/lib/events/poll";
+import { subscribe, unsubscribe } from "@/lib/events/webhooks/handlers";
+import { acquireStreamSlot, onCancel, prepareStream, runStream, SUBSCRIPTION_ID_KEY } from "@/lib/events/stream";
+import { registerExperimentalWebhooks, experimentalWebhookControl } from "@/lib/events/webhooks/experimental";
 // Installs the server event log (Redis when configured) and the write hooks.
 import "@/lib/events";
+// ...and the admin view of webhook subscriptions (listWebhookSubscriptions).
+import "@/lib/events/webhooks/install";
 import { CREDITS_META_KEY } from "./mcp";
 
 /** What the SDK hands a custom request handler, as far as this reads it. */
 interface HandlerContext {
   http?: { authInfo?: { token?: string; clientId?: string; extra?: Record<string, unknown> }; req?: Request };
+  mcpReq?: { id?: string | number; signal?: AbortSignal; notify?: (n: { method: string; params?: Record<string, unknown> }) => Promise<void> };
 }
 
 /** Params pass through untouched: pollEvents validates them, with field details. */
@@ -46,6 +54,49 @@ function viewerOf(ctx: HandlerContext): { viewer: Viewer; actor: Actor } {
   };
 }
 
+function checkMcpName(c: HandlerContext, params: unknown): void {
+  // Streamable HTTP: Mcp-Name mirrors params.name. Checked when sent; the
+  // SDK's own client doesn't send it for extension methods yet.
+  const header = c.http?.req?.headers.get("mcp-name");
+  if (header && header !== (params as { name?: unknown }).name) {
+    throw new ProtocolError(EVENTS_ERRORS.HeaderMismatch, "The Mcp-Name header must equal params.name.", { header: "Mcp-Name" });
+  }
+}
+
+/** Run one events/* request under the credits port: admitted first, settled whatever happens. */
+async function metered<T extends object>(operation: string, params: unknown, c: HandlerContext, actor: Actor, run: () => Promise<T>): Promise<Record<string, unknown>> {
+  const { result, credits } = await settled(operation, params, c, actor, run);
+  return { ...(result as Record<string, unknown>), ...(credits && { _meta: { [CREDITS_META_KEY]: credits } }) };
+}
+
+/** The same, returning the result and the credits info apart. */
+async function settled<T extends object>(operation: string, params: unknown, c: HandlerContext, actor: Actor, run: () => Promise<T>): Promise<{ result: T; credits?: Record<string, unknown> }> {
+  const started = performance.now();
+  const meta = { ...requestMeta("mcp", c.http?.req?.headers), callId: globalThis.crypto.randomUUID() };
+  const admission = await creditsPort()?.admit({ operation, args: params as Record<string, unknown>, actor, meta });
+  if (admission && !admission.admitted) {
+    const cr = admission.credits;
+    throw new ProtocolError(EVENTS_ERRORS.ResourceExhausted, cr.hint ?? "Out of credits; retry later.", {
+      limit: "credits", ...(cr.retryAfterMs !== undefined && { retryAfterMs: cr.retryAfterMs }),
+    });
+  }
+  let result: T | undefined;
+  let failure: unknown;
+  try {
+    result = await run();
+  } catch (err) {
+    failure = err;
+  }
+  const info = admission?.admitted
+    ? await admission.finish({ durationMs: performance.now() - started, responseBytes: bytesOf(result ?? null), nestedOps: 0 })
+    : null;
+  if (!result) return asProtocolError(failure);
+  if (!info) return { result };
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { hinted: _h, ...rest } = info;
+  return { result, credits: rest as Record<string, unknown> };
+}
+
 function asProtocolError(err: unknown): never {
   if (err instanceof EventsError) throw new ProtocolError(err.code, err.message, err.data);
   throw err;
@@ -54,47 +105,71 @@ function asProtocolError(err: unknown): never {
 export function registerEvents(server: McpServer): void {
   const s = server.server;
 
-  s.setRequestHandler("events/list", { params: AnyParams }, async (_params, ctx) => {
-    const { viewer } = viewerOf(ctx as HandlerContext);
-    return { resultType: "complete", events: listEventTypes(viewer) };
-  });
-
   s.setRequestHandler("events/poll", { params: AnyParams }, async (params, ctx) => {
     const c = ctx as HandlerContext;
     const { viewer, actor } = viewerOf(c);
-    // Streamable HTTP: Mcp-Name mirrors params.name. Checked when sent; the
-    // SDK's own client doesn't send it for extension methods yet.
-    const header = c.http?.req?.headers.get("mcp-name");
-    if (header && header !== (params as { name?: unknown }).name) {
-      throw new ProtocolError(EVENTS_ERRORS.HeaderMismatch, "The Mcp-Name header must equal params.name.", { header: "Mcp-Name" });
-    }
-
+    checkMcpName(c, params);
     // A poll is charged like a read (docs/credits.md).
-    const started = performance.now();
-    const meta = { ...requestMeta("mcp", c.http?.req?.headers), callId: globalThis.crypto.randomUUID() };
-    const admission = await creditsPort()?.admit({ operation: "events/poll", args: params as Record<string, unknown>, actor, meta });
-    if (admission && !admission.admitted) {
-      const cr = admission.credits;
-      throw new ProtocolError(EVENTS_ERRORS.ResourceExhausted, cr.hint ?? "Out of credits; retry later.", {
-        limit: "credits", ...(cr.retryAfterMs !== undefined && { retryAfterMs: cr.retryAfterMs }),
-      });
-    }
-    let result: Awaited<ReturnType<typeof pollEvents>> | undefined;
-    let failure: unknown;
+    return metered("events/poll", params, c, actor, () => pollEvents(params, viewer));
+  });
+
+  // 3.5.0: push delivery. The stream is charged once, like a poll, when it opens
+  // (lib/events/stream.ts); resuming is another open.
+  s.setRequestHandler("events/stream", { params: AnyParams }, async (params, ctx) => {
+    const c = ctx as HandlerContext;
+    const { viewer, actor } = viewerOf(c);
+    checkMcpName(c, params);
+    const id = c.mcpReq?.id ?? 0;
+    const notify = c.mcpReq?.notify;
+    // Stopped by the client aborting the request, or by its notifications/cancelled (lib/events/stream.ts).
+    const stop = new AbortController();
+    const signal = stop.signal;
+    const requestSignal = c.mcpReq?.signal;
+    if (requestSignal?.aborted) stop.abort();
+    else requestSignal?.addEventListener("abort", () => stop.abort(), { once: true });
+    if (!notify) throw new ProtocolError(EVENTS_ERRORS.Unsupported, "This transport can't stream.", { feature: "deliveryMode", value: "push" });
+    let release: () => void;
     try {
-      result = await pollEvents(params, viewer);
+      release = acquireStreamSlot(viewer.clientId);
     } catch (err) {
-      failure = err;
+      return asProtocolError(err);
     }
-    // Settled whatever happened, so the credits reserved above are never left held.
-    const info = admission?.admitted
-      ? await admission.finish({ durationMs: performance.now() - started, responseBytes: bytesOf(result ?? null), nestedOps: 0 })
-      : null;
-    if (!result) return asProtocolError(failure);
-    if (!info) return { ...result };
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { hinted: _h, ...rest } = info;
-    return { ...result, _meta: { [CREDITS_META_KEY]: rest } };
+    const unregister = onCancel(viewer.clientId, id, () => stop.abort());
+    try {
+      const { result: prepared, credits } = await settled("events/stream", params, c, actor, () => prepareStream(params, viewer));
+      const sid = c.http?.authInfo?.extra?.sid as string | undefined;
+      await runStream(prepared, viewer, { notify: (method, p) => notify({ method, params: p }), signal }, { subscriptionId: id, ...(sid && { sid }) });
+      return { resultType: "complete", _meta: { [SUBSCRIPTION_ID_KEY]: id, ...(credits && { [CREDITS_META_KEY]: credits }) } };
+    } finally {
+      unregister();
+      release();
+    }
+  });
+
+  // 3.4.0: webhook delivery. Ours unless EVENTS_WEBHOOK_CONTROL=experimental.
+  if (experimentalWebhookControl()) {
+    registerExperimentalWebhooks(server);
+  } else {
+    s.setRequestHandler("events/subscribe", { params: AnyParams }, async (params, ctx) => {
+      const c = ctx as HandlerContext;
+      const { viewer, actor } = viewerOf(c);
+      checkMcpName(c, params);
+      const sid = c.http?.authInfo?.extra?.sid as string | undefined;
+      return metered("events/subscribe", params, c, actor, () => subscribe(params, viewer, { ...(sid && { sid }) }));
+    });
+    s.setRequestHandler("events/unsubscribe", { params: AnyParams }, async (params, ctx) => {
+      const c = ctx as HandlerContext;
+      const { viewer, actor } = viewerOf(c);
+      checkMcpName(c, params);
+      return metered("events/unsubscribe", params, c, actor, () => unsubscribe(params, viewer));
+    });
+  }
+
+  // Registered last: the experimental helper registers an events/list of its
+  // own that lists webhook delivery only; ours lists every mode we offer.
+  s.setRequestHandler("events/list", { params: AnyParams }, async (_params, ctx) => {
+    const { viewer } = viewerOf(ctx as HandlerContext);
+    return { resultType: "complete", events: listEventTypes(viewer) };
   });
 
   s.registerCapabilities({ extensions: { [EVENTS_EXTENSION_ID]: {} } });

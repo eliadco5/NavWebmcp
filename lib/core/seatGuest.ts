@@ -1,5 +1,5 @@
-import { ok, fail } from "@/lib/result";
-import type { Result } from "@/lib/result";
+import { ok, fail } from "@navwebmcp/server";
+import type { Result } from "@navwebmcp/server";
 
 export interface SeatGuestInput {
   reservationId: string;

@@ -21,7 +21,7 @@ import { getRecord, putRecord, putRecordIfAbsent } from "@/lib/management/record
 import { getEnd, recordClient, revokeRecord } from "@/lib/management/sessions";
 import { markOnce } from "@/lib/one-use";
 import { resolveUser } from "@/lib/access/resolve";
-import { normaliseScope, type TokenScope } from "@/lib/scope";
+import { normaliseScope, type TokenScope } from "@navwebmcp/server";
 import { accessTokenTtlS, refreshTokenTtlS, refreshTokensEnabled } from "./config";
 import { ClientError, getOAuthClient, redirectUriMatches, type OAuthClient } from "./clients";
 

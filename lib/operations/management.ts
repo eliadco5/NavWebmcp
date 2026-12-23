@@ -6,12 +6,12 @@
 // The handlers reach the server-side service through lib/management/port.ts
 // (this file is bundled into the browser along with the rest of the registry).
 import { z } from "zod";
-import { defineOperation } from "./types";
-import { ok, fail } from "@/lib/result";
+import { defineOperation } from "@navwebmcp/server";
+import { ok, fail } from "@navwebmcp/server";
 import { management } from "@/lib/management/port";
 import { AuditQueryShape, UsageQueryShape } from "@/lib/management/queries";
 import { Id, Confirm } from "./schemas";
-import type { OperationContext } from "./types";
+import type { OperationContext } from "@navwebmcp/server";
 
 function svc() {
   return management();
@@ -345,6 +345,8 @@ export const revokeAgentClient = defineOperation({
   module: "admin.access",
   tags: ["agent", "ai", "mcp", "disconnect", "revoke", "block"],
   requiresConfirmation: true,
+  // 3.6.0: access changes only after the admin approves on this site.
+  approval: "site",
   inputSchema: {
     clientId: z.string().min(1).max(100).describe("Agent client id (from listAgentClients)"),
     confirm: Confirm(),
@@ -375,6 +377,8 @@ export const revokeSession = defineOperation({
   module: "admin.access",
   tags: ["session", "sign out", "logout", "revoke", "kick"],
   requiresConfirmation: true,
+  // 3.6.0: access changes only after the admin approves on this site.
+  approval: "site",
   inputSchema: {
     sessionId: Id().describe("Session id (from listUserSessions)"),
     confirm: Confirm(),
@@ -456,6 +460,8 @@ export const setClientCreditPolicy = defineOperation({
   module: "admin.access",
   tags: ["credits", "rate limit", "throttle", "freeze", "cap", "reset"],
   requiresConfirmation: true,
+  // 3.6.0: access changes only after the admin approves on this site.
+  approval: "site",
   inputSchema: {
     kind: z.enum(["agent", "human"]).describe("agent = an agent client id; human = a user id"),
     id: z.string().min(1).max(100).describe("Agent client id (from listAgentClients) or user id"),

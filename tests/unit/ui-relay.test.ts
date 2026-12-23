@@ -71,7 +71,7 @@ describe("server ui_* ops through the relay", () => {
 
   async function ops() {
     await import("@/lib/ui-relay/store");
-    const { runOne } = await import("@/lib/operations/dispatch");
+    const { runOne } = await import("@navwebmcp/server");
     await import("@/lib/operations/index");
     return runOne;
   }
@@ -158,7 +158,7 @@ describe("server ui_* ops through the relay", () => {
 
   it("ui_* ops are never destructive and need no confirmation", async () => {
     await import("@/lib/operations/index");
-    const { registry } = await import("@/lib/operations/registry");
+    const { registry } = await import("@navwebmcp/server");
     const { mcpAnnotations } = await import("@/lib/adapters/mcp");
     for (const op of registry.filter((o) => o.name.startsWith("ui_"))) {
       expect(op.requiresConfirmation, op.name).toBeFalsy();

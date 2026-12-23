@@ -1,6 +1,6 @@
 ---
 name: navwebmcp-agent
-version: 3.2.0
+version: 3.6.0
 protocol: ">=2.0.0 <4.0.0"
 description: >
   How to drive a NavWebMcp server efficiently. Use when connected to a server
@@ -17,7 +17,7 @@ description: >
 
 # NavWebMcp agent guide
 
-NavWebMcp 2.x and 3.x · skill revision 3.2.0. This document is valid for any server whose
+NavWebMcp 2.x and 3.x · skill revision 3.6.0. This document is valid for any server whose
 `protocolVersion` satisfies `>=2.0.0 <4.0.0`. 3.0.0 changed two defaults, marked below:
 people's free text arrives wrapped (§ 8b), and a bare `confirm: true` is refused (§ 10). (On a 1.x server, a single `invoke` wraps
 the result twice and bad input may be `INVALID_ARGS`; see the 2.0.0 changelog.) If the server reports a version outside
@@ -296,6 +296,31 @@ ask for every missing value in a **single message**. Never ask one question, wai
 answer, then ask another — that turns a one-step task into a multi-turn negotiation and
 costs the user far more than it costs you to look ahead.
 
+### 9a. When the server asks (≥ 3.3.0)
+
+Some operations know better than you what the user can choose: `book` knows the free
+times. Their `describe_tool` lists `asks`, the fields you may leave out. Call such an
+operation with what you already know, and the server answers `INPUT_REQUIRED` instead of
+running:
+
+```js
+invoke({ name: "book", args: {} })
+// → INPUT_REQUIRED, input: { known: {}, ask: [{ field: "date", prompt: "Which date? (YYYY-MM-DD)", schema }, { field: "partySize", … }, { field: "name", … }], later: ["time"] }
+invoke({ name: "book", args: { date: "2026-12-18", partySize: 2, name: "Alice" } })
+// → INPUT_REQUIRED, input: { known: { … }, ask: [{ field: "time", prompt: "Which time?", options: [{ value: "18:00", label: "18:00 (8 seats)" }, …] }], later: [] }
+invoke({ name: "book", args: { date: "2026-12-18", partySize: 2, name: "Alice", time: "18:00" } })
+// → the reservation
+```
+
+- Ask the user for **every** field in `input.ask` in one message, offering `options`
+  when there are some; then re-call with `input.known` plus the answers. `input.later`
+  is what the next round will ask, once these are known.
+- Nothing has run yet, and the round costs as a read. A field you sent but got wrong is
+  still `INVALID_INPUT`.
+- A 2026-07-28 client that supports MCP elicitation may have the server ask the user
+  directly, as a form; then you just get the result. `INPUT_DECLINED` means the user didn't answer: stop.
+- If you already know every value, send them all, as before.
+
 ## 10. Confirmation-gated operations (previews and tokens, ≥ 2.6.0)
 
 `getCapabilities` and `describe_tool` report `requiresConfirmation` on destructive
@@ -309,9 +334,24 @@ operations. On these, the server is the gate, and it tells you what the action w
    `confirmationToken: confirmation.token`.
 
 ```js
+invoke({ name: "cancelReservation", args: { reservationId: "r_12" } })
+// → CONFIRMATION_REQUIRED, confirmation: { preview: { summary: "Cancel reservation r_12 (Dana, 2 guests, 2026-12-24 18:00)." }, token: "c1.…" }
+invoke({ name: "cancelReservation", args: { reservationId: "r_12", confirmationToken: "c1.…" } })
+```
+
+**Approval on the site (≥ 3.6.0).** When `confirmation` carries `approvalUrl`
+(`describe_tool` says `approval: "site"`: refunds, fees, revoking access), you can't
+approve it for the user, and neither can a form. Give the user the link, say what it
+will do (the preview), and wait for them to say they've approved; then send the same
+call with the `confirmationToken`. If they haven't yet, you get the same link back.
+Never ask them to paste anything from the page.
+
+```js
 invoke({ name: "issueRefund", args: { paymentId: "pay_12", reason: "Cold food" } })
-// → CONFIRMATION_REQUIRED, confirmation: { preview: { summary: "Refund 42 of 42 on payment pay_12 (in full): …" }, token: "c1.…" }
-invoke({ name: "issueRefund", args: { paymentId: "pay_12", reason: "Cold food", confirmationToken: "c1.…" } })
+// → CONFIRMATION_REQUIRED, confirmation: { preview: { summary: "Refund 42 of 42 on payment pay_12 (in full): …" },
+//      token: "c1.…", approvalUrl: "https://<site>/approve/3f9c…" }
+// You: "To refund 42 on pay_12, approve it here: https://<site>/approve/3f9c… and tell me when it's done."
+invoke({ name: "issueRefund", args: { paymentId: "pay_12", reason: "Cold food", confirmationToken: "c1.…" } })   // after they approved
 ```
 
 - The token is bound to you, the operation and these exact arguments. It works once and
@@ -324,8 +364,9 @@ invoke({ name: "issueRefund", args: { paymentId: "pay_12", reason: "Cold food", 
   `CONFIRMATION_REQUIRED` (plus the preview and token), unless its operator turned that
   off. Some 2.x servers accept it, but it proves nothing. The flow above always works.
 - **MCP elicitation:** if your client supports elicitation, the server asks the user
-  itself, showing the preview, and the call completes (or returns `CONFIRMATION_DENIED`)
-  without you relaying anything.
+  itself ("Are you sure?" as a form, or the approval page by URL for an `approval: "site"`
+  write), and the call completes (or returns `CONFIRMATION_DENIED`) without you relaying
+  anything.
 - `CONFIRMATION_DENIED` means the user (or a UI-side confirmation dialog) explicitly
   refused. Stop. Do not retry the same call.
 
@@ -444,11 +485,13 @@ The user can change the same component while you work. Pass the `version` you re
 When the task is "tell me when a new booking comes in" or "seat them when a table frees
 up", don't re-read a list every few seconds. A server that advertises
 `io.modelcontextprotocol/events` in `server/discover` offers MCP Events, delivered by
-polling:
+polling (and, ≥ 3.4.0, by webhook for hosts that have a callback endpoint, and ≥ 3.5.0 by
+push for hosts that hold a stream open: your client SDK runs `events/subscribe` or
+`events/stream`; you just react to the events it hands you):
 
 ```js
 events/list {}
-// → { events: [{ name: "reservation.created", description, delivery: ["poll"], inputSchema, payloadSchema }, …] }
+// → { events: [{ name: "reservation.created", description, delivery: ["poll", "push", "webhook"], inputSchema, payloadSchema }, …] }
 events/poll { name: "reservation.created", arguments: { date: "2026-12-01" }, cursor: null }
 // → { events: [], cursor: "e1.…", truncated: false, hasMore: false, nextPollMs: 5000 }
 // later, with the cursor from the last poll:
@@ -471,6 +514,9 @@ events/poll { name: "reservation.created", arguments: { date: "2026-12-01" }, cu
   its own reservations. Errors: `-32023` unknown event type, `-32024` your role may not
   subscribe (or no longer may), `-32602` bad arguments or a cursor from another
   subscription, `-32025` out of credits (wait `retryAfterMs`).
+- If you run the stream yourself (`events/stream`): the server closes it after about 50 s;
+  reconnect with the last cursor you got (an event's or a heartbeat's). Poll and stream
+  cursors are interchangeable.
 
 ## 11b. Views in the chat: MCP Apps (≥ 3.1.0)
 

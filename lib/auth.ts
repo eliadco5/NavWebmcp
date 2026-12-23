@@ -1,5 +1,5 @@
 import { SESSION_COOKIE } from "@/lib/constants";
-import type { Principal } from "@/lib/access/types";
+import type { Principal } from "@navwebmcp/server";
 
 // Crypto-dependent exports (sessions, agent tokens, MCP_RESOURCE) live in
 // lib/auth-tokens.ts, not here — see that file's header comment for why. This
@@ -9,17 +9,18 @@ import type { Principal } from "@/lib/access/types";
 export { SESSION_COOKIE };
 
 // ── Roles ─────────────────────────────────────────────────────────────────────
+// Hierarchical: admin ≥ support ≥ customer. @navwebmcp/server ranks them
+// (roleSatisfies); its default ladder is exactly these three, and this tells
+// the type checker that they are the only ones.
 
-export type Role = "customer" | "support" | "admin";
-
-const ROLE_RANK: Record<Role, number> = { customer: 1, support: 2, admin: 3 };
-
-/** Returns true when the user's role satisfies at least one of the required roles
- *  (hierarchical: admin ≥ support ≥ customer). */
-export function roleSatisfies(userRole: Role, allowed: Role[]): boolean {
-  const rank = ROLE_RANK[userRole];
-  return allowed.some((r) => rank >= ROLE_RANK[r]);
+declare module "@navwebmcp/server" {
+  interface NavWebMcpRegister {
+    role: "customer" | "support" | "admin";
+  }
 }
+
+export { roleSatisfies, type Role } from "@navwebmcp/server";
+import type { Role } from "@navwebmcp/server";
 
 // ── Users ─────────────────────────────────────────────────────────────────────
 

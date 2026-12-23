@@ -1,8 +1,8 @@
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import "@/lib/operations"; // populates the registry
-import { executeDetailed, requestMeta } from "@/lib/operations/execute";
-import type { ExecuteStage } from "@/lib/operations/execute";
+import { executeDetailed, requestMeta } from "@navwebmcp/server";
+import type { ExecuteStage } from "@navwebmcp/server";
 import { authenticateSession, requestInfo } from "@/lib/management/auth";
 import { idpOf } from "@/lib/audit";
 import { withSharedState } from "@/lib/shared-state";
@@ -21,8 +21,10 @@ import "@/lib/idempotency";
 import "@/lib/confirmation";
 // ...and the event log and the hooks that write to it (lib/events/port.ts).
 import "@/lib/events";
-import type { Actor } from "@/lib/operations/types";
-import { fail, type CreditInfo } from "@/lib/result";
+// ...and the admin view of webhook subscriptions (3.4.0).
+import "@/lib/events/webhooks/install";
+import type { Actor } from "@navwebmcp/server";
+import { fail, type CreditInfo } from "@navwebmcp/server";
 import { AGENT_HEADER, CHANNEL_HEADER, CREDIT_HEADERS } from "@/lib/constants";
 import { readJsonCapped } from "@/lib/http-limits";
 import { gateHint, withResponseGate } from "@/lib/credits/gate";

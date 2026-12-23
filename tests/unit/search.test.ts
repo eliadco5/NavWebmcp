@@ -1,7 +1,7 @@
-// The ranker (lib/search/rank.ts): tokenizing, stemming, BM25F ranking with weighted fields,
+// The ranker (@navwebmcp/server, src/search/rank.ts): tokenizing, stemming, BM25F ranking with weighted fields,
 // matchedOn in weight order, custom stop words, and ties.
 import { describe, it, expect } from 'vitest'
-import { DEFAULT_STOP_WORDS, buildIndex, rank, stem, tokenize } from '@/lib/search/rank'
+import { DEFAULT_STOP_WORDS, buildIndex, rank, stem, tokenize } from '@navwebmcp/server'
 
 describe('tokenize and stem', () => {
   it('splits camelCase, drops stop words, stems', () => {

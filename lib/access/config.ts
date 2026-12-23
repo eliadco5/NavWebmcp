@@ -6,7 +6,7 @@
 //                              OIDC (IDP_ISSUER, IDP_CLIENT_ID, IDP_CLIENT_SECRET)
 //                              and/or SAML (SAML_ENTRY_POINT, SAML_IDP_CERT, ...)
 import type { Role } from "@/lib/auth";
-import type { SignInMode } from "./types";
+import type { SignInMode } from "@navwebmcp/server";
 
 const ROLES: readonly Role[] = ["customer", "support", "admin"];
 

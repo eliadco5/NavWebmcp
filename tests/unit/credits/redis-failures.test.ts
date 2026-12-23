@@ -55,7 +55,7 @@ describe('Redis misbehaving', () => {
     state.fake = fake({ mGet: never, eval: never, get: never, sMembers: never })
     await import('@/lib/operations/index')
     await import('@/lib/credits')
-    const { executeDetailed } = await import('@/lib/operations/execute')
+    const { executeDetailed } = await import('@navwebmcp/server')
     const actor = { type: 'agent' as const, userId: 'u_alice', role: 'customer' as const, assurance: 'verified' as const, agent: { clientId: 'c_hung' } }
     const t0 = Date.now()
     const { result, credits } = await executeDetailed('explore', {}, { userId: 'u_alice', role: 'customer', token: '', actor, meta: { requestId: 'r', channel: 'mcp' } })

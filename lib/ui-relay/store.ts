@@ -13,9 +13,9 @@
 // another. A Redis failure falls back to memory (same policy as
 // lib/feature-intros/seen-store.ts).
 import { getRedis } from "@/lib/shared-state/redis";
-import type { Result } from "@/lib/result";
-import type { UiCommand, UiPageSnapshot } from "@/lib/ui-components/contract";
-import { installUiRelay, type StoredSnapshot } from "./port";
+import type { Result } from "@navwebmcp/server";
+import type { UiCommand, UiPageSnapshot } from "@navwebmcp/server";
+import { installUiRelay, type StoredSnapshot } from "@navwebmcp/server";
 
 export type { StoredSnapshot };
 

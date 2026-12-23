@@ -6,9 +6,9 @@
 // slow or down, the in-process count is used: a limit enforced per instance
 // rather than not at all, like lib/login-throttle.ts.
 import { getRedis } from "@/lib/shared-state/redis";
-import { installCallCounter, memoryCallCounter, type CallCounter } from "./port";
+import { installCallCounter, memoryCallCounter, type CallCounter } from "@navwebmcp/server";
 
-export * from "./port";
+export * from "@navwebmcp/server";
 
 const REDIS_TIMEOUT_MS = 300;
 

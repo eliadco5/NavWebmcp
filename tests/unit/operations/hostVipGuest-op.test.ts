@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, beforeEach } from 'vitest'
-import { adminCtx, supportCtx, customerCtx } from '@/tests/helpers'
+import { adminCtx, supportCtx, customerCtx, alwaysOnOp } from '@/tests/helpers'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let hostVipGuestOp: any
@@ -145,7 +145,7 @@ describe('hostVipGuestOp in registry', () => {
   })
 
   it('is discoverable via search("hostVipGuest")', async () => {
-    const { search } = await import('@/lib/operations/search')
+    const { search } = await alwaysOnOp('search')
     const result = await search.handler({ pattern: 'hostVipGuest' }, supportCtx)
     expect(result.success).toBe(true)
     if (!result.success) throw new Error(result.error.message)
@@ -154,7 +154,7 @@ describe('hostVipGuestOp in registry', () => {
   })
 
   it('describe_tool("hostVipGuest") returns full inputSchema', async () => {
-    const { describeTool } = await import('@/lib/operations/describeTool')
+    const { describeTool } = await alwaysOnOp('describeTool')
     const result = await describeTool.handler({ name: 'hostVipGuest' }, supportCtx)
     expect(result.success).toBe(true)
     if (!result.success) throw new Error(result.error.message)
@@ -166,7 +166,7 @@ describe('hostVipGuestOp in registry', () => {
   })
 
   it('invoke("hostVipGuest") dispatches to hostVipGuestOp handler', async () => {
-    const { invoke } = await import('@/lib/operations/invoke')
+    const { invoke } = await alwaysOnOp('invoke')
     const result = await invoke.handler({ name: 'hostVipGuest', args: INPUT }, adminCtx)
     expect(result.success).toBe(true)
     if (!result.success) throw new Error(result.error.message)

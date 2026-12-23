@@ -3,7 +3,7 @@
 // only (and denials are audited), "who created this record?" is answerable by
 // an agent, and revocations really disconnect.
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import type { Actor } from '@/lib/operations/types'
+import type { Actor } from '@navwebmcp/server'
 
 const { jar } = vi.hoisted(() => ({ jar: new Map<string, string>() }))
 vi.mock('next/headers', () => ({

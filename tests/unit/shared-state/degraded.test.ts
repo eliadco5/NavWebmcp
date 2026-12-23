@@ -5,7 +5,7 @@
 // writes, retryable, and still serves reads. And the activity feed keeps each
 // entry small, since all of it is read from Redis on every request.
 import { describe, it, expect, afterEach } from 'vitest'
-import type { OperationContext } from '@/lib/operations/types'
+import type { OperationContext } from '@navwebmcp/server'
 
 const ctx: OperationContext = {
   userId: 'u_alice', role: 'customer', token: '',
@@ -18,7 +18,7 @@ afterEach(() => { delete process.env.REDIS_URL })
 describe('degraded shared state', () => {
   it('refuses writes (retryable, nothing changed) and still serves reads', async () => {
     await import('@/lib/operations/index')
-    const { execute } = await import('@/lib/operations/execute')
+    const { execute } = await import('@navwebmcp/server')
     const { runWithDegraded } = await import('@/lib/shared-state')
     const { store } = await import('@/lib/store')
     const before = store.getReservations('u_alice').length

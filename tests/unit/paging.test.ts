@@ -7,7 +7,7 @@ import { describe, it, expect, beforeAll, afterEach } from 'vitest'
 import { McpServer, InMemoryTransport } from '@modelcontextprotocol/server'
 import { Client } from '@modelcontextprotocol/client'
 import { adminCtx, customerCtx, supportCtx } from '@/tests/helpers'
-import type { Actor, OperationContext } from '@/lib/operations/types'
+import type { Actor, OperationContext } from '@navwebmcp/server'
 
 beforeAll(async () => {
   await import('@/lib/operations/index')
@@ -17,13 +17,14 @@ const PAGED = [
   'listAllReservations', 'listReservations', 'listFrontDeskReservations', 'listPayments', 'listCommunications',
   'listInspections', 'listShiftNotes', 'listBugReports', 'searchTasks', 'searchGuests', 'searchAvailability',
   'getMyTasks', 'getTodaySchedule', 'getEntityHistory', 'listUserSessions', 'listAgentClients', 'getCreditLedgers',
+  'listWebhookSubscriptions',
 ]
 
 async function setup() {
   // setup.ts resets modules before each test: load the registry again.
   await import('@/lib/operations/index')
-  const { execute } = await import('@/lib/operations/execute')
-  const { registry } = await import('@/lib/operations/registry')
+  const { execute } = await import('@navwebmcp/server')
+  const { registry } = await import('@navwebmcp/server')
   const { tasksStore } = await import('@/lib/seed/tasks')
   return { execute, registry, tasks: tasksStore() }
 }
@@ -48,7 +49,7 @@ async function allPages(execute: any, name: string, args: Record<string, unknown
 }
 
 describe('which operations page', () => {
-  it('the 17 list operations, and only those', async () => {
+  it('the 18 list operations, and only those', async () => {
     const { registry } = await setup()
     expect(registry.filter((o: any) => o.listInfo).map((o: any) => o.name).sort()).toEqual([...PAGED].sort())
   })
@@ -302,7 +303,7 @@ describe('MCP', () => {
   it('a projected page passes the SDK\'s output check and pages on', async () => {
     await import('@/lib/operations/index')
     const { registerMcpTools, withMcpAuthRole } = await import('@/lib/adapters/mcp')
-    const { addLoaded } = await import('@/lib/loadedTools')
+    const { addLoaded } = await import('@navwebmcp/server')
     const TOKEN = 'tok_paging'
     addLoaded(TOKEN, ['searchTasks'])
     const server = new McpServer({ name: 't', version: '0' })

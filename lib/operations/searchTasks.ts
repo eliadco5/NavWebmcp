@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { defineOperation } from "./types";
-import { ok } from "@/lib/result";
+import { defineOperation } from "@navwebmcp/server";
+import { ok } from "@navwebmcp/server";
 import { tasksStore, type Task } from "@/lib/seed";
 import { Id, ShortText, TaskStatus, TaskSchema } from "./schemas";
 

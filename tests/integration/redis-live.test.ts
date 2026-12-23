@@ -116,7 +116,7 @@ describe.skipIf(!URL)('against a real Redis', () => {
   it('idempotency: a keyed write through execute() replays from Redis after the in-process copy is gone', async () => {
     await import('@/lib/operations/index')
     await import('@/lib/idempotency')
-    const { execute } = await import('@/lib/operations/execute')
+    const { execute } = await import('@navwebmcp/server')
     const ctx = { userId: 'u_carol', role: 'support' as const, token: '' }
     const args = { title: 'Live idem', department: 'Housekeeping', priority: 'low', idempotencyKey: `live-${NS}` }
     const first = await execute('createTask', args, ctx) as any
@@ -130,7 +130,7 @@ describe.skipIf(!URL)('against a real Redis', () => {
   it('confirmation: a token is accepted once across instances, even when two race', async () => {
     await import('@/lib/operations/index')
     await import('@/lib/confirmation')
-    const { execute } = await import('@/lib/operations/execute')
+    const { execute } = await import('@navwebmcp/server')
     const { tasksStore } = await import('@/lib/seed/tasks')
     const ctx = { userId: 'u_bob', role: 'admin' as const, token: '' }
     const created = await execute('createTask', { title: `Live conf ${NS}`, department: 'Housekeeping', priority: 'low' }, ctx) as any
@@ -156,7 +156,7 @@ describe.skipIf(!URL)('against a real Redis', () => {
     await import('@/lib/operations/index')
     const { serverEventLog } = await import('@/lib/events')
     const { pollEvents } = await import('@/lib/events/poll')
-    const { execute } = await import('@/lib/operations/execute')
+    const { execute } = await import('@navwebmcp/server')
     const viewer = { userId: 'u_bob', role: 'admin' as const, clientId: 'c_live' }
     const start = await pollEvents({ name: 'task.assigned' }, viewer)
     const ctx = { userId: 'u_bob', role: 'admin' as const, token: '' }
@@ -177,7 +177,7 @@ describe.skipIf(!URL)('against a real Redis', () => {
 
   it('maxCallsPerHour: one count shared by every "instance", on a key that expires with its window', async () => {
     const { serverCallCounter } = await import('@/lib/call-limit')
-    const { callWindow, CALL_WINDOW_MS } = await import('@/lib/call-limit/port')
+    const { callWindow, CALL_WINDOW_MS } = await import('@navwebmcp/server')
     const w = callWindow(Date.now())
     expect(await serverCallCounter.hit('c:live', w.start, CALL_WINDOW_MS)).toBe(1)
     expect(await serverCallCounter.hit('c:live', w.start, CALL_WINDOW_MS)).toBe(2)
@@ -228,7 +228,7 @@ describe.skipIf(!URL)('against a real Redis', () => {
 
   it('shared state: another instance saving the same section mid-request loses neither booking', async () => {
     await import('@/lib/operations/index')
-    const { execute } = await import('@/lib/operations/execute')
+    const { execute } = await import('@navwebmcp/server')
     const { withSharedState, keyFor } = await import('@/lib/shared-state')
     const { getRedis } = await import('@/lib/shared-state/redis')
     const r = (await getRedis())!
@@ -268,5 +268,81 @@ describe.skipIf(!URL)('against a real Redis', () => {
     expect(feed.at(-1)!.operation).toBe('op20')
     // Not part of the sections every request reads.
     expect(await r.exists(keyFor('audit'))).toBe(0)
+  })
+
+  // ── 3.4.0: webhook subscriptions on Redis ─────────────────────────────────
+  it('webhooks: prepare/upsert/remove are fenced; a removed key cannot be revived by a late upsert', async () => {
+    const store = await import('@/lib/events/webhooks/store')
+    const key = { id: 'sub_live_fence', principal: 'user:u_alice', name: 'reservation.created', arguments: {}, url: 'https://hooks.example.com/live' }
+    const base = { ...key, subscriber: { userId: 'u_alice', role: 'customer' as const, clientId: 'c_live' }, secret: 'whsec_' + crypto.randomBytes(32).toString('base64'), refreshBefore: Date.now() + 3_600_000, start: { pos: '0-0', t: Date.now() } }
+    const op1 = await store.prepare(key)
+    const op2 = await store.prepare(key)
+    await expect(store.upsert(base, op1)).rejects.toThrow(/superseded/)
+    const { created } = await store.upsert(base, op2)
+    expect(created).toBe(true)
+    expect((await store.getSubscription(key.id))?.url).toBe(key.url)
+    const op3 = await store.prepare(key)
+    expect(await store.remove(key.id)).toBe(true)
+    await expect(store.upsert(base, op3)).rejects.toThrow(/superseded/)
+    expect(await store.getSubscription(key.id)).toBeNull()
+    expect(await store.remove(key.id)).toBe(false)
+  })
+
+  it('webhooks: the secret is sealed at rest, and the indexes, due set and lease work', async () => {
+    const store = await import('@/lib/events/webhooks/store')
+    const { getRedis } = await import('@/lib/shared-state/redis')
+    const secret = 'whsec_' + crypto.randomBytes(32).toString('base64')
+    const key = { id: 'sub_live_idx', principal: 'user:u_alice', name: 'reservation.cancelled', arguments: {}, url: 'https://hooks.example.com/idx' }
+    const op = await store.prepare(key)
+    await store.upsert({ ...key, subscriber: { userId: 'u_alice', role: 'customer', clientId: 'c_live' }, secret, refreshBefore: Date.now() + 3_600_000, start: { pos: '0-0', t: Date.now() } }, op)
+    const raw = await (await getRedis())!.get(`webmcp:wh:${process.env.VERCEL_ENV}:sub:${key.id}`)
+    expect(raw).not.toContain(secret.slice(6))
+    const b = await store.backend()
+    expect(await b.byType('reservation.cancelled')).toContain(key.id)
+    expect(await b.due(Date.now() + 1, 10)).toContain(key.id)
+    const l1 = await b.lease('live-lease', 5000)
+    expect(l1).toBeTruthy()
+    expect(await b.lease('live-lease', 5000)).toBeNull()
+    await b.release('live-lease', l1!)
+    expect(await b.lease('live-lease', 5000)).toBeTruthy()
+  })
+
+  it('webhooks: an event in the Redis log is delivered once, signed, even with drains racing', async () => {
+    globalThis.__webhookBackground = 'off'
+    const seen: { headers: Record<string, string>; body: Record<string, unknown> }[] = []
+    globalThis.__guardedFetch = async (_url, req) => {
+      const body = JSON.parse(req.body ?? '{}')
+      seen.push({ headers: req.headers ?? {}, body })
+      return { status: 200, headers: {}, body: body.type === 'verification' ? JSON.stringify({ challenge: body.challenge }) : '' }
+    }
+    try {
+      await import('@/lib/operations/index')
+      // Installs the event log (the Redis stream) and the sources that emit into it.
+      await import('@/lib/events')
+      const { subscribe } = await import('@/lib/events/webhooks/handlers')
+      const { drainForTypes } = await import('@/lib/events/webhooks/deliver')
+      const { execute } = await import('@navwebmcp/server')
+      const viewer = { userId: 'u_alice', role: 'customer' as const, clientId: 'c_live' }
+      const s = await subscribe({ name: 'reservation.created', arguments: {}, delivery: { mode: 'webhook', url: 'https://hooks.example.com/race', secret: 'whsec_' + crypto.randomBytes(32).toString('base64') }, cursor: null }, viewer, {})
+      let booked = false
+      for (let i = 1; i < 14 && !booked; i++) {
+        const d = new Date(); d.setDate(d.getDate() + i)
+        const date = d.toISOString().slice(0, 10)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const a = (await execute('searchAvailability', { date, partySize: 2 }, { userId: 'u_alice', role: 'customer', token: '' })) as any
+        const slot = a.data?.slots?.[0]
+        if (!slot) continue
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        booked = ((await execute('book', { date, time: slot.time, partySize: 2, name: 'Live hook' }, { userId: 'u_alice', role: 'customer', token: '' })) as any).success
+      }
+      expect(booked).toBe(true)
+      await Promise.all([drainForTypes(['reservation.created']), drainForTypes(['reservation.created']), drainForTypes(['reservation.created'])])
+      const events = seen.filter((x) => !x.body.type)
+      expect(events).toHaveLength(1)
+      expect(events[0].headers['x-mcp-subscription-id']).toBe(s.id)
+    } finally {
+      globalThis.__guardedFetch = undefined
+      globalThis.__webhookBackground = undefined
+    }
   })
 })

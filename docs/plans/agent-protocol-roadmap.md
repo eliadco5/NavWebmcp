@@ -30,7 +30,7 @@ instead of inventing our own versions of them.
 | [Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview) (`io.modelcontextprotocol/skills`, SEP-2640) | Spec final; the TypeScript SDK 2.4 ships it (`@modelcontextprotocol/server/ext/skills`); host support still being built | Day 7, serves `skills/navwebmcp-agent` |
 | Token binding to the client ([#1932](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1932), now "DPoP Profile for MCP"), agent identity for cloud agents ([#1933](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/1933), now "Workload Identity Federation") | Open SEPs, not merged (re-checked 2026-11-29) | Both are about OAuth access tokens; they land with Day 8b's authorization server. Day 8 binds each token to its agent client (`cid`) |
 | Enterprise-Managed Authorization (`io.modelcontextprotocol/enterprise-managed-authorization`) | Stable | Day 8b, option C |
-| `mcp-handler` 2.4: `experimental_registerMcpEvents`, `experimental_validateMcpEventDelivery` (noticed 2026-11-30) | Experimental | Could replace our custom `events/*` handlers (Day 7) once stable; check at 3.x B |
+| `mcp-handler` 2.4: `experimental_registerMcpEvents`, `experimental_validateMcpEventDelivery` (noticed 2026-11-30) | Experimental | Checked at 3.x B1 (behind `EVENTS_WEBHOOK_CONTROL=experimental`): it works on our store and worker, but still answers an earlier draft's error codes (`-32015`, `-32011`), and its `events/list` lists webhook only. Ours stays the default |
 | [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) (`io.modelcontextprotocol/ui`) | Stable (spec 2026-01-26); hosts: Claude, Claude Desktop, VS Code GitHub Copilot, Microsoft 365 Copilot, Goose, Postman, MCPJam, Archestra.AI | 3.x A |
 | [OAuth Client Credentials](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials) (`io.modelcontextprotocol/oauth-client-credentials`) | Stable (spec 2026-07-28); the TypeScript SDK client ships `ClientCredentialsProvider` and `PrivateKeyJwtProvider` | 3.x C, on Day 8b's authorization server |
 | [Tasks](https://modelcontextprotocol.io/extensions/tasks/overview) (`io.modelcontextprotocol/tasks`) | Extension (`ext-tasks`); no host support listed yet | 3.x D |
@@ -40,8 +40,8 @@ instead of inventing our own versions of them.
 **Client support** ([client matrix](https://modelcontextprotocol.io/extensions/client-matrix),
 re-checked 2026-11-30):
 - **Events:** no listed client polls. ChatGPT supports webhook delivery only and OpenCode
-  push only, so no listed host can use the poll-only delivery we ship today. That is the
-  main reason for 3.x B.
+  push only, so no listed host could use the poll-only delivery of 2.9.0. That was the
+  main reason for 3.x B: webhook shipped in 3.4.0, push in 3.5.0.
 - **Skills:** partial in ChatGPT (import), fast-agent and the MCP Inspector (which can
   verify a served skill). None in Claude (web, Desktop or Code).
 - **MCP Apps:** the one extension Claude's hosts support (the Apps overview lists Claude,
@@ -93,12 +93,16 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 9–10a | 2.14.0 | Shipped (PR #40) | `SPEC.md`, JSON Schemas, the conformance kit | The protocol is written down and any server can be checked against it |
 | 9–10b | — | Shipped (PR #41; untrusted and search back in `lib/`, PR #45) | npm workspace pipeline and the WebMCP polyfill package | `document.modelContext` in any app |
 | 9–10c | — | Shipped (PR #42) | `@navwebmcp/bug-reporter` (browser and server parts) | The bug reporter in any web app |
-| 9–10d, 9–10e | — | Dropped (2026-11-30) | Feature intros, UI components, `@navwebmcp/server`, audit, credits, telemetry as packages | — (they stay app code) |
+| 9–10d | — | Dropped (2026-11-30) | Feature intros, UI components, audit, credits, telemetry as packages | — (they stay app code) |
+| 9–10e | — | Shipped (PR #56; built in PR #43, reverted in PR #44) | `@navwebmcp/server`, the protocol core | Other apps serve their own operations through NavWebMcp |
 | 3.0.0 | 3.0.0 | Shipped (PR #47) | The breaking defaults parked in 2.x: free text wrapped as `{ untrusted }`, confirmation tokens required | Safe by default, without opting in |
 | 3.x A | 3.1.0 | Shipped (PR #48) | MCP Apps: views inline in the conversation | The user sees and acts on results in the chat, in the hosts that support it |
 | 3.x A2-1 | 3.1.1 | Shipped (PR #50) | Zod 4 everywhere | One Zod in the app and the SDKs; unblocks the Apps SDK |
-| 3.x A2-2 | 3.2.0 | This PR | The full MCP Apps SDK, views built from the site's components | Views look like the site, and get fullscreen, links, follow-up messages and streaming input |
-| 3.x B | 3.x | | Events: push and webhook delivery | Hosts that don't poll (ChatGPT, OpenCode) receive our events |
+| 3.x A2-2 | 3.2.0 | Shipped (PR #51) | The full MCP Apps SDK, views built from the site's components | Views look like the site, and get fullscreen, links, follow-up messages and streaming input |
+| 3.x A3 | 3.3.0 | Shipped (PR #58) | The server asks for what's missing (`INPUT_REQUIRED`, elicitation forms) | A client calls `book` without knowing the free times; the server asks the user and offers them |
+| 3.x A4 | 3.6.0 | This PR | Elicitation in both modes: "Are you sure?" forms, approval on the site (URL mode) | Money and access changes need the person's own approval on our site, which no client or model can fake |
+| 3.x B1 | 3.4.0 | Shipped (PR #59) | Events by webhook | ChatGPT (webhook only) can receive our events |
+| 3.x B2 | 3.5.0 | Shipped (PR #60) | Events by push (`events/stream`) | OpenCode (push only) can receive our events |
 | 3.x C | 3.x | | OAuth Client Credentials | Background services connect without a person signing in |
 | 3.x D | 3.x | | Tasks: long-running calls | Work longer than the 15-second deadline, and approvals that wait |
 | Later | — | | Code mode, second implementation, real-LLM benchmark | Proof the protocol carries the claim |
@@ -602,14 +606,16 @@ a removed permission takes to stop an agent, against the cache setting.
 
 **Done (2026-11-30).** Shipped in three PRs: (a) 2.14.0, `SPEC.md`, the JSON Schemas and the
 conformance kit; (b) the workspace pipeline and the first packages; (c) the bug reporter.
-The rest of the original plan, (d) intros and UI components and (e) `@navwebmcp/server`
-with audit, credits and telemetry, is **dropped**: they stay app code. `@navwebmcp/server`
-was built (PR #43) and reverted (PR #44). Packages don't bump the protocol. Publishing:
+The rest of the original plan, (d) intros and UI components, and audit, credits and
+telemetry as packages, is **dropped**: they stay app code. (e) `@navwebmcp/server` was built
+(PR #43) and reverted (PR #44) while nothing outside this repo needed it; it is back now
+that other apps will use it (see "As built in 9–10e" below). Packages don't bump the protocol. Publishing:
 **workspace only** (decided 2026-11-30); the packages stay publish-ready, and are handed to
 other developers as `npm pack` tarballs until a registry is chosen.
 
-**What is a package now:** `@navwebmcp/webmcp-polyfill`, `@navwebmcp/bug-reporter` and
-`@navwebmcp/bug-reporter-server`, under `packages/`. Everything else is in `lib/`.
+**What is a package now:** `@navwebmcp/server`, `@navwebmcp/webmcp-polyfill`,
+`@navwebmcp/bug-reporter` and `@navwebmcp/bug-reporter-server`, under `packages/`. Everything
+else is in `lib/`.
 
 **As built in 2.14.0 (shipped, PR #40):**
 - `spec/SPEC.md` with numbered rules; `spec/schemas/` generated from the Zod schemas
@@ -646,6 +652,39 @@ are app code again: `lib/untrusted.ts`, `lib/search/rank.ts` and `lib/conformanc
 (`npm run conformance -- <url> --token …`), with their tests in `tests/unit/`. The ranker keeps
 the caller's field weights. Only `webmcp-polyfill` and the two bug-reporter packages stay in
 `packages/`.
+
+**As built in 9–10e (this PR; PR #43's design, redone on 3.2.0):**
+- In the package: the result and error types, the schema helpers, `defineOperation` and the
+  operation types, the registry, `execute()` with paging, `$ref` and fan-out, roles and token
+  scope, the capability manifest and hash, the module tree and its ranked search, the twelve
+  always-on operations (`alwaysOnOperations()`), `UntrustedText`, and every port `execute()`
+  reaches. Entry points: `.` (client-safe, since the registry also runs in the browser),
+  `./mcp` (`registerMcpTools`, `withMcpAuthRole`, MCP Apps; Node) and `./webmcp` (`AgentBridge`).
+- What used to come from the app is configuration or a hook, as in PR #43: `configure({ roles,
+  platform, modules, guides, examples, locale, timezone, user })`; a role ladder (default
+  customer < support < admin), narrowed through `NavWebMcpRegister`; `registerMcpTools(server,
+  { afterCall, onClient })`; `installCallLog()` for the activity feed.
+- New since PR #43:
+  - `untrusted` and `search` are inside the package, not packages of their own (PR #45).
+  - Zod 4 only (peer `^4.0.0`): the core relies on `z.toJSONSchema` and `_zod.def`.
+  - MCP Apps: host detection, `_meta.ui`, `show_dashboard` and `review_action` are in
+    `./mcp`; the views stay in the app, which passes them to `installApps({ views, viewOfOp,
+    appActions, dashboardView, reviewView })` (`lib/apps/views.ts`). Without it, an Apps host
+    gets the same tools as any client. `@modelcontextprotocol/ext-apps` is an optional peer.
+  - Shared-state health: `execute()` refuses writes while the host's probe
+    (`installDegradedProbe`) says the store is unreachable; no probe, nothing refused.
+- Stays in the app: the hospitality operations, module list, guides and examples; the Redis
+  stores behind the ports; credit policy and ledgers; the audit store; telemetry; sign-in and
+  OAuth; `/api/call`; the Events and Skills extensions; the Apps views.
+- The spec correction from PR #43 is back: the JSON Schemas accept any role name (§ 1.2), with
+  no version bump (CHANGELOG, 2.14.0).
+- Checked: every published schema byte for byte (`tools/list` per role, both untrusted modes,
+  Apps hosts and others; `describe_tool` for every operation; `getCapabilities`;
+  `events/list`; `explore`; the Apps resources; `/api/call`), and every role's
+  `capabilityHash`, the same before and after; the home page's first-load JS unchanged
+  (242 kB). Full suite, e2e on both MCP eras, conformance 34/34 on both, the Apps harness,
+  Redis, IdP, credits stress and bench as on master. The packed tarball installed into an
+  empty Next.js app with its own roles.
 
 **As built in 9–10c (shipped, PR #42):**
 - `@navwebmcp/bug-reporter` (browser): the capture, inspector, scenario recorder, rrweb
@@ -863,7 +902,115 @@ MCP client and Zod). Budget: 300 kB per view.
   workflow in this repo, so it runs by hand, like `scripts/e2e.mjs`.
 - **Not yet:** Claude Desktop or claude.ai itself.
 
-### 3.x B: Events push and webhook delivery
+### 3.x A3: The server asks for what's missing (3.3.0)
+
+**Today:** a business operation such as `book` runs only with every field. A client that
+doesn't know the free times has to find them first (`explore`, `describe_tool`,
+`searchAvailability`) and the agent instructions tell it to do that dance.
+
+**Decided (2026-12-17):**
+- An operation names the fields the server may ask for (`asks`). Called without them, it
+  answers `INPUT_REQUIRED` with everything it can ask now, all at once, and choices worked
+  out from its own reads. A field whose choices depend on another answer (the time on the
+  date and party size) comes in the next round.
+- The user is asked directly where the client supports MCP elicitation (a form per round,
+  the stateless `input_required` round trip confirmation already uses); otherwise the
+  agent relays the questions.
+- A generic mechanism in `@navwebmcp/server`, applied to `book` first.
+
+**As built in 3.3.0 (this PR):**
+- `asks: { field: { prompt, dependsOn?, options?(known, ctx) } }` on `defineOperation`
+  (`packages/server/src/asks.ts`). The asked fields are published as optional, with a
+  note in their description; `describe_tool` lists them in `asks`.
+- `execute()` checks after role, scope, rate and credit admission, and after the strict
+  parse: a present-but-invalid field, or a missing field it doesn't ask for, is still
+  `INVALID_INPUT`. An asking round runs no handler, claims no idempotency key, mints no
+  token, is charged at read weight (`missingAsks` in the credits policy), and is audited
+  as `INPUT_REQUIRED`.
+- MCP (2026-07-28 clients that declare elicitation): one form per round, choices as a titled enum; `requestState` carries
+  the known arguments (unsigned: they are only what the caller could send, and `execute()`
+  validates them again); works through `invoke({ name, args })` and natively. Declining
+  is `INPUT_DECLINED`. Batches, 2025-era clients and clients without elicitation get `INPUT_REQUIRED`.
+- `book` asks for `date`, `partySize` and `name`, then offers the free times
+  (`searchAvailability`). No free time that day stays `NO_AVAILABILITY`, with a hint to
+  ask for another date. `name` has no choices: a choice list would rule out every other
+  name.
+- Spec § 9.4, 5.6.3 and 8.1; conformance check `input.gather` (`--gather-op`); the agent
+  instructions and skill (§ 9a).
+
+**Later:** `seatGuest` and `hostVipGuest`; a non-binding suggested value for a field
+(the caller's own name for `name`), which forms can show as a default.
+
+### 3.x B1: Events by webhook (3.4.0)
+
+**Decided (2026-12-17):**
+- Webhooks first (3.4.0), push next (3.5.0), as two PRs.
+- No new vendor: the event log is the queue; the deployment is on Vercel Hobby, so retries
+  are driven by requests, with a daily Cron as the sweep.
+- Our own control handlers; the store and endpoint check follow `mcp-handler`'s
+  experimental interfaces, and a switch runs its helper instead, on the same contract tests.
+
+**As built in 3.4.0 (this PR):**
+- `lib/events/webhooks/`: `store.ts` (one record per subscription, Redis or memory,
+  secrets sealed with AES-GCM, `prepare`/`upsert`/`remove` fenced like the helper's
+  contract), `verify.ts` (the challenge, cached a day per user and URL), `sign.ts`
+  (Standard Webhooks; the reference vector is a test), `deliver.ts` (the drain: read the log
+  past the watermark, re-authorise, POST, back off, the safe watermark, a lease per
+  subscription), `handlers.ts`, `experimental.ts`.
+- `lib/net/guarded-fetch.ts`: the check runs in the connection's own DNS lookup, so the
+  socket uses the address that was checked. OAuth client metadata uses it too now.
+- Triggers: after an event is appended, on every MCP request (`drainDue(3)`), and the daily
+  Cron. `listWebhookSubscriptions` for admins.
+- The experimental helper, compared on the contract suite: works on our store, endpoint
+  check and worker; differs in error codes and in its `events/list` (registered before
+  ours, so ours wins).
+- Not checked: ChatGPT itself (needs a public deployment).
+
+### 3.x A4: Elicitation in both modes (3.6.0)
+
+MCP elicitation has a form mode and a URL mode (2025-11-25; `client/elicitation` in
+2026-07-28). Form mode was used for confirmations (2.6.0) and missing input (3.3.0). An
+answer given through the client can be faked by the client or the model acting for it;
+an approval the signed-in person gives on our own page can't.
+
+**As built**
+- `approval: "client" | "site"` on confirmed writes. Cancel and delete: `client`, an "Are
+  you sure?" form. Money and access: `site`.
+- `site` writes record an approval (`@navwebmcp/server` `installApprovals`; Redis in the
+  app, `lib/approvals/store.ts`) and give its page, `/approve/<id>`. URL-mode clients are
+  sent there by URL elicitation, and the retried call waits up to 20 s; others get
+  `approvalUrl` in `CONFIRMATION_REQUIRED`. The token runs the write only once approved.
+- The page (`app/approve/[id]`) and `POST /api/approvals/<id>`: the same user, once, in
+  time, same origin; audited.
+- Modes read from the client (`{}` = form only; a URL-only client never gets a form).
+  Forms: `mode: "form"`, date pickers, `default` on asks (`book` offers the user's name),
+  multi-select.
+- Not checked: a real host's URL consent UI.
+
+### 3.x B2: Events push (`events/stream`, 3.5.0)
+
+**As built**
+- `events/stream` (`lib/events/stream.ts`): `active` first, then `event` notifications with
+  the cursor after each, and `heartbeat` with a cursor after `heartbeatMs` of quiet (5–30 s,
+  30 s by default). The same log, filters, RBAC and cursors as `events/poll`
+  (`readFrom` and `startPoint` in `lib/events/poll.ts`), so the two modes resume each other.
+- Checked with a spike first: the SDK's stateless handler streams `ctx.mcpReq.notify`
+  messages live on the POST's SSE response on both eras, and a client abort fires
+  `ctx.mcpReq.signal`.
+- Vercel: the server ends a stream after 50 s (`maxDuration` stays 60) and the client
+  resumes. Same-instance appends wake a stream at once (`lib/events/wake.ts`); other
+  instances' events are found by reading Redis every 5 s (chosen over 2 s to keep Redis
+  reads low).
+- Re-authorised every 5 s with the webhook worker's check, now shared
+  (`lib/events/access.ts`); `terminated` on revocation.
+- The route sends `events/stream` past the response gate and the shared-state lock, with
+  its own slots (5 per agent client per instance, 200 per instance). Charged once at open.
+- `mcp-handler`'s experimental helper has no push, so there is one control path.
+- Not checked: OpenCode itself.
+
+The design below is the original one for both parts; the webhook part shipped as B1.
+
+### 3.x B: Events push and webhook delivery (original design)
 
 **Today:** poll only (`events/poll`, 2.9.0); `events/stream` and `events/subscribe`
 answer `-32601`, and no listed host polls.
@@ -961,8 +1108,9 @@ extension blocks as before; cancel, TTL expiry, and a restarted instance still s
 10. **3.x order:** planned A (MCP Apps, the only one Claude's hosts support), then A2 (Zod 4
     and the full Apps SDK), then B (events that ChatGPT and OpenCode can receive), then C,
     then D. Change it?
-11. **Webhook delivery queue (3.x B):** which queue on Vercel (Vercel Queues, a Redis list
-    drained by a cron, an external service)?
+11. **Webhook delivery queue (3.x B):** answered (2026-12-17). No queue product: the event
+    log in Redis is the queue. The first attempt runs after the write (`after` /
+    `waitUntil`), retries on later requests, and a daily Vercel Cron (Hobby) sweeps the rest.
 12. **npm scope and registry:** for now, neither: workspace only, and other developers get
     `npm pack` tarballs. Still open for later: `@navwebmcp/*` on the public npm registry, or
     private (GitHub Packages)?

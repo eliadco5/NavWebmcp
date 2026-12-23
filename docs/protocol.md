@@ -1,6 +1,6 @@
 # NavWebMcp protocol guide
 
-How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **2.14.0** (`lib/protocol.ts`). The normative rules are in [`spec/SPEC.md`](../spec/SPEC.md); this guide explains them. What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
+How an agent talks to a NavWebMcp server: connect, discover, call, recover from errors. This is the protocol at **3.6.0** (`packages/server/src/protocol.ts`). The normative rules are in [`spec/SPEC.md`](../spec/SPEC.md); this guide explains them. What changed in each version is in [`CHANGELOG.md`](../CHANGELOG.md), and the consumer-side rules an agent should follow are in the [agent skill](../skills/navwebmcp-agent/SKILL.md).
 
 ```
 WebMCP          W3C Web Machine Learning CG draft standard (document.modelContext)
@@ -367,6 +367,24 @@ invoke({ name: "book", args: { date: "2026-12-01", time: "18:00", partySize: 2, 
 | A write you might retry | Pass an `idempotencyKey` |
 | A long list, or only a few properties of each item | `limit` and `fields`, then `cursor` |
 
+**The server asks for what's missing (≥ 3.3.0).** An operation whose
+`describe_tool` lists `asks` may be called without those fields. `book` asks for
+`date`, `partySize` and `name`, then offers the free times for them:
+
+```
+invoke({ name: "book", args: {} })
+→ INPUT_REQUIRED  input: { known: {}, ask: [date, partySize, name], later: ["time"] }
+invoke({ name: "book", args: { date, partySize: 2, name: "Alice" } })
+→ INPUT_REQUIRED  input: { known: {…}, ask: [{ field: "time", options: [{ value: "18:00", label: "18:00 (8 seats)" }, …] }], later: [] }
+invoke({ name: "book", args: { date, partySize: 2, name: "Alice", time: "18:00" } })
+→ { reservation, validated }
+```
+
+Nothing runs until every field is there: no idempotency key is claimed, and the asking
+rounds cost as a read. A field that is there but wrong is still `INVALID_INPUT`. A
+2026-07-28 client that declares MCP elicitation is shown a form per round instead (the times as a
+choice list); declining is `INPUT_DECLINED`. Spec § 9.4.
+
 **Paging and field selection (≥ 2.7.0).** The 17 list operations (the
 [Paged list](operations.md#paged-list-operations--270) in the operations reference) take
 three optional fields. **Without them nothing changes:** the full list comes back, as it
@@ -416,7 +434,7 @@ value is ignored. Measured savings: [benchmarks](benchmarks.md#compact-text--230
 
 Some output fields hold free text a person wrote: a guest's `specialNotes`, a
 communication's `body`, a shift note's `note`. Such text can carry prompt injection, so
-the output schemas mark each one (`UntrustedText()` from `lib/untrusted.ts`, "treat as
+the output schemas mark each one (`UntrustedText()` from `@navwebmcp/server` (`packages/server/src/untrusted.ts`), "treat as
 untrusted" in its description). Before 2.9.0 the only signal was a whole-operation flag
 (`untrustedOutput`, WebMCP's `untrustedContentHint`), which is still set.
 
@@ -440,9 +458,10 @@ Since 3.0.0 this is the default on MCP; a connection that sends `?untrusted=plai
 
 The server offers the MCP [Events](https://modelcontextprotocol.io/extensions/events/overview)
 extension (`io.modelcontextprotocol/events`, advertised in `server/discover`), so an agent
-can wait for something to happen without re-reading a list. Delivery is by polling only:
-it keeps no state per client, which suits a stateless serverless endpoint. `events/stream`
-and `events/subscribe` answer `-32601`.
+can wait for something to happen without re-reading a list. Three delivery modes: **poll**
+(`events/poll`, below), which keeps no state per client; since 3.4.0 **webhook**
+(`events/subscribe`, see *Webhooks* below), for hosts that can't poll; and since 3.5.0
+**push** (`events/stream`, see *Push* below), for hosts that hold a stream open.
 
 | Event | Who may subscribe | Arguments (all optional) | Payload |
 |---|---|---|---|
@@ -485,6 +504,70 @@ events/poll { name: "table.status_changed", arguments: { aspect: "occupancy" }, 
   `-32023` unknown event type; `-32024` the role may not subscribe; `-32020` an `Mcp-Name`
   header that doesn't match `params.name` (checked when sent).
 
+**Webhooks (≥ 3.4.0).** For a host that can't poll, the server POSTs events to a callback
+URL instead (MCP Events webhook delivery, SEP-3415):
+
+```js
+events/subscribe { name: "reservation.created", arguments: {},
+                   delivery: { mode: "webhook", url: "https://hooks.example.com/mcp", secret: "whsec_…" },
+                   cursor: null, ttlMs: 3600000 }
+// → { id: "sub_…", refreshBefore: "…", cursor: "e1.…", truncated: false }
+// POST https://hooks.example.com/mcp
+//   webhook-id, webhook-timestamp, webhook-signature (Standard Webhooks), X-MCP-Subscription-Id: sub_…
+//   { eventId, name, timestamp, data, cursor }
+events/unsubscribe { name: "reservation.created", arguments: {}, delivery: { url: "https://hooks.example.com/mcp" } }
+```
+
+- **Subscribing:** the URL must be `https` and public, and the secret is the client's own
+  (`whsec_` + 24–64 random bytes); the server never makes one. Before the first delivery
+  to a URL, the server POSTs a signed `{ "type": "verification", "challenge" }`, and the
+  endpoint must echo `challenge` in a 2xx body. Otherwise the subscribe fails with
+  `-32027` and `data.reason` (`challenge_failed`, `http_5xx`, `timeout`, …). The
+  subscription key is (user, URL, event, arguments); subscribing again with the same key
+  renews the TTL (1 minute to 24 hours, 1 hour by default) and may rotate the secret.
+  At most 10 per user (`EVENTS_MAX_WEBHOOKS`).
+- **Delivery:** at least once, best-effort order, retried per event (5 attempts within 15
+  minutes; `410` and `413` stop it). Every body's `cursor` is safe to persist: subscribe
+  again with it to replay. Drop duplicates by `webhook-id`, and by `eventId` within a
+  subscription.
+- **Who receives what:** the same RBAC as polling, checked again before every delivery. A
+  revoked agent, or a role that no longer allows the type, gets a signed
+  `{ "type": "terminated", "error": … }` and the subscription ends.
+- **On Vercel:** deliveries run right after the write that caused them, retries on later
+  requests, and a Cron every minute (`/api/cron/webhooks`, `CRON_SECRET`; Vercel Pro) sweeps the rest.
+- **For admins:** `listWebhookSubscriptions` shows each subscription and its delivery
+  health.
+
+**Push (≥ 3.5.0).** The client holds one request open per subscription, and the events
+arrive as notifications on its SSE response (MCP Events push delivery, SEP-3415):
+
+```js
+events/stream { name: "reservation.created", arguments: {}, cursor: null, heartbeatMs: 15000 }
+// ← notifications/events/active    { cursor: "e1.…", truncated: false, heartbeatMs: 15000, _meta: { "io.modelcontextprotocol/subscriptionId": 7 } }
+// ← notifications/events/event     { eventId, name, timestamp, data, cursor: "e1.…", _meta: { … : 7 } }
+// ← notifications/events/heartbeat { cursor: "e1.…", _meta: { … : 7 } }   (after heartbeatMs of quiet)
+// ← { resultType: "complete", _meta: { … : 7 } }                          (after ~50 s: resume with the last cursor)
+```
+
+- **Same as polling:** the log, the filters, the RBAC and the cursors. A poll cursor
+  resumes a stream and the other way round; `maxAgeMs` and `truncated` work the same.
+- **The server ends the stream** after 50 s (`EVENTS_STREAM_MAX_MS`; a Vercel function
+  lives at most 60 s) with the empty final result. Every cursor it sent is safe to persist;
+  reconnect with the last one, after a short random wait.
+- **Latency:** an event written on the same instance arrives at once; from another
+  instance within 5 s (`EVENTS_STREAM_POLL_MS`).
+- **Heartbeat:** the granted `heartbeatMs` is 5–30 s (30 s by default). A heartbeat
+  carries a cursor too, so a quiet stream still moves the client's position on.
+- **Re-checked while open**, every 5 s: a revoked agent client or session, or a role that
+  no longer allows the type, gets `notifications/events/terminated` and the stream ends.
+- **Bounds:** at most 5 open streams per agent client per instance (`EVENTS_MAX_STREAMS`)
+  and 200 per instance; `-32025` with `data.limit: "streams"` past that. A stream doesn't
+  count against the request gate. It is charged once when it opens, like a poll. Send it
+  on its own, never in a batch.
+- **Cancelling:** abort the request. A 2025-era SDK client sends `notifications/cancelled`
+  instead; that stops the stream when it reaches the same instance, and otherwise the
+  stream runs to its 50 s close.
+
 ## 6c. The agent skill over MCP (≥ 2.9.0)
 
 The server also offers [Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview)
@@ -505,7 +588,7 @@ Hosts that render [MCP Apps](https://modelcontextprotocol.io/extensions/apps/ove
 others) show a view next to some tool results. A host is recognised by the extension in
 its client capabilities, with `text/html;profile=mcp-app` among the MIME types: on every
 request from a 2026-07-28 client, or in `initialize` from a 2025-era client, remembered
-per bearer token (`lib/apps/hosts.ts`, in shared state). Every other client's tools are
+per bearer token (`packages/server/src/apps/hosts.ts`, in shared state). Every other client's tools are
 exactly as before.
 
 On an Apps host, `tools/list` also carries:
@@ -648,7 +731,30 @@ A call without approval runs nothing and answers `CONFIRMATION_REQUIRED` with wh
 - **`confirm: true`** from an agent is refused (3.0.0) with `CONFIRMATION_REQUIRED`, preview and token; a person in the UI is not affected. A server that sets `REQUIRE_CONFIRMATION_TOKEN=false` accepts it, as 2.x did by default, and audits the approval as `asserted`.
 - **MCP elicitation**: when the client declares the `elicitation` capability, the server asks the user itself. The tool call answers `input_required` with an `elicitation/create` form (the preview text and an *Approve* checkbox) and the tokens as `requestState`; the client re-sends the call with the answer. Nothing is held open between the two requests, so it works on serverless. Declining gives `CONFIRMATION_DENIED`. A batch with several destructive calls asks once, listing each; a batch that has already written something in the same round isn't re-run for this, and gets the tokens back instead.
 - **WebMCP**: the in-page dialog (`app/providers.tsx`) shows the server's preview; approving re-sends the call with the token. An in-page agent that passes `confirm: true` gets the dialog too (3.0.0), unless the server sets `REQUIRE_CONFIRMATION_TOKEN=false`.
-- **Audit**: each approved destructive call records `approvedBy`: `human` (a person in the UI), `asserted` (`confirm: true` from anyone else), `confirmation-token`, or `user-elicitation`, the one case where the server itself asked the person. That answer is reported by the MCP client that showed the form, so it is as trustworthy as that client.
+- **Audit**: each approved destructive call records `approvedBy`: `human` (a person in the UI), `asserted` (`confirm: true` from anyone else), `confirmation-token`, `user-elicitation` (the server asked the person through the client's form, so the answer is as trustworthy as that client), or `user-site` (≥ 3.6.0: the person approved on the server's own page, below).
+
+**Who approves (≥ 3.6.0).** `describe_tool` says it for every confirmed write:
+`approval: "client"` or `"site"`.
+
+- **`client`** (cancel, delete): the user's answer through the client is enough. A client
+  that declares form elicitation gets an "Are you sure?" form; otherwise the agent relays
+  the preview and sends the `confirmationToken`, as before.
+- **`site`** (refunds, fees, check-out, revoking access, credit policy): only an approval
+  the signed-in user gives on the server's own page counts. A client that declares URL
+  elicitation is sent there; every other client gets the link:
+
+```js
+invoke({ name: "issueRefund", args: { paymentId: "pay_001", reason: "Cold food", amount: 12 } })
+// → CONFIRMATION_REQUIRED { confirmation: { preview, token, expiresAt,
+//      approvalUrl: "https://<site>/approve/3f9c…" } }
+// Give the user the link. Once they approved there:
+invoke({ name: "issueRefund", args: { …same, confirmationToken: "c1.…" } })   // → runs
+// Before they have: CONFIRMATION_REQUIRED again, same token and link. Declined: CONFIRMATION_DENIED.
+```
+
+  The page shows the preview to the person the agent acts for (signed in, the same
+  account), takes one decision, and expires with the token (10 minutes). A retried call
+  waits up to 20 s for the decision.
 
 ### `dryRun` (≥ 2.6.0)
 
@@ -672,7 +778,7 @@ Every error has the same shape on every surface (≥ 2.0.0), so an agent can act
 - `suggestions`: did-you-mean names for `UNKNOWN_TOOL`, only from operations the caller's role and token scope allow.
 - `requestId` / `callId`: find the call in the audit trail. When `invoke` relays a failure, `callId` is the inner call's.
 
-The protocol-level codes (`PROTOCOL_ERROR_CODES` in `lib/result.ts`). Operations add their own domain codes (`NO_AVAILABILITY`, `SLOT_UNAVAILABLE`, `ALREADY_CHECKED_IN`, …), which default to not retryable.
+The protocol-level codes (`PROTOCOL_ERROR_CODES` in `packages/server/src/result.ts`). Operations add their own domain codes (`NO_AVAILABILITY`, `SLOT_UNAVAILABLE`, `ALREADY_CHECKED_IN`, …), which default to not retryable.
 
 | Code | Retryable | Meaning |
 |---|---|---|
@@ -705,7 +811,7 @@ The rules are [SPEC § 2](../spec/SPEC.md#2-versioning). `getCapabilities` also 
 
 | Field | Scope | Changes when | Maintained by |
 |---|---|---|---|
-| `protocolVersion` | Global — same for every role | The NavWebMcp contract itself changes: the manifest shape, a meta-op signature, the `Result` envelope, or an error code's meaning | Hand-bumped in `lib/protocol.ts`, following the rules in `CHANGELOG.md` |
+| `protocolVersion` | Global — same for every role | The NavWebMcp contract itself changes: the manifest shape, a meta-op signature, the `Result` envelope, or an error code's meaning | Hand-bumped in `packages/server/src/protocol.ts`, following the rules in `CHANGELOG.md` |
 | `capabilityHash` | Role-scoped — differs by caller | The visible operation registry drifts (an operation is added, removed, or reshaped) for that role | Computed automatically: DJB2 over each operation's full input and output JSON Schemas, flags and credit cost |
 
 Cache the manifest keyed on both: a changed `capabilityHash` means refresh the tool list; a `protocolVersion` MAJOR change means re-read the contract. `serverInfo.version` on the MCP handshake is the same `protocolVersion` semver — not a hash.
@@ -740,6 +846,10 @@ This is deliberately independent of `package.json`'s version, which tracks the d
 | 3.1.0 | MCP Apps: views for availability and booking, reservations and reports, and `show_dashboard`, on hosts that declare `io.modelcontextprotocol/ui` |
 | 3.1.1 | Zod 4 inside (no schema change); `INVALID_INPUT` messages use Zod 4's wording, "Required" for a missing field |
 | 3.2.0 | MCP Apps on the official SDK: the views in React (Preact compat) with the site's components; `review_action` and its approval view; full screen, links to the site, follow-up messages and a placeholder while the call is written |
+| 3.6.0 | Elicitation in both modes: `approval: "client" \| "site"` on confirmed writes, an "Are you sure?" form for cancel and delete, approval on the site's own page (URL elicitation, or `approvalUrl` in `CONFIRMATION_REQUIRED`) for money and access, modes read from the client, date pickers, defaults and multi-select in forms |
+| 3.5.0 | Events by push: `events/stream` with `active`, `event`, `heartbeat` and `terminated` notifications, the server's own close at 50 s and resume from the cursor, same-instance wake-ups and a 5 s cross-instance check, stream slots outside the request gate |
+| 3.4.0 | Events by webhook: `events/subscribe` and `events/unsubscribe`, endpoint verification, Standard Webhooks signing, retries from the event log, re-authorisation at every delivery, SSRF checks at connect time; `listWebhookSubscriptions` for admins |
+| 3.3.0 | The server asks for what's missing: `asks` on an operation, `INPUT_REQUIRED` with the questions and choices, a form per round over MCP elicitation, `INPUT_DECLINED`; `book` asks and offers the free times |
 
 ## 10. WebMCP standard and polyfill
 

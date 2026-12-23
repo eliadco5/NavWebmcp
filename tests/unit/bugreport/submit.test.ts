@@ -207,7 +207,7 @@ describe("Jira sink", () => {
 describe("support.bugs ops", () => {
   async function ops() {
     await import("@/lib/operations/index");
-    const { registry } = await import("@/lib/operations/registry");
+    const { registry } = await import("@navwebmcp/server");
     const { roleSatisfies } = await import("@/lib/auth");
     const get = (n: string) => registry.find((o) => o.name === n)! as any; // eslint-disable-line @typescript-eslint/no-explicit-any
     return { get, roleSatisfies };
@@ -246,7 +246,7 @@ describe("support.bugs ops", () => {
 
   it("repro.invoke is accepted as-is by invoke({ calls }) and replays each call", async () => {
     const { get } = await ops();
-    const { inputObject } = await import("@/lib/schema");
+    const { inputObject } = await import("@navwebmcp/server");
     const r = await submitOk();
     const invoke = get("invoke");
     const input = inputObject(invoke.inputSchema).parse({ calls: r.report.repro!.invoke });
