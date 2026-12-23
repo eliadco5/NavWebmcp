@@ -1,6 +1,6 @@
 {
-  "$id": "urn:navwebmcp:spec:3.6.0:error-codes",
-  "version": "3.6.0",
+  "$id": "urn:navwebmcp:spec:3.8.0:error-codes",
+  "version": "3.8.0",
   "codes": {
     "UNAUTHENTICATED": {
       "retryable": false,
@@ -40,11 +40,23 @@
     },
     "INPUT_REQUIRED": {
       "retryable": false,
-      "hint": "Ask the user for every field in input.ask in one message (offer input.ask[].options when present), then re-call with input.known plus the answers. Nothing was done yet."
+      "hint": "In one message, ask the user for every field in input.ask (offer input.ask[].options when present) and mention each input.offer field as optional, then re-call with input.known plus the answers (leave out offered fields the user skips). Nothing was done yet."
     },
     "INPUT_DECLINED": {
       "retryable": false,
       "hint": "The user didn't give the details. Stop; do not retry."
+    },
+    "SECURE_INPUT_PENDING": {
+      "retryable": true,
+      "hint": "The user hasn't finished on the secure page yet. Give them input.ask[].url if they don't have it, and wait for the action.completed event (input.ask[].actionId); without events, re-call with the same arguments once they say they're done. Never ask for card details in the chat."
+    },
+    "SECURE_INPUT_INVALID": {
+      "retryable": false,
+      "hint": "A secure field takes only the ref the server gave (sec_…), for exactly this call. Never put card numbers or other secrets in arguments: leave the field out and the server sends the user a secure page."
+    },
+    "SECURE_INPUT_EXPIRED": {
+      "retryable": false,
+      "hint": "The secure page was cancelled or expired. Call again without the field to get a new page for the user."
     },
     "VALIDATION_FAILED": {
       "retryable": false,

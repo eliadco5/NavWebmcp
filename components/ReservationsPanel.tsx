@@ -4,7 +4,7 @@ import { bugComponent } from "@navwebmcp/bug-reporter/schema";
 import { useState, useEffect, useCallback } from "react";
 import { useBridge } from "@/app/providers";
 import { AvailabilityList } from "./AvailabilityList";
-import { ReservationList } from "./ReservationList";
+import { ReservationList, commentText } from "./ReservationList";
 import { ProvenanceBadge } from "./ProvenanceBadge";
 import { WaitTimeCard } from "./WaitTimeCard";
 import type { Slot, Reservation } from "@/lib/store";
@@ -23,6 +23,7 @@ export function ReservationsPanel() {
 
   const [bookingSlot, setBookingSlot] = useState<Slot | null>(null);
   const [guestName, setGuestName] = useState("");
+  const [comment, setComment] = useState("");
   const [bookingLoading, setBookingLoading] = useState(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
 
@@ -89,11 +90,13 @@ export function ReservationsPanel() {
         time: bookingSlot.time,
         partySize,
         name: guestName.trim(),
+        ...(comment.trim() && { comment: comment.trim() }),
       }) as { success: boolean; data?: { reservation: Reservation; validated: boolean }; error?: { message: string } };
 
       if (result.success) {
         setBookingSlot(null);
         setGuestName("");
+        setComment("");
         const searchResult = await call("searchAvailability", { date: searchDate, partySize }) as { success: boolean; data?: { slots: Slot[] } };
         if (searchResult.success && searchResult.data) setSlots(searchResult.data.slots);
       } else {
@@ -201,6 +204,19 @@ export function ReservationsPanel() {
                   />
                 </label>
               </div>
+              <div>
+                <label style={{ fontSize: 13, color: "#374151", display: "block", marginBottom: 4 }}>
+                  Comment <span style={{ color: "#9ca3af" }}>(optional)</span>
+                  <textarea
+                    value={comment}
+                    onChange={(e) => setComment(e.target.value)}
+                    placeholder="An occasion, an allergy, a seating wish"
+                    maxLength={500}
+                    rows={2}
+                    style={{ width: "100%", resize: "vertical", font: "inherit" }}
+                  />
+                </label>
+              </div>
               {bookingError && (
                 <p style={{ color: "#ef4444", fontSize: 13 }}>{bookingError}</p>
               )}
@@ -289,6 +305,9 @@ export function ReservationsPanel() {
                       <strong>{r.name}</strong> · {r.date} {r.time} · party of {r.partySize}
                       <span style={{ marginLeft: 8, fontSize: 11, color: "#6b7280" }}>({r.userId})</span>
                       <ProvenanceBadge p={r.createdBy} />
+                      {commentText(r.comment) && (
+                        <span style={{ display: "block", fontSize: 12, color: "#6b7280", fontStyle: "italic" }}>“{commentText(r.comment)}”</span>
+                      )}
                     </span>
                     {isAdmin && (
                       <button

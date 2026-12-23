@@ -52,7 +52,7 @@ describe('metering', () => {
     const sys: Actor = { type: 'system', userId: 'u_alice', role: 'customer', assurance: 'asserted' }
     expect((await executeDetailed('explore', {}, ctx(sys))).credits).toBeUndefined()
     // book runs 4 nested ops; only one ledger entry with one call.
-    await executeDetailed('book', { date: '2026-07-07', time: '18:00', partySize: 2, name: 'Dana' }, ctx(agent))
+    await executeDetailed('book', { date: '2026-07-07', time: '18:00', partySize: 2, name: 'Dana', offersShown: true }, ctx(agent))
     const rows = await listCreditLedgers()
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ principal: 'a:c_test', calls: 1, spent: 5 })

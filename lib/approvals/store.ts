@@ -16,6 +16,9 @@ const env = () => process.env.VERCEL_ENV ?? "dev";
 const recKey = (id: string) => `webmcp:approval:${env()}:rec:${id}`;
 const tokKey = (hash: string) => `webmcp:approval:${env()}:tok:${hash}`;
 const decKey = (id: string) => `webmcp:approval:${env()}:dec:${id}`;
+// 3.8.0: who runs the approved call (NX), and how it ended.
+const runKey = (id: string) => `webmcp:approval:${env()}:run:${id}`;
+const outKey = (id: string) => `webmcp:approval:${env()}:out:${id}`;
 
 function timeoutMs(): number {
   const n = Number(process.env.APPROVALS_REDIS_TIMEOUT_MS);
@@ -39,9 +42,10 @@ const ttlOf = (expiresAt: string) => Math.max(1000, Date.parse(expiresAt) - Date
 
 interface Decision { status: Exclude<ApprovalStatus, "pending">; at: string; session?: string }
 
-function merged(raw: string | null, dec: string | null): ApprovalRecord | null {
+function merged(raw: string | null, dec: string | null, out: string | null = null): ApprovalRecord | null {
   if (!raw) return null;
   const rec = JSON.parse(raw) as ApprovalRecord;
+  if (out) rec.outcome = JSON.parse(out);
   if (dec) {
     const d = JSON.parse(dec) as Decision;
     rec.status = d.status;
@@ -60,6 +64,7 @@ export const serverApprovalsPort: ApprovalsPort = {
       id, path: approvalPath(id), tokenHash: await tokenHashOf(input.token),
       userId: input.userId, clientId: input.clientId, ...(input.clientName && { clientName: input.clientName }),
       operation: input.operation, summary: input.summary, expiresAt: input.expiresAt, status: "pending",
+      ...(input.argsHash && { argsHash: input.argsHash }), ...(input.call && { call: input.call }),
     };
     try {
       const px = ttlOf(rec.expiresAt);
@@ -87,8 +92,8 @@ export const serverApprovalsPort: ApprovalsPort = {
     const r = await getRedis().catch(() => null);
     if (r) {
       try {
-        const [raw, dec] = await timed(Promise.all([r.get(recKey(id)), r.get(decKey(id))]));
-        const rec = merged(raw, dec);
+        const [raw, dec, out] = await timed(Promise.all([r.get(recKey(id)), r.get(decKey(id)), r.get(outKey(id))]));
+        const rec = merged(raw, dec, out);
         if (rec) return rec;
       } catch (err) {
         warn("get", err);
@@ -115,5 +120,36 @@ export const serverApprovalsPort: ApprovalsPort = {
       }
     }
     return memoryApprovalsPort.decide(id, by, decision);
+  },
+  async claimRun(id) {
+    const r = await getRedis().catch(() => null);
+    if (r) {
+      try {
+        const raw = await timed(r.get(recKey(id)));
+        if (raw) {
+          const rec = JSON.parse(raw) as ApprovalRecord;
+          return (await timed(r.set(runKey(id), new Date().toISOString(), { NX: true, PX: ttlOf(rec.expiresAt) }))) === "OK";
+        }
+      } catch (err) {
+        warn("claim", err);
+      }
+    }
+    return memoryApprovalsPort.claimRun(id);
+  },
+  async setOutcome(id, outcome) {
+    const r = await getRedis().catch(() => null);
+    if (r) {
+      try {
+        const raw = await timed(r.get(recKey(id)));
+        if (raw) {
+          const rec = JSON.parse(raw) as ApprovalRecord;
+          await timed(r.set(outKey(id), JSON.stringify(outcome), { PX: ttlOf(rec.expiresAt) + 3_600_000 }));
+          return;
+        }
+      } catch (err) {
+        warn("outcome", err);
+      }
+    }
+    return memoryApprovalsPort.setOutcome(id, outcome);
   },
 };

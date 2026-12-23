@@ -202,6 +202,17 @@ const BOOKING_TIMES = ["10:00", "12:00", "14:00", "18:00", "20:00"];
 
 // Extracted to standalone functions (rather than inline in FLOW_DEFS.booking/checkin)
 // so `journey` below can chain them without a self-referencing object literal.
+/** The arguments to re-call with after an INPUT_REQUIRED that only offers
+ *  optional fields (3.7.0), or undefined for anything else. */
+function offerOnlyKnown(err) {
+  const input = err?.code === "INPUT_REQUIRED" ? err.input : undefined;
+  return input?.offer?.length && input.ask?.length === 0 ? input.known : undefined;
+}
+
+function safeJson(t) {
+  try { return JSON.parse(t); } catch { return undefined; }
+}
+
 async function bookingPrimitiveSteps(input, callTool, acc) {
   const avail = await callTool("searchAvailability", { date: input.date, partySize: input.partySize });
   acc.push(avail);
@@ -480,9 +491,18 @@ async function laneB(flow, bearerToken, n, adminCookie) {
     const start = performance.now();
     const callComposite = async (name, args) => {
       calls.count += 1;
-      const res = await client.callTool({ name, arguments: args });
+      let res = await client.callTool({ name, arguments: args });
       tokens.input += estimateTokens({ name, arguments: args });
       tokens.output += mcpResultTokens(res);
+      // 3.7.0: book offers its optional comment once. The scripted user adds
+      // none, so the agent re-calls with input.known: one more round, counted.
+      const known = offerOnlyKnown(res.isError ? safeJson(res.content?.[0]?.text) : undefined);
+      if (known) {
+        calls.count += 1;
+        res = await client.callTool({ name, arguments: known });
+        tokens.input += estimateTokens({ name, arguments: known });
+        tokens.output += mcpResultTokens(res);
+      }
       if (res.isError) success = false;
       return res;
     };
@@ -584,12 +604,19 @@ async function laneC(flow, loginInfo, n, adminCookie) {
       let success = true;
       const start = performance.now();
       const callComposite = async (toolName, args) => {
-        const result = await page.evaluate(
+        let result = await page.evaluate(
           ([name, a]) => document.modelContext.executeTool(name, a),
           [toolName, args]
         );
         tokens.input += estimateTokens(args);
         tokens.output += estimateTokens(result);
+        // 3.7.0: the offer round, answered with nothing to add (see lane B).
+        const known = offerOnlyKnown(result?.success === false ? result.error : undefined);
+        if (known) {
+          result = await page.evaluate(([name, a]) => document.modelContext.executeTool(name, a), [toolName, known]);
+          tokens.input += estimateTokens(known);
+          tokens.output += estimateTokens(result);
+        }
         if (!result?.success) success = false;
         return result;
       };

@@ -160,9 +160,11 @@ describe('a view\'s calls are ordinary tool calls', () => {
     await connect('customer', 'u_alice', { apps: true })
     const avail = await call('searchAvailability', { date: '2026-08-14', partySize: 2 })
     const slot = avail.structuredContent.slots.find((s: { available: boolean }) => s.available)
-    const booked = await call('book', { date: slot.date, time: slot.time, partySize: 2, name: 'From the view', idempotencyKey: 'view-test-1' })
+    const booked = await call('book', { date: slot.date, time: slot.time, partySize: 2, name: 'From the view', idempotencyKey: 'view-test-1', comment: 'Window, please', offersShown: true })
     expect(booked.isError, booked.content[0].text).toBeFalsy()
     expect(booked.structuredContent.reservation.name).toBe('From the view')
+    // 3.7.0: the comment the view sends is stored, and wrapped as untrusted for the model.
+    expect(booked.structuredContent.reservation.comment).toEqual({ untrusted: 'Window, please' })
     expect(audited.some((a) => a.operation === 'book' && a.success && a.actor?.type === 'agent')).toBe(true)
   })
 
@@ -170,7 +172,7 @@ describe('a view\'s calls are ordinary tool calls', () => {
     await connect('customer', 'u_alice', { apps: true })
     const avail = await call('searchAvailability', { date: '2026-08-15', partySize: 2 })
     const slot = avail.structuredContent.slots.find((s: { available: boolean }) => s.available)
-    const id = (await call('book', { date: slot.date, time: slot.time, partySize: 2, name: 'Cancel me' })).structuredContent.reservation.id
+    const id = (await call('book', { date: slot.date, time: slot.time, partySize: 2, name: 'Cancel me', offersShown: true })).structuredContent.reservation.id
     const ask = await call('cancelReservation', { reservationId: id })
     expect(ask.isError).toBe(true)
     const e = err(ask)
@@ -220,7 +222,7 @@ describe('review_action', () => {
     await connect('customer', 'u_alice', { apps: true })
     const avail = await call('searchAvailability', { date: '2026-08-16', partySize: 2 })
     const slot = avail.structuredContent.slots.find((s: { available: boolean }) => s.available)
-    const id = (await call('book', { date: slot.date, time: slot.time, partySize: 2, name: 'Review me' })).structuredContent.reservation.id
+    const id = (await call('book', { date: slot.date, time: slot.time, partySize: 2, name: 'Review me', offersShown: true })).structuredContent.reservation.id
     const r = await call('review_action', { name: 'cancelReservation', args: { reservationId: id } }) as Res
     expect(r.isError, r.content[0].text).toBeFalsy()
     expect(r.structuredContent).toMatchObject({ name: 'cancelReservation', args: { reservationId: id } })

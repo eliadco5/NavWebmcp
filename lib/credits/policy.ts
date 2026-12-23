@@ -4,7 +4,7 @@
 // its size and with the number of operations it carries; the server decides
 // how many credits to hand back on each response. On top of SMB we charge by
 // operation type and by time spent running, so long calls cost more.
-import { REQUEST_COST, bytesOf, missingAsks, weightOf, type Actor, type Operation } from "@navwebmcp/server";
+import { REQUEST_COST, bytesOf, missingAsks, missingOffers, weightOf, type Actor, type Operation } from "@navwebmcp/server";
 
 // The published cost (creditCost) and its parts live in @navwebmcp/server.
 export { REQUEST_COST, weightOf, bytesOf, creditCost, CREDIT_COST_DESCRIPTION } from "@navwebmcp/server";
@@ -120,8 +120,12 @@ export function chargeFor(
   op: AnyOp | undefined,
   args: Record<string, unknown>,
   lookup: (name: string) => AnyOp | undefined,
-  p: Profile
+  p: Profile,
+  actor?: Pick<Actor, "type">
 ): { charge: number; weight: number; estimatedOps: number } {
+  // 3.7.0: an offer round (an agent left out an optional field the server
+  // offers) runs nothing either, like an asking round.
+  const asking = (o: AnyOp | undefined, a: unknown) => missingAsks(o, a).length > 0 || missingOffers(o, a, actor).length > 0;
   let weight = weightOf(op);
   let estimatedOps = 0;
   if (op?.dispatchesOps) {
@@ -133,10 +137,10 @@ export function chargeFor(
     // Each dispatched op, plus whatever a composite among them runs itself.
     // A dryRun, or a call that leaves out a field the server asks for (3.3.0),
     // runs nothing underneath and pays read weight.
-    const runsNothing = (c: { name: string; args?: unknown }) => isDryRun(c.args) || missingAsks(lookup(c.name), c.args).length > 0;
+    const runsNothing = (c: { name: string; args?: unknown }) => isDryRun(c.args) || asking(lookup(c.name), c.args);
     estimatedOps = calls.reduce((sum, c) => sum + 1 + (runsNothing(c) ? 0 : lookup(c.name)?.credits?.weight ?? 0), 0);
     weight = Math.max(weight, calls.reduce((sum, c) => sum + (runsNothing(c) ? 1 : weightOf(lookup(c.name))), 0));
-  } else if ((isDryRun(args) || missingAsks(op, args).length > 0) && op?.permission === "write") {
+  } else if ((isDryRun(args) || asking(op, args)) && op?.permission === "write") {
     // dryRun (2.6.0), or the server asking for missing fields (3.3.0): nothing
     // runs but the checks and the operation's own reads, charged as a read.
     weight = 1;
