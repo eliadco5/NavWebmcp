@@ -1102,5 +1102,66 @@ if (process.env.E2E_WEBHOOKS === "1") {
   recv.close();
 }
 
+// 3.11.0: OAuth client credentials for services, and services on MCP.
+{
+  console.log("client credentials (3.11.0)");
+  const { SignJWT, exportJWK, generateKeyPair } = await import(pathToFileURL(req.resolve("jose")));
+  const admin = (method, body) => fetch(`${BASE}/api/admin/service-clients`, {
+    method, headers: { "Content-Type": "application/json", Origin: BASE, Cookie: bob.cookie }, body: JSON.stringify(body),
+  }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  const meta = await (await fetch(`${BASE}/.well-known/oauth-authorization-server`)).json();
+  check("metadata advertises client_credentials and private_key_jwt", meta.grant_types_supported.includes("client_credentials") && meta.token_endpoint_auth_methods_supported.includes("private_key_jwt"), meta);
+  const tokenAt = (form, basic) => fetch(meta.token_endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", ...(basic && { Authorization: `Basic ${Buffer.from(`${basic[0]}:${basic[1]}`).toString("base64")}` }) },
+    body: new URLSearchParams(form),
+  }).then(async (r) => ({ status: r.status, body: await r.json() }));
+
+  const reg = await admin("POST", { id: "e2e-reports", operations: ["getStoreStats", "getWaitTime"] });
+  check("an admin registers a service client; the secret comes once", reg.status === 200 && typeof reg.body.data?.clientSecret === "string", reg);
+  const { clientId, clientSecret } = reg.body.data ?? {};
+  const t = await tokenAt({ grant_type: "client_credentials", resource: `${BASE}/api/mcp` }, [clientId, clientSecret]);
+  check("client_credentials with the secret gives a svc. token, no refresh token", t.status === 200 && t.body.access_token?.startsWith("svc.") && !t.body.refresh_token, t);
+  const svcCall = (name, params, bearer) => fetch(`${BASE}/api/service/call`, {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${bearer}` }, body: JSON.stringify({ name, params }),
+  });
+  check("the token calls an internal op on /api/service/call", (await svcCall("getStoreStats", {}, t.body.access_token)).status === 200);
+  const sm = await mcp(t.body.access_token);
+  const caps = text(await sm.callTool({ name: "getCapabilities", arguments: {} }));
+  const capNames = caps.tools.map((x) => x.name);
+  check("on MCP the service sees its public ops only", capNames.includes("getWaitTime") && !capNames.includes("getStoreStats") && !capNames.includes("getOccupancy"), capNames);
+  const wait = await sm.callTool({ name: "invoke", arguments: { name: "getWaitTime", args: { partySize: 2 } } });
+  check("on MCP it runs a listed public op", !wait.isError, wait);
+  const hidden = await sm.callTool({ name: "invoke", arguments: { name: "getStoreStats", args: {} } });
+  check("on MCP its internal op is UNKNOWN_TOOL", text(hidden).code === "UNKNOWN_TOOL", text(hidden));
+  const sctx = text(await sm.callTool({ name: "getContext", arguments: {} }));
+  check("getContext over MCP says it is the service", sctx.service?.id === "e2e-reports" && sctx.user === null, sctx);
+  await sm.close();
+
+  const { publicKey, privateKey } = await generateKeyPair("ES256", { extractable: true });
+  const jwk = { ...(await exportJWK(publicKey)), kid: "e2e", alg: "ES256" };
+  const kreg = await admin("POST", { id: "e2e-billing", operations: ["getWaitTime"], jwks: { keys: [jwk] } });
+  check("a key-based client registers without a secret", kreg.status === 200 && kreg.body.data?.authMethod === "private_key_jwt" && !kreg.body.data.clientSecret, kreg);
+  const sign = (jti) => new SignJWT({ jti }).setProtectedHeader({ alg: "ES256", kid: "e2e" }).setIssuer("svcc_e2e-billing").setSubject("svcc_e2e-billing")
+    .setAudience(meta.token_endpoint).setIssuedAt().setExpirationTime("2m").sign(privateKey);
+  const jwtForm = (a) => ({ grant_type: "client_credentials", client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", client_assertion: a });
+  const a1 = await sign(crypto.randomUUID());
+  const jt = await tokenAt(jwtForm(a1));
+  check("a signed JWT assertion gets a token", jt.status === 200 && jt.body.access_token?.startsWith("svc."), jt);
+  check("the same assertion again is refused (jti once)", (await tokenAt(jwtForm(a1))).body.error === "invalid_client");
+  check("a service client may use no other grant", (await tokenAt({ grant_type: "refresh_token", refresh_token: "x" }, [clientId, clientSecret])).body.error === "unauthorized_client");
+
+  const del = await admin("DELETE", { id: "e2e-reports" });
+  check("deleting the client is accepted", del.status === 200, del);
+  check("its earlier token is refused on the service route (401)", (await svcCall("getStoreStats", {}, t.body.access_token)).status === 401);
+  const mcpAfter = await fetch(`${BASE}/api/mcp`, {
+    method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${t.body.access_token}` },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+  });
+  check("and on MCP (401)", mcpAfter.status === 401, mcpAfter.status);
+  check("and at the token endpoint (invalid_client)", (await tokenAt({ grant_type: "client_credentials" }, [clientId, clientSecret])).body.error === "invalid_client");
+  await admin("DELETE", { id: "e2e-billing" });
+}
+
 console.log(`\n${pass} passed, ${failCount} failed`);
 process.exit(failCount ? 1 : 0);

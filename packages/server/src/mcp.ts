@@ -7,12 +7,12 @@ import { z } from "zod";
 import { registry, getOpByName } from "./registry.js";
 import { fail, type InputRequest } from "./result.js";
 import { accessOf, canAccess, type Access, type TokenScope } from "./scope.js";
-import { idpOf, type Principal } from "./access.js";
+import { idpOf, type Principal, type ServiceIdentity } from "./access.js";
 import { getLoaded } from "./loaded-tools.js";
 import { inputObject, outputObject, toJsonSchema } from "./schema.js";
 import { roles, type Role } from "./roles.js";
 import type { Actor, CallMeta, Operation } from "./types.js";
-import { executeDetailed, requestMeta } from "./execute.js";
+import { executeDetailed, requestMeta, serviceContext } from "./execute.js";
 import type { ConfirmationInfo, CreditInfo, IdempotencyInfo, ProtocolError, Result } from "./result.js";
 import { FORMAT_HEADER, TEXT_FORMATS, type TextFormat } from "./protocol.js";
 import { UNTRUSTED_HEADER, untrustedModeFrom, wrapUntrusted, wrappedShape, type UntrustedMode } from "./untrusted.js";
@@ -144,6 +144,9 @@ interface McpContext {
   scope?: TokenScope;
   /** The IdP principal's grants and denies (2.11.0), for tools/list too. */
   principal?: Principal;
+  /** 3.11.0: another service connected with its service token. tools/list is
+   *  its list (the host passes only its public operations). */
+  service?: ServiceIdentity;
   /** The client renders MCP Apps views (3.1.0; lib/apps/hosts.ts). Set by the
    *  route once it has read the request's messages (setAppsHost). */
   apps?: boolean;
@@ -183,15 +186,17 @@ export function withMcpAuthRole(
   getRole: (req: Request) => Role | undefined,
   getToken: (req: Request) => string | undefined,
   getScope: (req: Request) => TokenScope | undefined = () => undefined,
-  getPrincipal: (req: Request) => Principal | undefined = () => undefined
+  getPrincipal: (req: Request) => Principal | undefined = () => undefined,
+  getService: (req: Request) => ServiceIdentity | undefined = () => undefined
 ): (req: Request) => Promise<Response> {
   return (req: Request) => {
     const role = getRole(req) ?? lowestRole();
     const token = getToken(req) ?? "";
     const scope = getScope(req);
     const principal = getPrincipal(req);
+    const service = getService(req);
     return mcpContext.run({
-      role, token, ...(scope && { scope }), ...(principal && { principal }),
+      role, token, ...(scope && { scope }), ...(principal && { principal }), ...(service && { service }),
       format: formatFromRequest(req), untrusted: untrustedFromRequest(req),
     }, () => handler(req));
   };
@@ -691,7 +696,7 @@ export function wrapOutput(op: AnyOp, input: Record<string, unknown>, data: unkn
 export function registerMcpTools(server: McpServer, options: McpToolsOptions = {}) {
   const ctx = mcpContext.getStore();
   const callerRole: Role = ctx?.role ?? options.anonymousRole ?? lowestRole();
-  const callerAccess: Access = accessOf({ role: callerRole, scope: ctx?.scope, principal: ctx?.principal });
+  const callerAccess: Access = accessOf({ role: callerRole, scope: ctx?.scope, principal: ctx?.principal, service: ctx?.service });
   const token: string = ctx?.token ?? "";
   const connectionFormat: TextFormat = ctx?.format ?? "pretty";
   const untrusted: UntrustedMode = ctx?.untrusted ?? "wrap";
@@ -717,7 +722,10 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
       const role = authInfo?.extra?.role as Role | undefined;
       const scope = authInfo?.extra?.scope as TokenScope | undefined;
       const principal = authInfo?.extra?.principal as Principal | undefined;
-      const elicitation = elicitationAnswer(sdkCtx?.mcpReq);
+      // 3.11.0: a service connected with its service token (no person behind it).
+      const service = authInfo?.extra?.service as ServiceIdentity | undefined;
+      // A service is never sent an elicitation, so it has no answers to give.
+      const elicitation = service ? undefined : elicitationAnswer(sdkCtx?.mcpReq);
       // 3.6.0: the user agreed to open the approval page; give them a moment to decide there.
       if (elicitation?.siteTokens?.length && elicitation.siteAccepted) await waitForSite(elicitation.siteTokens);
       const meta: CallMeta = {
@@ -752,7 +760,7 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
       // this accessor in either way). Unknown when neither carried it.
       // 3.3.0: the user's answers to an input form, merged into the call; a
       // declined form ends it here, before anything runs.
-      const answered = inputAnswer(sdkCtx?.mcpReq);
+      const answered = service ? undefined : inputAnswer(sdkCtx?.mcpReq);
       if (answered?.declined) {
         return errorResult(fail("INPUT_DECLINED", "The user didn't give the details; nothing was done.").error, undefined, false, format);
       }
@@ -761,7 +769,7 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
         if (target) input = withArgs(op, input, answered.args);
       }
       // 3.8.0: back from a secure page: fill in the refs, once the user is done there.
-      const secured = answered ? undefined : secureAnswer(sdkCtx?.mcpReq);
+      const secured = answered || service ? undefined : secureAnswer(sdkCtx?.mcpReq);
       if (secured?.declined) {
         return errorResult(fail("INPUT_DECLINED", "The user didn't open the secure page; nothing was done.").error, undefined, false, format);
       }
@@ -775,7 +783,8 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
 
       const client = server.server?.getClientVersion?.();
       const clientId: string = authInfo?.clientId ?? userId;
-      await options.onClient?.(clientId, client?.name, client?.version);
+      // A service is no agent client of a person's: nothing to record for the Agent tab.
+      if (!service) await options.onClient?.(clientId, client?.name, client?.version);
       const actor: Actor = {
         type: "agent",
         userId,
@@ -792,16 +801,21 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
       const bearerToken: string = authInfo?.token ?? "";
       // execute() re-checks the role on every call (defense-in-depth on
       // top of the registration-time gate above) and audits the outcome.
+      // 3.11.0: a service runs as itself (its list, its hourly limit, no
+      // credits, audited as service:<id>), on the mcp channel.
       const { result, credits } = await executeDetailed(
         op.name,
         input,
-        { userId, role, token: bearerToken, ...(scope && { scope }), ...(principal && { principal }), actor, meta }
+        service
+          ? serviceContext(service, bearerToken, undefined, meta)
+          : { userId, role, token: bearerToken, ...(scope && { scope }), ...(principal && { principal }), actor, meta }
       );
       absolutizeApprovals(result);
       // A client that can elicit gets the approval question asked of its user
       // directly, instead of a CONFIRMATION_REQUIRED for the model to relay:
-      // by form or by URL, as the write and the client allow (3.6.0).
-      const modes = elicitationModes(server.server?.getClientCapabilities?.());
+      // by form or by URL, as the write and the client allow (3.6.0). A
+      // service has no user to ask: its owner decides on the site (3.10.0).
+      const modes = service ? { form: false, url: false } : elicitationModes(server.server?.getClientCapabilities?.());
       if (modes.form || modes.url) {
         const asks = pendingConfirmations(op, input, result);
         if (asks) {

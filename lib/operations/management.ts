@@ -23,7 +23,7 @@ function svc() {
  *  internal step) has that output masked. A caller's own attempt at an
  *  internal name is shown exactly as an attempt at a made-up one would be.
  *  Undefined for anyone but an agent, who sees everything as before. */
-type AuditLike = { category: string; action: string; channel: string; errorCode?: string; output?: unknown; target?: { type: string } };
+type AuditLike = { category: string; action: string; channel: string; errorCode?: string; output?: unknown; target?: { type: string }; actor?: { service?: unknown } };
 function agentView(ctx: OperationContext) {
   if (ctx.actor?.type !== "agent") return undefined;
   const names = [...getOpByName().values()].filter((o) => o.visibility === "internal").map((o) => o.name);
@@ -32,7 +32,8 @@ function agentView(ctx: OperationContext) {
   const lookupFailure = (e: AuditLike) =>
     e.errorCode === "UNKNOWN_TOOL" && (e.output as { message?: unknown } | undefined)?.message === `No operation named '${e.action}'.`;
   const keep = (e: AuditLike) =>
-    e.channel !== "service" && e.target?.type !== "service" && !(e.category === "operation" && internal.has(e.action) && !lookupFailure(e));
+    // 3.11.0: a service over MCP is on the mcp channel; its actor still says service.
+    e.channel !== "service" && !e.actor?.service && e.target?.type !== "service" && !(e.category === "operation" && internal.has(e.action) && !lookupFailure(e));
   const scrub = <T extends AuditLike>(e: T): T =>
     mentions && e.output !== undefined && mentions.test(JSON.stringify(e.output)) && !lookupFailure(e)
       ? { ...e, output: { masked: true, ...(e.errorCode && { code: e.errorCode }) } }

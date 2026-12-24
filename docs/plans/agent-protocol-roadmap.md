@@ -103,8 +103,11 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | 3.x B1 | 3.4.0 | Shipped (PR #59) | Events by webhook | ChatGPT (webhook only) can receive our events |
 | 3.x B2 | 3.5.0 | Shipped (PR #60) | Events by push (`events/stream`) | OpenCode (push only) can receive our events |
 | 3.x A4 | 3.6.0 | Shipped (PR #61) | Elicitation in both modes: "Are you sure?" forms, approval on the site (URL mode) | Money and access changes need the person's own approval on our site, which no client or model can fake |
-| 3.x A5 | 3.7.0 | This PR | Offers: optional fields the server shows the user once (a reservation comment) | The user sees what the site's own form would show, not only what the operation needs |
-| 3.x C | 3.x | Next | OAuth Client Credentials | Background services connect without a person signing in |
+| 3.x A5 | 3.7.0 | Shipped (PR #63) | Offers: optional fields the server shows the user once (a reservation comment) | The user sees what the site's own form would show, not only what the operation needs |
+| — | 3.8.0 | Shipped (PR #64) | Secure input (not in the plan): card details on the site's own page, the server finishes the call and sends `action.completed` | Payments without the card ever reaching the model |
+| — | 3.9.0 | Shipped (PR #65) | Public and internal operations, service tokens (not in the plan) | Modules and other services call internal APIs that agents never see |
+| — | 3.10.0 | Shipped (PR #66) | A person approves a service's confirmed writes (not in the plan) | A service can ask for a write; its owner decides on the site |
+| 3.x C | 3.11.0 | This PR | OAuth Client Credentials, and services on MCP | Background services get their own short-lived tokens, without a person signing in or an admin copying a token |
 | 3.x D | 3.x | | Tasks: long-running calls | Work longer than the 15-second deadline, and approvals that wait |
 | Later | — | | Code mode, second implementation, real-LLM benchmark | Proof the protocol carries the claim |
 
@@ -1035,6 +1038,12 @@ also sees its optional boxes (a comment), an agent doesn't unless the user raise
 
 ### 3.x C: OAuth Client Credentials (`io.modelcontextprotocol/oauth-client-credentials`)
 
+**Shipped in 3.11.0.** Built on 3.9.0's service identity rather than a new principal: a
+service client (`POST /api/admin/service-clients`) gets `svc.` tokens through
+`grant_type=client_credentials`, authenticating by JWT assertion (`private_key_jwt`) or a
+rotatable secret, and the MCP endpoint accepts them (the service's public operations only).
+SEP-1933 (workload identity federation) is still to re-check.
+
 **Today:** every token belongs to a person who signed in. A background service (a
 scheduled job, a CI pipeline, another backend) has no way in without a person's token.
 
@@ -1107,8 +1116,8 @@ extension blocks as before; cancel, TTL expiry, and a restarted instance still s
    an IdP keep the built-in users (`AUTH_MODE=local`, the default).
 10. **3.x order:** A (MCP Apps), A2 (Zod 4 and the full Apps SDK), A3 (asking for missing
     input), B1 and B2 (webhook and push events) and A4 (elicitation in both modes) have
-    shipped, through 3.6.0; A5 (offers) is 3.7.0. Left: C (OAuth Client Credentials), then D
-    (Tasks). Change it?
+    shipped, through 3.6.0; A5 (offers) is 3.7.0. C (OAuth Client Credentials) is 3.11.0.
+    Left: D (Tasks). Change it?
 11. **Webhook delivery queue (3.x B):** answered (2026-12-17). No queue product: the event
     log in Redis is the queue. The first attempt runs after the write (`after` /
     `waitUntil`), retries on later requests, and a daily Vercel Cron (Hobby) sweeps the rest.

@@ -1,9 +1,7 @@
 import { readJsonOrEmpty } from "@/lib/http-limits";
 import { NextRequest } from "next/server";
-import { registry } from "@/lib/operations/server";
-import { hasSecureField } from "@navwebmcp/server";
 import { auditAdmin } from "@/lib/audit";
-import { getUserById } from "@/lib/auth";
+import { serviceGrantProblems } from "@/lib/services/grant";
 import { requireAdmin, isResponse } from "@/lib/management/guard";
 import { revokeService } from "@/lib/management/service-tokens";
 import { removeServiceWebhook, setServiceWebhook, webhookUrlProblem } from "@/lib/services/webhooks";
@@ -34,21 +32,10 @@ export async function POST(req: NextRequest) {
     return Response.json({ success: false, error: { code: "HANDLER_ERROR", message: "Service tokens need AUTH_SECRET set on this server." } }, { status: 503 });
   }
   const body = (await readJsonOrEmpty(req)) as { id?: unknown; operations?: unknown; expiresInS?: unknown; owner?: unknown; webhook?: unknown };
-  const problems = serviceTokenProblems(body.id, body.operations);
-  if (problems.length === 0) {
-    const byName = new Map(registry.filter((op) => !op.alwaysOn).map((op) => [op.name, op]));
-    for (const name of body.operations as string[]) {
-      const op = byName.get(name);
-      if (!op) problems.push(`operations: no operation '${name}'.`);
-      else if (hasSecureField(op)) problems.push(`operations: '${name}' needs a person to enter something on the site; a service can't call it.`);
-    }
-  }
+  const owner = body.owner === undefined ? admin.user.id : body.owner;
+  const problems = serviceGrantProblems(body.id, body.operations, owner);
   if (body.expiresInS !== undefined && (typeof body.expiresInS !== "number" || !Number.isFinite(body.expiresInS))) {
     problems.push("expiresInS: a number of seconds.");
-  }
-  const owner = body.owner === undefined ? admin.user.id : body.owner;
-  if (typeof owner !== "string" || getUserById(owner)?.role !== "admin") {
-    problems.push("owner: the user id of an admin, who approves this service's confirmed writes.");
   }
   const webhook = body.webhook as { url?: unknown } | undefined;
   if (webhook !== undefined) {
