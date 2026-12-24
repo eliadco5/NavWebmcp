@@ -8,18 +8,15 @@
 // on the same store, endpoint check and delivery worker.
 import { ProtocolError, type McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import type { Role } from "@/lib/auth";
-import type { TokenScope } from "@navwebmcp/server";
-import type { Principal } from "@navwebmcp/server";
-import { idpOf } from "@/lib/audit";
 import { credits as creditsPort } from "@navwebmcp/server";
 import { bytesOf } from "@/lib/credits/policy";
 import { requestMeta } from "@navwebmcp/server";
 import type { Actor } from "@navwebmcp/server";
 import { EVENTS_ERRORS, EVENTS_EXTENSION_ID, EventsError, listEventTypes, pollEvents, type Viewer } from "@/lib/events/poll";
-import { subscribe, unsubscribe } from "@/lib/events/webhooks/handlers";
+import { getSubscription, subscribe, unsubscribe } from "@/lib/events/webhooks/handlers";
 import { acquireStreamSlot, onCancel, prepareStream, runStream, SUBSCRIPTION_ID_KEY } from "@/lib/events/stream";
 import { registerExperimentalWebhooks, experimentalWebhookControl } from "@/lib/events/webhooks/experimental";
+import { viewerFromAuth } from "@/lib/events/viewer";
 // Installs the server event log (Redis when configured) and the write hooks.
 import "@/lib/events";
 // ...and the admin view of webhook subscriptions (listWebhookSubscriptions).
@@ -35,28 +32,14 @@ interface HandlerContext {
 /** Params pass through untouched: pollEvents validates them, with field details. */
 const AnyParams = z.object({}).passthrough();
 
+/** 3.12.3 (security P8): the one shared mapping (lib/events/viewer.ts). */
 function viewerOf(ctx: HandlerContext): { viewer: Viewer; actor: Actor } {
-  const auth = ctx?.http?.authInfo;
-  const userId = auth?.extra?.userId as string | undefined;
-  const role = auth?.extra?.role as Role | undefined;
-  if (!userId || !role) throw new ProtocolError(EVENTS_ERRORS.Forbidden, "A valid user token is required.", { reason: "unauthenticated" });
-  // 3.11.0: a service over MCP has no person's events to read; the outcomes of
-  // its own requests go to its webhook or /api/service/actions/<id> (3.10.0).
-  if (auth?.extra?.service) {
-    throw new ProtocolError(EVENTS_ERRORS.Forbidden, "Services don't read events; register a webhook for your requests' outcomes, or read /api/service/actions/<id>.", { reason: "service" });
+  try {
+    const { viewer, actor } = viewerFromAuth(ctx?.http?.authInfo);
+    return { viewer, actor };
+  } catch (err) {
+    return asProtocolError(err);
   }
-  const clientId = auth?.clientId ?? userId;
-  const scope = auth?.extra?.scope as TokenScope | undefined;
-  const principal = auth?.extra?.principal as Principal | undefined;
-  return {
-    viewer: { userId, role, clientId, ...(scope && { scope }) },
-    actor: {
-      type: "agent", userId, role, assurance: "verified",
-      sessionId: auth?.extra?.sid as string | undefined,
-      agent: { clientId },
-      ...idpOf(principal),
-    },
-  };
 }
 
 function checkMcpName(c: HandlerContext, params: unknown): void {
@@ -172,6 +155,26 @@ export function registerEvents(server: McpServer): void {
   // 3.4.0: webhook delivery. Ours unless EVENTS_WEBHOOK_CONTROL=experimental.
   if (experimentalWebhookControl()) {
     registerExperimentalWebhooks(server);
+    // 3.12.3 (security P8): the helper's subscribe and unsubscribe run behind
+    // the same door as ours: the shared caller mapping (a service is refused),
+    // then credits and the freeze, before any slot, verification or record.
+    for (const method of ["events/subscribe", "events/unsubscribe"] as const) {
+      const inner = (s as unknown as { _getRequestHandler(m: string): ((req: unknown, ctx: unknown) => Promise<object>) | undefined })._getRequestHandler(method);
+      if (!inner) throw new Error(`The experimental webhook control didn't register ${method}.`);
+      s.setRequestHandler(method, { params: AnyParams }, async (params, ctx) => {
+        const c = ctx as HandlerContext;
+        const { actor } = viewerOf(c);
+        return metered(method, params, c, actor, async () => {
+          const out = (await inner({ method, params }, ctx)) as { id?: unknown; refreshBefore?: unknown };
+          // The grant's real end (capped at the token's expiry), not the helper's own reckoning.
+          if (method === "events/subscribe" && typeof out.id === "string") {
+            const rec = await getSubscription(out.id);
+            if (rec) out.refreshBefore = new Date(rec.refreshBefore).toISOString();
+          }
+          return out;
+        });
+      });
+    }
   } else {
     s.setRequestHandler("events/subscribe", { params: AnyParams }, async (params, ctx) => {
       const c = ctx as HandlerContext;

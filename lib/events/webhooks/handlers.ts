@@ -106,12 +106,17 @@ export async function subscribe(raw: unknown, viewer: Viewer, subscriber: Omit<S
     throw new EventsError(EVENTS_ERRORS.CallbackEndpointError, "The callback endpoint failed verification.", { reason: verified.reason });
   }
   const start = await startOf(params.name, args, viewer, params.cursor, params.maxAgeMs, now);
-  const refreshBefore = now + grantTtl(params.ttlMs);
+  // 3.12.3 (security P8): the grant never outlives the token that asked for it;
+  // refreshing with a newer token extends it.
+  const refreshBefore = Math.min(now + grantTtl(params.ttlMs), viewer.tokenExp ?? Infinity);
   let out;
   try {
     out = await upsert({
       ...key,
-      subscriber: { userId: viewer.userId, role: viewer.role, clientId: viewer.clientId, ...(viewer.scope && { scope: viewer.scope }), ...subscriber },
+      subscriber: {
+        userId: viewer.userId, role: viewer.role, clientId: viewer.clientId, ...(viewer.scope && { scope: viewer.scope }),
+        ...(viewer.tokenExp !== undefined && { tokenExp: viewer.tokenExp }), ...subscriber,
+      },
       secret: secret!, refreshBefore, start,
     }, op);
   } catch (err) {

@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 3.12.2.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.12.3.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
@@ -219,7 +219,9 @@ A server that offers Events MAY offer webhook delivery, as in the Events extensi
 - **13.4.4** Every POST MUST carry `webhook-id`, `webhook-timestamp`, `webhook-signature` (Standard Webhooks, HMAC-SHA256 with the client's secret) and `X-MCP-Subscription-Id`. An event's body MUST be an `EventOccurrence` whose `cursor` is a safe watermark. **Check:** `events.webhook`
 - **13.4.5** The server MUST re-check the subscriber before every delivery (grant unexpired, agent client and authorising session not revoked, role and scope still allow the type, a customer only its own records), and MUST end a subscription that fails with a signed `terminated` envelope.
 - **13.4.6** The server MUST validate the destination address at delivery time and connect to the address it validated, and MUST NOT follow redirects.
-- **13.4.7** A grant is always finite: `refreshBefore` is never `null` (between 1 minute and 24 hours; 1 hour by default).
+- **13.4.7** A grant is always finite: `refreshBefore` is never `null` (between 1 minute and 24 hours; 1 hour by default). (≥ 3.12.3) It MUST NOT be later than the expiry of the token that created or last refreshed it; refreshing with a newer token extends it.
+- **13.4.9** (≥ 3.12.3) A service (11.5) MUST NOT hold an events subscription: `events/subscribe`, `events/unsubscribe`, `events/poll` and `events/stream` MUST refuse it with `-32024`, on every control path, before any slot, verification request or record, and delivery MUST end a subscription held under a service's identity. Every control path MUST admit `events/subscribe` and `events/unsubscribe` through credits (§ 12) first.
+- **13.4.10** (≥ 3.12.3) An event type is listed, subscribable and delivered only while the caller, with their current grants, denies and token scope, may call one of the read operations that expose its data. The re-checks of 13.4.5 and 13.5.4 MUST use the person's access as it is then.
 - **13.4.8** Each event is retried on its own with backoff, at most 5 attempts within 15 minutes; `410` and `413` are not retried. Delivery is at least once: receivers drop duplicates by `webhook-id`, and by `eventId` within a subscription.
 
 ### 13.5 Events by push (optional feature, ≥ 3.5.0)

@@ -19,7 +19,7 @@ without the fix.
 | P5 | Object-level authorization and deny enforcement | 9 | Fixed in 3.12.0 |
 | P6 | Confirmations, approvals and the payment workflow | 5 | Fixed in 3.12.1 |
 | P7 | Failing closed on Redis errors; secrets at rest | 5 | Fixed in 3.12.2 |
-| P8 | Events and service lifecycle | 6 | Open |
+| P8 | Events and service lifecycle | 6 | Fixed in 3.12.3 |
 | P9 | Untrusted content reaching agents | 12 | Open |
 | P10 | Audit completeness and integrity | 12 | Open |
 
@@ -78,7 +78,7 @@ In the report's order (severity, then as found).
 | 47 | Medium | In-page audit reports can be attached to arbitrary business records' history | Insufficient data authenticity · CWE-345 | P9 | Open |  |
 | 48 | Medium | SAML sign-in is not bound to the browser that started it, allowing login CSRF | Login CSRF · CWE-352 | P2 | Fixed | identity-csrf: "SAML: bound to the browser that started it" |
 | 49 | Medium | queryAudit paging cursor reveals internal operation and service activity hidden from agents | Observable discrepancy · CWE-203 | P5 | Fixed | object-authz: "an agent's audit query is shaped only by what it may see" |
-| 50 | Medium | Webhook event subscriptions keep delivering after the authorising agent token expires | Insufficient session expiration · CWE-613 | P8 | Open |  |
+| 50 | Medium | Webhook event subscriptions keep delivering after the authorising agent token expires | Insufficient session expiration · CWE-613 | P8 | Fixed | events-lifecycle: #50 (both control paths) |
 | 51 | Medium | Attacker-written repro.invoke calls are presented to admin agents as ready to run | Confused Deputy · CWE-441 | P9 | Open |  |
 | 52 | Medium | Deeply nested bug report data makes shared-state hydration fail for every request | Uncontrolled Recursion · CWE-674 | P4 | Fixed | shared-state-bounds: "a deeply nested report is refused"; shared-state isolation in hydrate/flush |
 | 53 | Medium | Bug report bundles bloat the shared state loaded by every request | Uncontrolled Resource Consumption · CWE-770 | P4 | Fixed | bugreport/submit: "is not a shared-state section" |
@@ -98,9 +98,9 @@ In the report's order (severity, then as found).
 | 67 | Low | Guests, tasks and shift notes created on two instances share ids and get overwritten | Identifier collision · CWE-694 | P4 | Fixed | shared-state-bounds: "new guests, tasks, notes … get ids"; "both sides adding a different record" |
 | 68 | Low | Merging instances discards other staff's guest communications when both logged one | Race condition · CWE-362 | P4 | Fixed | shared-state-bounds: "crmCommunications merge by commId" |
 | 69 | Low | createTask reuses an existing task's id after a deletion and overwrites that task | Identifier collision · CWE-694 | P4 | Fixed | shared-state-bounds: "createTask after deletions never reuses" |
-| 70 | Low | Revoking a service does not end its event webhook subscriptions | Insufficient session expiration · CWE-613 | P8 | Open |  |
-| 71 | Low | Experimental webhook subscribe skips credits and the admin freeze on agents | Missing authorization · CWE-862 | P8 | Open |  |
-| 72 | Low | Service tokens can subscribe to event webhooks on the experimental control path | Incorrect authorization · CWE-863 | P8 | Open |  |
+| 70 | Low | Revoking a service does not end its event webhook subscriptions | Insufficient session expiration · CWE-613 | P8 | Fixed | events-lifecycle: #70 |
+| 71 | Low | Experimental webhook subscribe skips credits and the admin freeze on agents | Missing authorization · CWE-862 | P8 | Fixed | events-lifecycle: #71 |
+| 72 | Low | Service tokens can subscribe to event webhooks on the experimental control path | Incorrect authorization · CWE-863 | P8 | Fixed | events-lifecycle: #72 (both control paths) |
 | 73 | Low | CSV audit export neutralizes formulas only at the very start of a cell | CSV injection · CWE-1236 | P10 | Open |  |
 | 74 | Low | Restricted admins can mint service credentials for operations their organisation denies them | Incorrect authorization · CWE-863 | P5 | Fixed | object-authz: "an admin can't give a service an operation they are denied" |
 | 75 | Low | Admin freeze of an agent is not enforced when the credit store answers slowly | Failing open · CWE-636 | P7 | Fixed | redis-fail-closed: #75 |
@@ -115,10 +115,10 @@ In the report's order (severity, then as found).
 | 84 | Low | Captured network responses stay in the page after logout for the next user | Insufficient Session Cleanup · CWE-212 | P9 | Open |  |
 | 85 | Low | Nested invoke returns guest and staff text unwrapped on wrapping MCP connections | Prompt injection · CWE-1427 | P9 | Open |  |
 | 86 | Low | Concurrent payBill calls charge the same bill twice | Race condition · CWE-367 | P6 | Fixed | approvals-payments: #86 |
-| 87 | Low | Deleted or re-registered service keeps sending outcomes to its previous webhook | Incomplete cleanup · CWE-459 | P8 | Open |  |
+| 87 | Low | Deleted or re-registered service keeps sending outcomes to its previous webhook | Incomplete cleanup · CWE-459 | P8 | Fixed | events-lifecycle: #87 |
 | 88 | Low | Service webhook signing secrets are stored in plaintext in Redis | Cleartext storage · CWE-312 | P7 | Fixed | redis-fail-closed: #88 |
 | 89 | Low | Admin REST routes ignore the organisation's per-operation denies | Incorrect authorization · CWE-863 | P5 | Fixed | object-authz: "admin REST routes follow the organisation's per-operation denies" |
 | 90 | Low | Customers can cancel a checked-in or billed reservation, escaping the bill and locking the table | Improper Workflow Enforcement · CWE-841 | P5 | Fixed | object-authz: "cancelling follows the reservation life cycle" |
 | 91 | Low | Revoked sessions and agent tokens are accepted again when the Redis read fails | Fail-open access control · CWE-636 | P7 | Fixed | redis-fail-closed: #91; credits-stress S12 |
 | 92 | Low | Payment reported as failed on the page stays redeemable and can still be charged | Improper workflow enforcement · CWE-841 | P6 | Fixed | approvals-payments: #92 |
-| 93 | Low | Events delivery ignores the IdP per-operation denies of the caller | Missing authorization · CWE-862 | P8 | Open |  |
+| 93 | Low | Events delivery ignores the IdP per-operation denies of the caller | Missing authorization · CWE-862 | P8 | Fixed | events-lifecycle: #93 |

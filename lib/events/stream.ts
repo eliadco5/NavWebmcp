@@ -27,7 +27,7 @@ import {
   type StartPoint, type Viewer,
 } from "./poll";
 import type { EventType } from "./types";
-import { currentViewer, revocation, terminationError } from "./access";
+import { currentViewer, recheck, terminationError } from "./access";
 import { onNextAppend } from "./wake";
 
 export const SUBSCRIPTION_ID_KEY = "io.modelcontextprotocol/subscriptionId";
@@ -250,6 +250,8 @@ export async function runStream(
   }
   let lastSent = Date.now();
   let lastAuth = began;
+  // 3.12.3 (security P8): the subscriber as last re-checked (current denies).
+  let reader: Viewer = currentViewer(viewer);
   // Nothing to replay without a cursor: the log is read from the head on.
   let fromMs = start.fromMs;
 
@@ -261,14 +263,15 @@ export async function runStream(
 
       if (now - lastAuth >= reauthMs()) {
         lastAuth = now;
-        const why = await revocation(type.name, args, viewer, opts.sid);
-        if (why) {
-          await send("notifications/events/terminated", { error: terminationError(why) }).catch(() => undefined);
+        const checked = await recheck(type.name, args, viewer, opts.sid, now);
+        if ("why" in checked) {
+          await send("notifications/events/terminated", { error: terminationError(checked.why) }).catch(() => undefined);
           return { ended: "terminated", sent };
         }
+        reader = checked.viewer;
       }
 
-      const read = await readFrom(type, args, currentViewer(viewer), pos, fromMs, READ_MAX);
+      const read = await readFrom(type, args, reader, pos, fromMs, READ_MAX);
       for (let i = 0; i < read.events.length; i++) {
         if (sink.signal.aborted) return { ended: "aborted", sent };
         const p = read.positions[i];

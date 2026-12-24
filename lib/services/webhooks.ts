@@ -12,6 +12,7 @@
 import crypto from "node:crypto";
 import { actionEventData, installActionObserver, type ActionObserver } from "@navwebmcp/server";
 import { getRecord, putRecord } from "@/lib/management/records";
+import { serviceRevokedAt } from "@/lib/management/service-tokens";
 import { checkUrl, GuardedFetchError } from "@/lib/net/guarded-fetch";
 import { newWebhookId, postSigned } from "@/lib/events/webhooks/sign";
 import { openSecret, sealSecret } from "@/lib/events/webhooks/store";
@@ -74,6 +75,27 @@ export async function serviceWebhook(id: string): Promise<ServiceWebhook | null>
   return { ...rest, secret: plain };
 }
 
+/** 3.12.3 (security P8): what an admin sees of a service's webhook: whether one
+ *  is active and where (origin and path: never the secret, never a query). */
+export async function webhookSummary(id: string): Promise<{ active: boolean; url?: string }> {
+  const rec = await getRecord<Stored>("serviceWebhooks", id);
+  if (!rec || "removed" in rec) return { active: false };
+  const u = new URL(rec.url);
+  return { active: true, url: `${u.origin}${u.pathname}` };
+}
+
+/** 3.12.3: a registration or mint without a webhook drops the previous one,
+ *  unless it says to keep it; delivery then goes only to what it gave. */
+export async function applyWebhookChoice(id: string, given: { url: string } | undefined, keep: boolean, by: string): Promise<string | undefined> {
+  if (given) return setServiceWebhook(id, given.url, by);
+  const rec = await getRecord<Stored>("serviceWebhooks", id);
+  if (!rec || "removed" in rec) return undefined;
+  if (!keep) await removeServiceWebhook(id, by);
+  // Kept by this registration: from now, so a revocation before it doesn't stop it.
+  else await putRecord<Stored>("serviceWebhooks", id, { ...rec, createdAt: new Date().toISOString(), by });
+  return undefined;
+}
+
 /** Waits between attempts: the first try, then 1 s, 5 s, 30 s. */
 export const RETRY_DELAYS_MS = [0, 1000, 5000, 30_000];
 
@@ -103,6 +125,10 @@ const observer: ActionObserver = async (a, o) => {
   const serviceId = a.userId.slice(SERVICE_PREFIX.length);
   const hook = await serviceWebhook(serviceId);
   if (!hook) return;
+  // 3.12.3 (security P8): a webhook set before the service was last revoked
+  // (or deleted) belongs to an earlier registration: nothing goes there.
+  const revokedAt = await serviceRevokedAt(serviceId).catch(() => Infinity);
+  if (revokedAt !== null && Date.parse(hook.createdAt) <= revokedAt) return;
   const body = JSON.stringify({ type: "action.completed", timestamp: o.at, data: actionEventData(a, o) });
   inBackground(() => deliverToService(serviceId, hook, body));
 };
