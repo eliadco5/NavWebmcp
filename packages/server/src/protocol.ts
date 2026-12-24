@@ -14,7 +14,7 @@
  * Bump rules and history: the NavWebMcp CHANGELOG.md.
  */
 export const PROTOCOL_NAME = "NavWebMcp";
-export const PROTOCOL_VERSION = "3.12.0";
+export const PROTOCOL_VERSION = "3.12.1";
 
 /** The normative spec this server conforms to (2.14.0): spec/SPEC.md, served at
  *  SPEC_PATH with its JSON Schemas under /spec/schemas/. Its version is the

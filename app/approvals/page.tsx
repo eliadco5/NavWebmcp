@@ -13,7 +13,16 @@ export const dynamic = "force-dynamic";
 export default async function ServiceApprovalsPage() {
   const { user } = await authenticateSession(await cookies());
   if (!user) redirect(`/login?returnTo=${encodeURIComponent("/approvals")}`);
-  const pending = user.role === "admin" ? await serverApprovalsPort.listPending(user.id) : [];
+  // 3.12.1 (security P6): a store that can't be read says so, not "nothing waiting".
+  let pending: Awaited<ReturnType<typeof serverApprovalsPort.listPending>> = [];
+  let failed = false;
+  if (user.role === "admin") {
+    try {
+      pending = await serverApprovalsPort.listPending(user.id);
+    } catch {
+      failed = true;
+    }
+  }
   return (
     <main style={{ minHeight: "100vh", display: "flex", justifyContent: "center", background: "var(--nav-bg)", padding: "48px 16px" }}>
       <div className="card" style={{ width: 640, padding: 32 }} data-testid="service-approvals">
@@ -23,6 +32,8 @@ export default async function ServiceApprovalsPage() {
         </p>
         {user.role !== "admin" ? (
           <p style={{ fontSize: 14 }}>Only admins own services.</p>
+        ) : failed ? (
+          <p style={{ fontSize: 14, color: "var(--nav-danger, #b42318)" }} role="alert" data-testid="service-approvals-error">The approvals list can&apos;t be read right now. Reload in a moment.</p>
         ) : pending.length === 0 ? (
           <p style={{ fontSize: 14 }} data-testid="service-approvals-empty">Nothing is waiting for you.</p>
         ) : (

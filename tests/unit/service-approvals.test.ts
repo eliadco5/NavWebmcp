@@ -119,7 +119,8 @@ describe('asking', () => {
     expect((await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002', confirm: true })).body.error.code).toBe('CONFIRMATION_REQUIRED')
     const dry = await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002', dryRun: true })
     const dryToken = dry.body.data.confirmation.token
-    expect((await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002', confirmationToken: dryToken })).body.error.code).toBe('CONFIRMATION_REQUIRED')
+    // 3.12.1: a service's dry run queues nothing, so its token has no approval: refused as stale.
+    expect((await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002', confirmationToken: dryToken })).body.error.code).toBe('CONFIRMATION_STALE')
     expect((await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002', confirmationToken: c.token })).body.error.code).toBe('CONFIRMATION_REQUIRED')
     expect((await reservation('res_002'))?.status).toBe('pending')
     expect((await action(m.data.token, c.actionId)).body.data).toMatchObject({ status: 'pending', operation: 'cancelAnyReservation' })

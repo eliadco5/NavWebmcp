@@ -85,9 +85,12 @@ export const stripePayments: PaymentsPort = {
       if (r.body.error?.code === "card_declined" || r.status === 402) {
         return { ok: false, code: "CARD_DECLINED", message: r.body.error?.message ?? "The card was declined." };
       }
-      return { ok: false, code: "GATEWAY_ERROR", message: r.body.error?.message ?? `Stripe answered ${r.status} (${String(r.body.status ?? "")}).` };
+      // 3.12.1: a server error or a payment left processing may still be charged.
+      const unknown = r.status >= 500 || (r.ok && r.body.status !== undefined && r.body.status !== "requires_payment_method" && r.body.status !== "canceled");
+      return { ok: false, code: "GATEWAY_ERROR", message: r.body.error?.message ?? `Stripe answered ${r.status} (${String(r.body.status ?? "")}).`, ...(unknown && { unknown: true }) };
     } catch (err) {
-      return { ok: false, code: "GATEWAY_ERROR", message: `Stripe isn't reachable: ${(err as Error).message}` };
+      // A timeout or a dropped connection: the charge may have gone through.
+      return { ok: false, code: "GATEWAY_ERROR", message: `Stripe didn't answer: ${(err as Error).message}`, unknown: true };
     }
   },
 };

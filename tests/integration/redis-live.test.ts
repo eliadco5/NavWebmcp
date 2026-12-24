@@ -345,4 +345,30 @@ describe.skipIf(!URL)('against a real Redis', () => {
       globalThis.__webhookBackground = undefined
     }
   })
+  // 3.12.1 (security P6, finding #36): one pending request per (service, op,
+  // arguments), a per-service cap, decided requests leave the lists.
+  it('the approvals store dedupes and caps a service\'s requests, and prunes decided ones', async () => {
+    const { serverApprovalsPort } = await import('@/lib/approvals/store')
+    const { ApprovalQueueFull } = await import('@navwebmcp/server')
+    process.env.SERVICE_MAX_PENDING_APPROVALS = '2'
+    try {
+      const svc = `live_${crypto.randomUUID().slice(0, 8)}`
+      const owner = `u_owner_${svc}`
+      const base = { userId: `service:${svc}`, clientId: '', operation: 'cancelAnyReservation', summary: 's',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(), approvers: [owner], service: { id: svc } }
+      const a = await serverApprovalsPort.create({ ...base, token: `t1_${svc}`, argsHash: 'h1' })
+      const again = await serverApprovalsPort.create({ ...base, token: `t2_${svc}`, argsHash: 'h1' })
+      expect(again.id).toBe(a.id)
+      expect(again.reused).toBe(true)
+      expect((await serverApprovalsPort.forToken(`t2_${svc}`))?.id).toBe(a.id)
+      await serverApprovalsPort.create({ ...base, token: `t3_${svc}`, argsHash: 'h2' })
+      await expect(serverApprovalsPort.create({ ...base, token: `t4_${svc}`, argsHash: 'h3' })).rejects.toBeInstanceOf(ApprovalQueueFull)
+      expect(await serverApprovalsPort.listPending(owner)).toHaveLength(2)
+      expect((await serverApprovalsPort.decide(a.id, { userId: owner }, 'declined')).ok).toBe(true)
+      expect(await serverApprovalsPort.listPending(owner)).toHaveLength(1)
+      await serverApprovalsPort.create({ ...base, token: `t5_${svc}`, argsHash: 'h3' })
+    } finally {
+      delete process.env.SERVICE_MAX_PENDING_APPROVALS
+    }
+  })
 })

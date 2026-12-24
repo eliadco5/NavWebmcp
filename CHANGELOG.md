@@ -23,6 +23,36 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.12.1
+
+Security phase P6 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): confirmations,
+approvals and the payment workflow, 5 findings. PATCH: no field, code or Result shape changed;
+an in-page agent's site-approved writes now wait for the site, as SPEC 9.2.5 always meant.
+
+- **An in-page agent can't approve a site-approved write itself.** Only a person's own clicks in
+  the UI (`x-navwebmcp-channel: ui`) skip the site's approval page; a call on the `webmcp`
+  channel gets `approvalUrl` like an agent on MCP, and its token runs nothing until the person
+  approved on the page. The page's bridge opens that page (its secure-input popup) instead of
+  its own dialog, then re-sends the call with the token. `/api/call` no longer hands an in-page
+  agent a confirmation token inside `invoke` results or dry runs, where no dialog asked the person.
+- **A second confirmation can't replace the dialog on screen.** The page queues requests to
+  confirm (`lib/confirm-queue.ts`); a click settles exactly the request it was shown for, an
+  agent's request says so, and its buttons wait a moment before they take a click.
+- **One service can't flood its owner's approvals.** A request identical to one still waiting
+  (service, operation, arguments) returns that same approval (`actionId`, `approvalUrl`); past
+  `SERVICE_MAX_PENDING_APPROVALS` (default 20) waiting requests, `RATE_LIMITED`; a service's dry
+  run queues nothing. Decided requests leave the owner's list and the service's count; the list
+  shows the newest 100 and, when the store can't be read, says so instead of "nothing waiting".
+- **Two `payBill` calls can't charge twice.** A bill is claimed (on every instance) before the
+  gateway is contacted, and the gateway's idempotency key is the bill and attempt, so a second
+  call is refused (`INVALID_STATE`) and a retry after a timeout can't charge again. A gateway
+  timeout or server error now says the outcome is unknown and the card may have been charged,
+  never "nothing was charged"; only a definite refusal frees the bill for a new attempt.
+- **A payment shown as failed can't be redeemed later.** A secure-input session with a stored
+  outcome is used up: its ref returns that outcome, never a new charge. The server's own run of
+  a deferred call resolves the person as every entry point does (demo mode, SSO groups and the
+  permissions platform), for the refusal and for the role and principal it runs with.
+
 ## 3.12.0
 
 Security phase P5 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): who may see or

@@ -157,8 +157,31 @@ async function runCall(
   // NOT_FOUND (e.g. unknown reservation id) is a normal 200 Result.
   // A key already used with other arguments, or still running, is 409 (as for
   // Idempotency-Key in HTTP APIs); a replay is a normal 200 and says so.
+  // 3.12.1 (security P6): an in-page agent gets a usable confirmation token only
+  // where the page's bridge asks the person first: a direct call of the write.
+  // In an invoke result (single or batch) or a dry run, the token is withheld,
+  // so the agent can't approve on the person's behalf by re-sending it.
+  if (isAgent) withholdTokens(result, typeof name === "string" ? name : "");
   const status = stage === "idempotency" && !result.success ? 409 : STATUS[stage] ?? 200;
   const headers = { ...creditHeaders(credits), ...(result.success && result.idempotency && { "Idempotent-Replayed": "true" }) };
   return Response.json(result, { status, headers });
 }
 const runLocked = withSharedState(runCall);
+
+/** Remove `confirmation.token` from what an in-page agent couldn't get a dialog
+ *  for: everything under invoke, and a dry run's confirmation (3.12.1). */
+function withholdTokens(result: unknown, name: string): void {
+  const strip = (r: unknown) => {
+    const c = (r as { error?: { confirmation?: { token?: string } } } | null)?.error?.confirmation;
+    if (c?.token) delete c.token;
+  };
+  const r = result as { success?: boolean; data?: { dryRun?: boolean; confirmation?: { token?: string }; results?: unknown[] } } | null;
+  if (r?.success && r.data?.dryRun && r.data.confirmation?.token) delete r.data.confirmation.token;
+  if (name !== "invoke") return;
+  strip(result);
+  for (const x of r?.data?.results ?? []) {
+    strip(x);
+    const d = (x as { data?: { dryRun?: boolean; confirmation?: { token?: string } } }).data;
+    if (d?.dryRun && d.confirmation?.token) delete d.confirmation.token;
+  }
+}

@@ -49,6 +49,9 @@ export interface Bill {
   /** Set once paid with payBill (3.8.0). */
   paidAt?: string;
   paymentId?: string;
+  /** 3.12.1: payments the gateway definitely refused, so the next try gets a
+   *  fresh gateway idempotency key (an unknown outcome keeps the same one). */
+  paymentAttempts?: number;
 }
 
 export interface BookingStoreSnapshot {
