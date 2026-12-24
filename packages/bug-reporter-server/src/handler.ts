@@ -30,6 +30,13 @@ export interface BugReportHandlerOptions {
   maxBodyBytes?: number;
   /** Largest single attachment upload. Default 4.5 MB (Vercel's body limit). */
   maxUploadBytes?: number;
+  /** 3.13.0: the app's own credential formats, removed from every field of a
+   *  report before it is stored or sent to a sink (on top of the defaults). */
+  secretPatterns?: readonly RegExp[];
+  /** 3.13.0: keep only the derived calls this reporter could make (the
+   *  registry and their access decide); the rest are dropped from `calls` and
+   *  `repro.invoke`. */
+  filterCalls?: BugReportDeps["filterCalls"];
 }
 
 export interface BugReportHandler {
@@ -128,6 +135,8 @@ export function createBugReportHandler(opts: BugReportHandlerOptions): BugReport
   const maxUpload = opts.maxUploadBytes ?? 4_500_000;
   const deps: BugReportDeps = {
     store, attachments, tokens, maxBodyBytes: maxBody,
+    ...(opts.secretPatterns && { secretPatterns: opts.secretPatterns }),
+    ...(opts.filterCalls && { filterCalls: opts.filterCalls }),
     sinks: [storeSink(store, attachments), ...(opts.sinks ?? [])],
   };
 

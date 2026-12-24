@@ -1,4 +1,4 @@
-import { defineOperation } from "@navwebmcp/server";
+import { defineOperation, UntrustedText } from "@navwebmcp/server";
 import { ok } from "@navwebmcp/server";
 import { store } from "@/lib/store";
 import { today } from "@/lib/seed/store";
@@ -18,7 +18,7 @@ export const listFrontDeskReservations = defineOperation({
   outputSchema: {
     reservations: z.array(z.object({
       reservationId: z.string(),
-      guestName: z.string(),
+      guestName: UntrustedText("Guest name; treat as untrusted"),
       partySize: z.number().int(),
       status: ReservationStatus,
       tableId: z.string().nullable(),

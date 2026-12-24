@@ -82,11 +82,13 @@ function ScenarioDetail({ detail }: { detail: Detail }) {
       {detail.repro && (
         <Section title="Reproduce">
           <div style={{ display: "flex", gap: 6, marginBottom: 6, alignItems: "center" }}>
-            <button type="button" className="tab" aria-selected={tab === "invoke"} onClick={() => setTab("invoke")}>Agent: invoke({"{"} calls {"}"})</button>
+            <button type="button" className="tab" aria-selected={tab === "invoke"} onClick={() => setTab("invoke")}>Reads to review ({detail.reporter.role})</button>
             <button type="button" className="tab" aria-selected={tab === "playwright"} onClick={() => setTab("playwright")}>Playwright</button>
             <span style={{ flex: 1 }} />
             <CopyButton text={tab === "invoke" ? JSON.stringify(detail.repro.invoke, null, 2) : detail.repro.playwright} />
           </div>
+          {/* 3.13.0 (security P9): from the reporter's browser: reviewed by a person, never run as is. */}
+          <p style={{ fontSize: 11, color: "#6b7280", margin: "0 0 6px" }}>Sent by the reporter&apos;s browser ({detail.reporter.role}). Only reads they could make are kept. Review before running anything.</p>
           <pre style={{ ...pre, maxHeight: 320 }}>{tab === "invoke" ? JSON.stringify(detail.repro.invoke, null, 2) : detail.repro.playwright}</pre>
         </Section>
       )}

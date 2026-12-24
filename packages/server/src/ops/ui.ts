@@ -51,7 +51,7 @@ function blocked(c: { operation?: string }, ctx: OperationContext): boolean {
 const outOfScope = (id: string) =>
   fail("FORBIDDEN", `Component '${id}' shows data this token may not read.`, { details: [{ path: "scope", message: "outside the token's scope" }] });
 
-async function relay<T>(userId: string, tabId: string | undefined, cmd: UiCommand, ctx?: OperationContext): Promise<Result<T>> {
+async function relay<T>(userId: string, tabId: string | undefined, cmd: UiCommand, ctx?: OperationContext, shape?: z.ZodRawShape): Promise<Result<T>> {
   const r = port();
   if (isFailure(r)) return r;
   const page = await r.pickPage(userId, tabId);
@@ -63,7 +63,16 @@ async function relay<T>(userId: string, tabId: string | undefined, cmd: UiComman
   if (!result) {
     return fail(UI_ERROR.TIMEOUT, "The user's tab did not respond in time (it may be closed or asleep). Nothing is known to have changed; check with ui_get_state.");
   }
-  return result as Result<T>;
+  // 3.13.0 (security P9): the page's answer is only what the operation
+  // declares (unknown keys dropped), for the component that was asked;
+  // anything else is refused, so a page can't put words in the record.
+  const answered = result as Result<T>;
+  if (!shape || !answered.success) return answered;
+  const parsed = z.object(shape).safeParse(answered.data);
+  if (!parsed.success || (parsed.data as { componentId?: unknown }).componentId !== cmd.componentId) {
+    return fail(UI_ERROR.INVALID_PATCH, "The page's answer didn't match what this operation returns; nothing is known to have changed. Check with ui_get_state.");
+  }
+  return { success: true, data: parsed.data as T };
 }
 
 const newCmdId = () => `cmd_${crypto.randomUUID()}`;
@@ -168,7 +177,7 @@ export const uiSetStateOperation = () => defineOperation({
     return relay<UiSetStateResult>(ctx.userId, tabId, {
       cmdId: newCmdId(), type: "set_state", componentId, patch,
       ...(expectedVersion !== undefined && { expectedVersion }),
-    }, ctx);
+    }, ctx, UiSetStateResultSchema);
   },
 });
 
@@ -194,7 +203,7 @@ export const uiActionOperation = () => defineOperation({
   async handler({ componentId, action, args, tabId }, ctx) {
     return relay<UiActionResult>(ctx.userId, tabId, {
       cmdId: newCmdId(), type: "action", componentId, action, ...(args && { args }),
-    }, ctx);
+    }, ctx, UiActionResultSchema);
   },
 });
 

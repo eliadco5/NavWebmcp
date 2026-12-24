@@ -138,7 +138,10 @@ export function auditOperation(a: OperationAudit): Promise<AuditEvent | null> {
     parentCallId: a.meta.parentCallId,
     ip: a.meta.ip,
     userAgent: a.meta.userAgent,
-    target: a.success ? resolveTarget(a.op, a.input, a.output) : resolveTarget(a.op, a.input, undefined),
+    // 3.13.0 (security P9): a page's relayed answer (ui_*) and a client's own
+    // report never set the target: only the declared one or the input's ids.
+    target: a.reportedBy === "client" ? undefined
+      : a.success && !a.op?.runsInPage ? resolveTarget(a.op, a.input, a.output) : resolveTarget(a.op, a.input, undefined),
     input: redact(a.input, { keys: redactKeys }),
     output: redact(a.output, { keys: redactKeys }),
     durationMs: a.durationMs,
@@ -148,6 +151,10 @@ export function auditOperation(a: OperationAudit): Promise<AuditEvent | null> {
     ...(a.meta.approvedBy && { approvedBy: a.meta.approvedBy }),
     ...(a.meta.dryRun && { dryRun: true as const }),
     ...(a.meta.reason && { reason: a.meta.reason }),
+    ...(a.internal && { internal: true as const }),
+    ...(a.internalOutput && { internalOutput: true as const }),
+    ...((a.service || a.actor.service) && { service: true as const }),
+    marked: true as const,
   });
 }
 
@@ -179,6 +186,9 @@ function control(category: AuditCategory, a: ControlAudit): Promise<AuditEvent |
     userAgent: a.userAgent?.slice(0, 300),
     target: a.target,
     output: a.detail ? redact(a.detail) : undefined,
+    // 3.13.0: service management is marked by the server (its target is the route's own).
+    ...((a.target?.type === "service" || a.actor.service) && { service: true as const }),
+    marked: true as const,
   });
 }
 

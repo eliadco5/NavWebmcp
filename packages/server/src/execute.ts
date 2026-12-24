@@ -325,6 +325,10 @@ export async function executeDetailed(
       // unknown name (hidden from its caller) is recorded exactly as one.
       ...(op?.visibility === "internal" && !hidden && { internal: true as const }),
       ...(op?.permission === "write" && !hidden && { write: true as const }),
+      // 3.13.0 (security P9): what an agent's view of the trail decides on,
+      // from the registry and the caller's identity, never from text.
+      ...(!result.success && !hidden && op?.uses?.some((u) => getOpByName().get(u)?.visibility === "internal") && { internalOutput: true as const }),
+      ...((ctx.service || meta.channel === "service") && { service: true as const }),
     };
     // Activity feed (the host's, if installed: ports/call-log.ts).
     logCall(call);

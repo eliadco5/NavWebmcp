@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { AttachmentKind, BugReportInputSchema, buildRepro, callsFromNetwork, type BugReport } from "@navwebmcp/bug-reporter/schema";
+import { AttachmentKind, BugReportInputSchema, buildRepro, callsFromNetwork, scrubSecretValue, type BugReport } from "@navwebmcp/bug-reporter/schema";
 import { runSinks, type BugReportSink, type SinkContext } from "./sinks.js";
 import { checkAttachment, type AttachmentStore } from "./attachments.js";
 import type { ReportStore } from "./store.js";
@@ -19,6 +19,10 @@ export interface BugReportDeps {
   sinks: readonly BugReportSink[];
   /** Largest JSON report accepted. Default 1.5 MB. */
   maxBodyBytes?: number;
+  /** 3.13.0: extra credential formats to remove (scrubSecretValue's defaults always apply). */
+  secretPatterns?: readonly RegExp[];
+  /** 3.13.0: which derived calls to keep, for this reporter. */
+  filterCalls?: (calls: { name: string; params: unknown }[], reporter: Reporter) => boolean[];
 }
 
 export type Fail = { ok: false; status: number; code: string; message: string };
@@ -49,7 +53,10 @@ export async function submitBugReport(deps: BugReportDeps, reporter: Reporter, r
     return fail(400, "INVALID_INPUT", parsed.error.issues.slice(0, 5).map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
   }
 
-  const { screenshot, ...input } = parsed.data;
+  const { screenshot, ...raw } = parsed.data;
+  // 3.13.0 (security P9): the browser filters secrets out; the server does it
+  // again, over every field, before anything is stored or sent on.
+  const input = scrubSecretValue(raw, deps.secretPatterns ?? []);
   // id/createdAt/reporter/status are server-assigned — never taken from the body.
   const report: BugReport = {
     ...input,
@@ -65,6 +72,16 @@ export async function submitBugReport(deps: BugReportDeps, reporter: Reporter, r
       repro: buildRepro(input.scenario, { expected: input.expected, actual: input.actual, description: input.description }),
     } : {}),
   };
+
+  // 3.13.0: only calls the reporter could make go into the replayable lists.
+  if (deps.filterCalls) {
+    const keepCalls = deps.filterCalls(report.calls, reporter);
+    report.calls = report.calls.filter((_, i) => keepCalls[i]);
+    if (report.repro) {
+      const keepRepro = deps.filterCalls(report.repro.invoke.map((c) => ({ name: c.name, params: c.args })), reporter);
+      report.repro = { ...report.repro, invoke: report.repro.invoke.filter((_, i) => keepRepro[i]) };
+    }
+  }
 
   // Legacy inline screenshot → attachment, so every image is served the same way.
   if (screenshot) {

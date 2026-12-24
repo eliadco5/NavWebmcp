@@ -3,6 +3,19 @@ import { createBugReportHandler } from "@navwebmcp/bug-reporter-server";
 import { authenticateSession } from "@/lib/management/auth";
 import { isResponse, requireAdmin } from "@/lib/management/guard";
 import { attachments, reportStore, uploadTokens, EXTRA_SINKS, MAX_BODY_BYTES } from "./server";
+import { canAccess, getOpByName, type Principal } from "@navwebmcp/server";
+import { APP_SECRET_PATTERNS } from "./secret-patterns";
+import "@/lib/operations/server";
+
+/** 3.13.0 (security P9): a report's replayable calls are only reads that exist
+ *  and that the reporter, with their own role, grants and denies, could make. */
+function reporterMayReplay(calls: { name: string }[], reporter: { role: string; principal?: Principal }): boolean[] {
+  const access = { role: reporter.role as "customer", ...(reporter.principal?.grants && { grants: reporter.principal.grants }), ...(reporter.principal?.denies && { denies: reporter.principal.denies }) };
+  return calls.map((c) => {
+    const op = typeof c.name === "string" ? getOpByName().get(c.name) : undefined;
+    return Boolean(op && op.permission === "read" && !op.dispatchesOps && !op.alwaysOn && canAccess(access, op));
+  });
+}
 
 // Separate from /api/call on purpose: a report bundle is large (console,
 // network, DOM, screenshot) and must not be copied into the audit log, which
@@ -26,4 +39,6 @@ export const bugReportHandler = createBugReportHandler({
   sinks: EXTRA_SINKS,
   uploadTokens,
   maxBodyBytes: MAX_BODY_BYTES,
+  secretPatterns: APP_SECRET_PATTERNS,
+  filterCalls: (calls, reporter) => reporterMayReplay(calls, reporter as never),
 });

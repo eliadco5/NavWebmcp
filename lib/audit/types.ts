@@ -57,6 +57,14 @@ export interface AuditEventBody {
   dryRun?: true;
   /** Why the caller made this write, in its own words (NavWebMcp 2.10.0). */
   reason?: string;
+  /** 3.13.0 (security P9): set by the server, never from what a caller wrote:
+   *  an internal operation ran; the output relays an internal step's error; a
+   *  service or service-management action. `marked` says the event has them
+   *  (events from before don't). An agent's view of the trail decides on these. */
+  internal?: true;
+  internalOutput?: true;
+  service?: true;
+  marked?: true;
 }
 
 /** A stored event: the body plus its link in the tamper-evident chain. */

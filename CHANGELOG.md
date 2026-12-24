@@ -23,6 +23,47 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.13.0
+
+Security phase P9 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): untrusted content and
+the integrity of what agents are shown, 12 findings. MINOR: more output fields arrive as
+`{ untrusted }` on wrapping MCP connections (a confirmation preview's data, names, audit inputs, bug
+reports), operations may declare a `previewSchema`, and `UntrustedAny` marks a field of any shape
+(SPEC 10.3.2). `/api/call`, the UI and `?untrusted=plain` keep plain strings.
+
+- **Wrapped wherever it travels.** `wrapOutput` descends into `invoke` at every depth (single and
+  batch, any mix) and wraps errors' and dry runs' `preview.data` through the operation's
+  `previewSchema` (all strings when it has none); data the server can't tie to an operation has
+  all its strings wrapped. The cancel previews now hold only what a person needs to recognise the
+  reservation (no provenance stamps).
+- **More fields marked.** Reservation names and front-desk `guestName`, `dietaryRestrictions`,
+  `seatingPreference`, task titles, communication subjects, inspection notes and adjustment
+  reasons; in the audit trail, `input` and `output` at any depth (`UntrustedAny`), `action`,
+  `reason`, `userAgent` and agents' self-declared names; session and client `userAgent`, `label`
+  and agent names; and every reporter-sent field of `getBugReport` and `listBugReports`. A
+  registry test fails when an output field named like a free-text input is left unmarked.
+- **The WebMCP hint follows the marks:** `untrustedContentHint` is true for any operation with a
+  marked field in its output, at any depth.
+- **The agent view of the audit trail decides on server-set markers** (`internal`,
+  `internalOutput`, `service`, recorded by `execute()` and the control-event writers), never on
+  names or text a caller wrote. A page's relayed `ui_*` answer is reduced to the operation's
+  declared output (or refused) and never sets an event's target.
+- **In-page audit reports** must satisfy the named operation's strict input schema (an extra
+  record-id key is a 400), get no business target, and are rate-limited (120 a minute).
+- **`getEntityHistory` names a creator only from evidence:** the record's own stamp, or a
+  server-observed, successful, non-dry-run call of an operation that creates that kind of
+  record; otherwise `createdBy` is absent. Client-reported events are kept apart (at most 50)
+  so they can't push the server's own out of the 500-event window.
+- **Bug reports.** Elements marked `data-bug-reporter-secret` (the agent token and command, a
+  new restricted token) are left out of the DOM replay and screenshots and masked in the picked
+  element (also through a parent) and in recorded steps; credential-shaped text and secret keys
+  are scrubbed from everything captured, in the browser and again on the server
+  (`secretPatterns`); the replayable `calls` and `repro.invoke` keep only reads the reporter
+  could make (`filterCalls`), and `getBugReport` presents them as the reporter's untrusted data
+  for a person to review. The page drops everything captured when the signed-in user or role
+  changes, and on sign-out (`resetDiagnostics`). Tokens that may already be in issues filed
+  before this release should be revoked.
+
 ## 3.12.3
 
 Security phase P8 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): events and the
