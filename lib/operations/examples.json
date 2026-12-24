@@ -13,7 +13,7 @@
     "lifetimePoints": 5320,
     "redemptionHistory": [],
     "lastModifiedBy": {
-     "at": "2026-12-22T07:37:31.214Z",
+     "at": "2026-12-24T17:20:21.906Z",
      "actorType": "system",
      "userId": "u_bob",
      "role": "admin",
@@ -35,10 +35,10 @@
    "id": "sn_003",
    "note": "POS ok",
    "author": "carol",
-   "createdAt": "2026-12-22T07:37:31.671Z",
-   "date": "2026-12-22",
+   "createdAt": "2026-12-24T17:20:22.325Z",
+   "date": "2026-12-24",
    "createdBy": {
-    "at": "2026-12-22T07:37:31.671Z",
+    "at": "2026-12-24T17:20:22.325Z",
     "actorType": "system",
     "userId": "u_bob",
     "role": "admin",
@@ -54,38 +54,38 @@
    "confirm": true
   },
   "output": {
-   "adjustmentId": "adj_1797925052355",
+   "adjustmentId": "adj_1798132822938",
    "reservationId": "res_002",
    "feeAmount": 25,
-   "timestamp": "2026-12-22T07:37:32.355Z"
+   "timestamp": "2026-12-24T17:20:22.938Z"
   }
  },
  "book": {
   "input": {
-   "date": "2026-12-23",
+   "date": "2026-12-25",
    "time": "18:00",
    "partySize": 2,
    "name": "Dana"
   },
   "output": {
    "reservation": {
-    "id": "vlpb1lid",
-    "slotId": "slot_2026-12-23_1800",
+    "id": "5rbk5uv2",
+    "slotId": "slot_2026-12-25_1800",
     "name": "Dana",
     "partySize": 2,
-    "date": "2026-12-23",
+    "date": "2026-12-25",
     "time": "18:00",
-    "createdAt": "2026-12-22T07:37:30.945Z",
+    "createdAt": "2026-12-24T17:20:21.624Z",
     "userId": "u_bob",
     "status": "pending",
     "createdBy": {
-     "at": "2026-12-22T07:37:30.945Z",
+     "at": "2026-12-24T17:20:21.624Z",
      "actorType": "system",
      "userId": "u_bob",
      "role": "admin",
      "channel": "internal",
-     "auditId": "8112a699-573a-46e1-9d8c-74c5c42f60cd",
-     "requestId": "427a5e42-422e-47c8-ba7b-f3d13287d506"
+     "auditId": "8177190f-1756-4bc4-b5ed-1f3c012f5f41",
+     "requestId": "cd2eed56-e88e-4acd-8a96-fcb8ac9131fc"
     }
    },
    "validated": true
@@ -103,12 +103,12 @@
  },
  "cancelReservation": {
   "input": {
-   "reservationId": "tgg0iomr",
+   "reservationId": "nexdsl67",
    "confirm": true
   },
   "output": {
    "cancelled": true,
-   "reservationId": "tgg0iomr"
+   "reservationId": "nexdsl67"
   }
  },
  "checkInGuest": {
@@ -121,7 +121,7 @@
    "tableId": "t_03",
    "guestName": "Carol Diaz",
    "partySize": 3,
-   "seatedAt": "2026-12-22T07:37:31.306Z"
+   "seatedAt": "2026-12-24T17:20:21.990Z"
   }
  },
  "checkOutGuest": {
@@ -142,7 +142,7 @@
    "subtotal": 84.5,
    "tax": 8.45,
    "total": 92.95,
-   "generatedAt": "2026-12-22T07:37:31.396Z"
+   "generatedAt": "2026-12-24T17:20:22.073Z"
   }
  },
  "completeTask": {
@@ -157,10 +157,10 @@
     "priority": "high",
     "status": "completed",
     "assigneeId": "u_bob",
-    "createdAt": "2026-12-21T09:00:00.000Z",
-    "updatedAt": "2026-12-22T07:37:31.945Z",
+    "createdAt": "2026-12-23T09:00:00.000Z",
+    "updatedAt": "2026-12-24T17:20:22.550Z",
     "lastModifiedBy": {
-     "at": "2026-12-22T07:37:31.945Z",
+     "at": "2026-12-24T17:20:22.550Z",
      "actorType": "system",
      "userId": "u_bob",
      "role": "admin",
@@ -181,9 +181,9 @@
     "name": "Dana R",
     "email": "dana@example.com",
     "phone": "+1-555-0999",
-    "createdAt": "2026-12-22T07:37:31.040Z",
+    "createdAt": "2026-12-24T17:20:21.717Z",
     "createdBy": {
-     "at": "2026-12-22T07:37:31.040Z",
+     "at": "2026-12-24T17:20:21.717Z",
      "actorType": "system",
      "userId": "u_bob",
      "role": "admin",
@@ -194,23 +194,23 @@
  },
  "createReservation": {
   "input": {
-   "slotId": "slot_2026-12-23_1800",
+   "slotId": "slot_2026-12-25_1800",
    "name": "Dana",
    "partySize": 2
   },
   "output": {
    "reservation": {
-    "id": "21tub7t4",
-    "slotId": "slot_2026-12-23_1800",
+    "id": "1lay0z2o",
+    "slotId": "slot_2026-12-25_1800",
     "name": "Dana",
     "partySize": 2,
-    "date": "2026-12-23",
+    "date": "2026-12-25",
     "time": "18:00",
-    "createdAt": "2026-12-22T07:37:30.754Z",
+    "createdAt": "2026-12-24T17:20:21.442Z",
     "userId": "u_bob",
     "status": "pending",
     "createdBy": {
-     "at": "2026-12-22T07:37:30.754Z",
+     "at": "2026-12-24T17:20:21.442Z",
      "actorType": "system",
      "userId": "u_bob",
      "role": "admin",
@@ -234,10 +234,10 @@
     "priority": "low",
     "status": "open",
     "reservationId": "res_002",
-    "createdAt": "2026-12-22T07:37:31.796Z",
-    "updatedAt": "2026-12-22T07:37:31.796Z",
+    "createdAt": "2026-12-24T17:20:22.416Z",
+    "updatedAt": "2026-12-24T17:20:22.416Z",
     "createdBy": {
-     "at": "2026-12-22T07:37:31.796Z",
+     "at": "2026-12-24T17:20:22.416Z",
      "actorType": "system",
      "userId": "u_bob",
      "role": "admin",
@@ -456,7 +456,7 @@
  },
  "getBugReport": {
   "input": {
-   "id": "bug_593cce5c"
+   "id": "bug_329f24cc"
   },
   "output": {
    "report": {
@@ -559,8 +559,8 @@
      ],
      "truncated": false
     },
-    "id": "bug_593cce5c",
-    "createdAt": "2026-12-22T07:37:32.463Z",
+    "id": "bug_329f24cc",
+    "createdAt": "2026-12-24T17:20:23.046Z",
     "reporter": {
      "userId": "u_alice",
      "role": "customer",
@@ -578,7 +578,7 @@
      {
       "sink": "store",
       "ok": true,
-      "ref": "bug_593cce5c"
+      "ref": "bug_329f24cc"
      }
     ],
     "attachments": [
@@ -608,8 +608,8 @@
  "getCapabilities": {
   "input": {},
   "output": {
-   "protocolVersion": "3.8.0",
-   "capabilityHash": "3bed2fea",
+   "protocolVersion": "3.11.1",
+   "capabilityHash": "ca9046bc",
    "count": 75,
    "tools": [
     {
@@ -624,7 +624,7 @@
     }
    ],
    "spec": {
-    "version": "3.8.0",
+    "version": "3.11.1",
     "path": "/spec/SPEC.md"
    }
   }
@@ -640,7 +640,7 @@
    "partySize": 2,
    "status": "checked-in",
    "tableId": "t_02",
-   "seatedAt": "2026-12-22T06:52:31.315Z",
+   "seatedAt": "2026-12-24T16:35:21.994Z",
    "minutesSeated": 45
   }
  },
@@ -655,8 +655,8 @@
     "displayName": "Bob"
    },
    "role": "admin",
-   "now": "2026-12-22T07:37:30.082Z",
-   "today": "2026-12-22",
+   "now": "2026-12-24T17:20:20.800Z",
+   "today": "2026-12-24",
    "timezone": "UTC"
   }
  },
@@ -669,10 +669,10 @@
  },
  "getDailyRevenueSummary": {
   "input": {
-   "date": "2026-12-21"
+   "date": "2026-12-23"
   },
   "output": {
-   "date": "2026-12-21",
+   "date": "2026-12-23",
    "totalRevenue": 205.5,
    "totalCovers": 5,
    "transactionCount": 2,
@@ -699,7 +699,7 @@
     "id": "res_contract"
    },
    "createdBy": {
-    "at": "2026-12-22T07:37:32.598Z",
+    "at": "2026-12-24T17:20:23.164Z",
     "actorType": "agent",
     "userId": "u_alice",
     "channel": "mcp",
@@ -713,7 +713,7 @@
     {
      "v": 1,
      "id": "call_c",
-     "ts": "2026-12-22T07:37:32.598Z",
+     "ts": "2026-12-24T17:20:23.164Z",
      "category": "operation",
      "action": "createReservation",
      "outcome": "success",
@@ -745,7 +745,7 @@
      "durationMs": 3,
      "seq": 1,
      "prevHash": "",
-     "hash": "36e426b8f6c7609afd0be3c0050e2b4cd1200445d88d7d7d8c03b48a4c8237b7"
+     "hash": "57cdc7015d4e20c94fbfa2008ba0527ffb9ee6891f124fd6f71c4ac1542e18d3"
     }
    ],
    "truncated": false
@@ -812,8 +812,8 @@
      "priority": "high",
      "status": "in_progress",
      "assigneeId": "u_bob",
-     "createdAt": "2026-12-21T09:00:00.000Z",
-     "updatedAt": "2026-12-21T09:30:00.000Z"
+     "createdAt": "2026-12-23T09:00:00.000Z",
+     "updatedAt": "2026-12-23T09:30:00.000Z"
     }
    ],
    "total": 1
@@ -848,7 +848,7 @@
   "output": {
    "payment": {
     "paymentId": "pay_001",
-    "date": "2026-12-21",
+    "date": "2026-12-23",
     "amount": 120.5,
     "method": "credit_card",
     "category": "food",
@@ -856,28 +856,28 @@
     "guestId": "g_001",
     "covers": 2,
     "status": "completed",
-    "timestamp": "2026-12-21T12:30:00.000Z"
+    "timestamp": "2026-12-23T12:30:00.000Z"
    },
    "adjustments": []
   }
  },
  "getReservation": {
   "input": {
-   "reservationId": "wl3pncut"
+   "reservationId": "y2md4lb7"
   },
   "output": {
    "reservation": {
-    "id": "wl3pncut",
-    "slotId": "slot_2026-12-23_1800",
+    "id": "y2md4lb7",
+    "slotId": "slot_2026-12-25_1800",
     "name": "Dana",
     "partySize": 2,
-    "date": "2026-12-23",
+    "date": "2026-12-25",
     "time": "18:00",
-    "createdAt": "2026-12-22T07:37:30.846Z",
+    "createdAt": "2026-12-24T17:20:21.533Z",
     "userId": "u_bob",
     "status": "pending",
     "createdBy": {
-     "at": "2026-12-22T07:37:30.846Z",
+     "at": "2026-12-24T17:20:21.533Z",
      "actorType": "system",
      "userId": "u_bob",
      "role": "admin",
@@ -893,7 +893,7 @@
     {
      "tableId": "t_01",
      "status": "clean",
-     "lastUpdated": "2026-12-22T08:00:00.000Z",
+     "lastUpdated": "2026-12-24T08:00:00.000Z",
      "updatedBy": "staff_maria"
     }
    ],
@@ -915,7 +915,7 @@
      "assignee": "staff_maria",
      "task": "Full sanitize",
      "done": true,
-     "completedAt": "2026-12-22T08:12:00.000Z"
+     "completedAt": "2026-12-24T08:12:00.000Z"
     }
    ],
    "total": 5,
@@ -927,8 +927,8 @@
   "input": {},
   "output": {
    "range": {
-    "from": "2026-12-21T07:37:32.692Z",
-    "to": "2026-12-22T07:37:32.692Z",
+    "from": "2026-12-23T17:20:23.252Z",
+    "to": "2026-12-24T17:20:23.252Z",
     "resolution": "hour"
    },
    "totals": {
@@ -1019,7 +1019,7 @@
    },
    "series": [
     {
-     "t": "2026-12-21T07:00:00.000Z",
+     "t": "2026-12-23T17:00:00.000Z",
      "human": 0,
      "agent": 0,
      "system": 0,
@@ -1042,18 +1042,18 @@
  },
  "getWeeklyRevenueSummary": {
   "input": {
-   "weekStartDate": "2026-12-21"
+   "weekStartDate": "2026-12-23"
   },
   "output": {
-   "weekStartDate": "2026-12-21",
-   "weekEndDate": "2026-12-27",
+   "weekStartDate": "2026-12-23",
+   "weekEndDate": "2026-12-29",
    "totalRevenue": 450.5,
    "netRevenue": 240.5,
    "totalCovers": 11,
    "totalTransactions": 4,
    "days": [
     {
-     "date": "2026-12-21",
+     "date": "2026-12-23",
      "totalRevenue": 205.5,
      "totalCovers": 5,
      "transactionCount": 2,
@@ -1106,13 +1106,13 @@
      }
     ],
     "lastModifiedBy": {
-     "at": "2026-12-22T07:37:31.743Z",
+     "at": "2026-12-24T17:20:22.386Z",
      "actorType": "system",
      "userId": "u_bob",
      "role": "admin",
      "channel": "internal",
-     "auditId": "ab8837c8-c189-4f27-a2f3-401ee0722d35",
-     "requestId": "1f5f8352-ffc1-4243-818e-7275f6bd44e1"
+     "auditId": "85a1aefa-f379-473d-a9a2-d9c6e6688364",
+     "requestId": "28dacc22-5d61-4c55-be4c-bac6763ea531"
     }
    },
    "tierUpgrade": false,
@@ -1144,11 +1144,11 @@
    "confirm": true
   },
   "output": {
-   "adjustmentId": "adj_1797925052323",
+   "adjustmentId": "adj_1798132822909",
    "paymentId": "pay_001",
    "refundAmount": 10,
    "isPartial": true,
-   "timestamp": "2026-12-22T07:37:32.323Z"
+   "timestamp": "2026-12-24T17:20:22.909Z"
   }
  },
  "listAgentClients": {
@@ -1161,7 +1161,7 @@
      "userId": "u_alice",
      "role": "customer",
      "kind": "connected",
-     "createdAt": "2026-12-22T07:37:32.784Z",
+     "createdAt": "2026-12-24T17:20:23.337Z",
      "connected": false
     }
    ]
@@ -1178,7 +1178,7 @@
      "partySize": 2,
      "tableId": "t_02",
      "status": "checked-in",
-     "createdAt": "2026-12-22T06:52:30.852Z"
+     "createdAt": "2026-12-24T16:35:21.539Z"
     }
    ],
    "count": 3
@@ -1190,8 +1190,8 @@
    "count": 1,
    "reports": [
     {
-     "id": "bug_fe871e42",
-     "createdAt": "2026-12-22T07:37:32.408Z",
+     "id": "bug_7c943a97",
+     "createdAt": "2026-12-24T17:20:22.989Z",
      "category": "wrong-value",
      "status": "open",
      "description": "Party size should be 2, not 4",
@@ -1246,7 +1246,7 @@
      "inspector": "admin_paula",
      "result": "fail",
      "notes": "Sticky residue under edge, needs re-clean.",
-     "timestamp": "2026-12-22T09:05:00.000Z"
+     "timestamp": "2026-12-24T09:05:00.000Z"
     }
    ],
    "total": 3
@@ -1254,17 +1254,17 @@
  },
  "listPayments": {
   "input": {
-   "date": "2026-12-21"
+   "date": "2026-12-23"
   },
   "output": {
-   "date": "2026-12-21",
+   "date": "2026-12-23",
    "method": null,
    "count": 3,
    "total": 205.5,
    "payments": [
     {
      "paymentId": "pay_001",
-     "date": "2026-12-21",
+     "date": "2026-12-23",
      "amount": 120.5,
      "method": "credit_card",
      "category": "food",
@@ -1272,7 +1272,7 @@
      "guestId": "g_001",
      "covers": 2,
      "status": "completed",
-     "timestamp": "2026-12-21T12:30:00.000Z"
+     "timestamp": "2026-12-23T12:30:00.000Z"
     }
    ]
   }
@@ -1287,15 +1287,15 @@
  "listShiftNotes": {
   "input": {},
   "output": {
-   "date": "2026-12-22",
+   "date": "2026-12-24",
    "count": 2,
    "notes": [
     {
      "id": "sn_001",
      "note": "VIP guest at t_02, allergic to nuts.",
      "author": "support_jane",
-     "createdAt": "2026-12-22T05:37:31.645Z",
-     "date": "2026-12-22"
+     "createdAt": "2026-12-24T15:20:22.296Z",
+     "date": "2026-12-24"
     }
    ]
   }
@@ -1309,8 +1309,8 @@
      "sid": "s_contract",
      "userId": "u_alice",
      "role": "customer",
-     "startedAt": "2026-12-22T07:37:32.725Z",
-     "lastSeenAt": "2026-12-22T07:37:32.725Z",
+     "startedAt": "2026-12-24T17:20:23.283Z",
+     "lastSeenAt": "2026-12-24T17:20:23.283Z",
      "connected": true
     }
    ]
@@ -1328,8 +1328,8 @@
      "url": "https://hooks.example.com/mcp",
      "userId": "u_alice",
      "clientId": "c_contract",
-     "createdAt": "2026-12-22T07:37:32.809Z",
-     "refreshBefore": "2026-12-22T08:37:32.809Z",
+     "createdAt": "2026-12-24T17:20:23.364Z",
+     "refreshBefore": "2026-12-24T18:20:23.364Z",
      "pending": 0,
      "status": {
       "active": true,
@@ -1368,7 +1368,7 @@
   "output": {
    "communication": {
     "createdBy": {
-     "at": "2026-12-22T07:37:31.281Z",
+     "at": "2026-12-24T17:20:21.963Z",
      "actorType": "system",
      "userId": "u_bob",
      "role": "admin",
@@ -1380,7 +1380,7 @@
     "subject": "Hi",
     "body": "Called back",
     "agentId": "u_bob",
-    "createdAt": "2026-12-22T07:37:31.281Z"
+    "createdAt": "2026-12-24T17:20:21.963Z"
    }
   }
  },
@@ -1398,9 +1398,9 @@
     "inspector": "admin_paula",
     "result": "pass",
     "notes": "Clean",
-    "timestamp": "2026-12-22T07:37:32.136Z",
+    "timestamp": "2026-12-24T17:20:22.716Z",
     "createdBy": {
-     "at": "2026-12-22T07:37:32.136Z",
+     "at": "2026-12-24T17:20:22.716Z",
      "actorType": "system",
      "userId": "u_bob",
      "role": "admin",
@@ -1416,10 +1416,10 @@
    "reasonCode": "COMP"
   },
   "output": {
-   "adjustmentId": "adj_1797925052384",
+   "adjustmentId": "adj_1798132822965",
    "amount": -15,
    "reasonCode": "COMP",
-   "timestamp": "2026-12-22T07:37:32.384Z"
+   "timestamp": "2026-12-24T17:20:22.965Z"
   }
  },
  "markScheduleItemDone": {
@@ -1434,9 +1434,9 @@
     "assignee": "staff_jose",
     "task": "Wipe and reset",
     "done": true,
-    "completedAt": "2026-12-22T07:37:32.067Z",
+    "completedAt": "2026-12-24T17:20:22.656Z",
     "lastModifiedBy": {
-     "at": "2026-12-22T07:37:32.067Z",
+     "at": "2026-12-24T17:20:22.656Z",
      "actorType": "system",
      "userId": "u_bob",
      "role": "admin",
@@ -1452,14 +1452,16 @@
    "paymentMethod": "sec_0123456789abcdef0123456789abcdef"
   },
   "output": {
-   "paymentId": "pay_da63ba2e472648ec",
+   "paymentId": "pay_b81cd9bb62cf4e49",
    "reservationId": "res_001",
-   "amount": 51.75,
+   "amount": 97.95,
    "currency": "USD",
    "brand": "visa",
    "last4": "4242",
+   "gateway": "simulated",
+   "chargeId": "ch_sim_payb81cd9bb62cf4e49",
    "status": "succeeded",
-   "paidAt": "2026-12-22T07:37:31.486Z"
+   "paidAt": "2026-12-24T17:20:22.159Z"
   }
  },
  "queryAudit": {
@@ -1470,7 +1472,7 @@
     {
      "v": 1,
      "id": "call_c",
-     "ts": "2026-12-22T07:37:32.537Z",
+     "ts": "2026-12-24T17:20:23.099Z",
      "category": "operation",
      "action": "createReservation",
      "outcome": "success",
@@ -1502,7 +1504,7 @@
      "durationMs": 3,
      "seq": 1,
      "prevHash": "",
-     "hash": "53f93b7e2be4a7c338566030ea2569dd67e20e6b4508648ff6c44f8ced91b4cc"
+     "hash": "bc8f243a697d7ddd352e0499890dc1946c786aa9b9278b8e21bdddadbab4644f"
     }
    ]
   }
@@ -1555,14 +1557,14 @@
  },
  "searchAvailability": {
   "input": {
-   "date": "2026-12-23",
+   "date": "2026-12-25",
    "partySize": 2
   },
   "output": {
    "slots": [
     {
-     "id": "slot_2026-12-23_1000",
-     "date": "2026-12-23",
+     "id": "slot_2026-12-25_1000",
+     "date": "2026-12-25",
      "time": "10:00",
      "capacity": 4,
      "available": true
@@ -1602,8 +1604,8 @@
      "priority": "high",
      "status": "open",
      "assigneeId": "u_carol",
-     "createdAt": "2026-12-21T08:00:00.000Z",
-     "updatedAt": "2026-12-21T08:00:00.000Z"
+     "createdAt": "2026-12-23T08:00:00.000Z",
+     "updatedAt": "2026-12-23T08:00:00.000Z"
     }
    ],
    "total": 2
@@ -1619,7 +1621,7 @@
     "tableId": "t_03",
     "guestName": "Carol Diaz",
     "partySize": 3,
-    "seatedAt": "2026-12-22T07:37:31.702Z"
+    "seatedAt": "2026-12-24T17:20:22.355Z"
    },
    "validated": true
   }
@@ -1636,7 +1638,7 @@
    "override": {
     "maxWindow": 8,
     "by": "u_bob",
-    "at": "2026-12-22T07:37:32.996Z"
+    "at": "2026-12-24T17:20:23.577Z"
    }
   }
  },
@@ -1789,11 +1791,11 @@
  },
  "updateBugReportStatus": {
   "input": {
-   "id": "bug_f8007b7a",
+   "id": "bug_a9e1cf86",
    "status": "triaged"
   },
   "output": {
-   "id": "bug_f8007b7a",
+   "id": "bug_a9e1cf86",
    "status": "triaged"
   }
  },
@@ -1810,7 +1812,7 @@
     "phone": "+1-555-1111",
     "createdAt": "2024-01-15T10:00:00Z",
     "lastModifiedBy": {
-     "at": "2026-12-22T07:37:31.068Z",
+     "at": "2026-12-24T17:20:21.760Z",
      "actorType": "system",
      "userId": "u_bob",
      "role": "admin",
@@ -1830,9 +1832,9 @@
     "dietaryRestrictions": [],
     "seatingPreference": "no preference",
     "specialNotes": "Likes jazz",
-    "updatedAt": "2026-12-22T07:37:31.153Z",
+    "updatedAt": "2026-12-24T17:20:21.849Z",
     "lastModifiedBy": {
-     "at": "2026-12-22T07:37:31.153Z",
+     "at": "2026-12-24T17:20:21.849Z",
      "actorType": "system",
      "userId": "u_bob",
      "role": "admin",
@@ -1851,10 +1853,10 @@
    "table": {
     "tableId": "t_01",
     "status": "dirty",
-    "lastUpdated": "2026-12-22T07:37:32.005Z",
+    "lastUpdated": "2026-12-24T17:20:22.605Z",
     "updatedBy": "staff_maria",
     "lastModifiedBy": {
-     "at": "2026-12-22T07:37:32.005Z",
+     "at": "2026-12-24T17:20:22.605Z",
      "actorType": "system",
      "userId": "u_bob",
      "role": "admin",
@@ -1876,10 +1878,10 @@
     "priority": "high",
     "status": "in_progress",
     "assigneeId": "u_carol",
-    "createdAt": "2026-12-21T08:00:00.000Z",
-    "updatedAt": "2026-12-22T07:37:31.825Z",
+    "createdAt": "2026-12-23T08:00:00.000Z",
+    "updatedAt": "2026-12-24T17:20:22.441Z",
     "lastModifiedBy": {
-     "at": "2026-12-22T07:37:31.825Z",
+     "at": "2026-12-24T17:20:22.441Z",
      "actorType": "system",
      "userId": "u_bob",
      "role": "admin",

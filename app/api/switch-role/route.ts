@@ -5,7 +5,7 @@ import { z } from "zod";
 import { SESSION_COOKIE } from "@/lib/auth";
 import { createSession, issueToken, COOKIE_OPTS } from "@/lib/auth-tokens";
 import { authenticateSession, requestInfo } from "@/lib/management/auth";
-import { authMode } from "@/lib/access/config";
+import { demoEnabled } from "@/lib/access/config";
 import { auditAuth, humanActor } from "@/lib/audit";
 
 // Deliberately unauthenticated privilege escalation. This exists solely so a judge
@@ -14,14 +14,14 @@ import { auditAuth, humanActor } from "@/lib/audit";
 // re-login as carol/bob, because that would swap userId and every reservation the
 // judge just made (filtered by userId) would appear to vanish.
 //
-// Set DEMO_MODE=false to disable this in any deployment that isn't a public demo.
+// Only in demo mode (3.11.1: opt-in, see demoEnabled() in lib/access/config.ts).
 export const dynamic = "force-dynamic";
 
 const Body = z.object({ role: z.enum(["customer", "support", "admin"]) });
 
 export async function POST(req: NextRequest) {
-  // 2.11.0: with an IdP, the organisation decides the role; nobody switches it.
-  if (process.env.DEMO_MODE === "false" || authMode() === "idp") {
+  // Off outside demo mode, and with an IdP (2.11.0: the organisation decides the role).
+  if (!demoEnabled()) {
     return Response.json(
       { success: false, error: { code: "FORBIDDEN", message: "Role switching is disabled." } },
       { status: 403 }

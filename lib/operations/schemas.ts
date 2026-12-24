@@ -138,6 +138,8 @@ export const PaymentSchema = z.object({
   covers: z.number().int(),
   status: z.enum(["completed", "refunded", "partial_refund"]),
   timestamp: z.string(),
+  gateway: z.string().optional().describe("The gateway that charged it: \"stripe\", or \"simulated\" (a demo: no money moved)"),
+  chargeId: z.string().optional().describe("The gateway's charge id"),
 });
 
 export const AdjustmentSchema = z.object({

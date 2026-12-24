@@ -27,7 +27,7 @@
  * Usage:
  *   node scripts/speedbase.mjs [--n=5] [--headed] [--slowmo=150] [--demo] [--verbose]
  *
- * Requires a running server (npm run build && npm start) for the Playwright side.
+ * Requires a running server (npm run build && npm run start:demo) for the Playwright side.
  */
 
 import { performance } from "perf_hooks";

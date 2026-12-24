@@ -97,7 +97,14 @@ export const openSecurePopup: SecureInputHandler = (ask) =>
   });
 
 export interface AgentBridgeOptions {
-  onConfirmation?: ConfirmationHandler;
+  /**
+   * Asks the user to approve a write the server wants confirmed (it answered
+   * CONFIRMATION_REQUIRED); true re-sends the call with the server's token.
+   * This dialog is the only human check for an in-page agent, so leave it out
+   * and every such write is refused (3.11.1; before, it was approved). Tests
+   * and scripted pages that mean to approve everything say so: "auto-approve".
+   */
+  onConfirmation?: ConfirmationHandler | "auto-approve";
   /** 3.8.0: how a secure page is shown. Default: a popup window (openSecurePopup). */
   onSecureInput?: SecureInputHandler;
   getUserId?: () => string | null;
@@ -111,6 +118,8 @@ export interface AgentBridgeOptions {
   /** Called once per finished in-page call (an activity feed, say). */
   onCall?: (name: string, input: Record<string, unknown>, success: boolean, output: unknown) => void;
 }
+
+let warnedNoConfirmation = false;
 
 export class AgentBridge {
   private registrations: AgentBridgeRegistration[] = [];
@@ -127,8 +136,18 @@ export class AgentBridge {
     // getModelContext() prefers a native implementation over the polyfill and
     // only installs the polyfill as a fallback — see @navwebmcp/webmcp-polyfill (packages/webmcp-polyfill).
     this.mc = getModelContext();
-    this.confirmationHandler =
-      options.onConfirmation ?? (() => Promise.resolve(true));
+    if (options.onConfirmation === "auto-approve") {
+      this.confirmationHandler = () => Promise.resolve(true);
+    } else if (options.onConfirmation) {
+      this.confirmationHandler = options.onConfirmation;
+    } else {
+      // No handler: nobody can approve, so nothing that needs approval runs.
+      this.confirmationHandler = () => Promise.resolve(false);
+      if (!warnedNoConfirmation) {
+        warnedNoConfirmation = true;
+        console.warn("[AgentBridge] no onConfirmation handler: writes that need the user's confirmation are refused (CONFIRMATION_DENIED).");
+      }
+    }
     this.secureInputHandler = options.onSecureInput ?? openSecurePopup;
     this.getUserId = options.getUserId ?? (() => null);
     this.getUserRole = options.getUserRole ?? (() => null);

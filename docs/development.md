@@ -14,13 +14,14 @@ npm run build
 npm run gen:apps             # after editing a view or a component it uses (lib/apps/views.manifest.json lists them)
 npm run test:apps            # the MCP Apps views in Chromium, against a running server (like scripts/e2e.mjs)
 
-REDIS_URL= npm start                                          # in another terminal
+REDIS_URL= npm run start:demo                                 # in another terminal (DEMO_MODE=on, see below)
 node scripts/e2e.mjs                                          # real MCP HTTP + /api/call, one section per protocol feature
 node scripts/credits-stress.mjs --base=http://localhost:3000 --quick   # stress, negative and end-to-end checks
 node scripts/bench.mjs --n=5 && node scripts/speedbase.mjs --n=5       # benchmarks (see benchmarks.md)
 ```
 
-- **Two instances on Redis.** Start two servers with `REDIS_URL=redis://localhost:6390` (`npm run test:redis -- --keep` leaves one running) on ports 3201 and 3202. Then run `node scripts/credits-stress.mjs --base=http://localhost:3201 --base2=http://localhost:3202 --redis-container=webmcp-redis-1`. This adds the cross-instance and Redis-outage scenarios.
+- **`npm run start:demo`, not `npm start`.** Since 3.11.1 a production build (`next start`) has no demo accounts unless `DEMO_MODE` turns them on, and signs nothing without `AUTH_SECRET`. The e2e, stress and bench scripts sign in as alice, bob and carol, so run them against `npm run start:demo`, which sets `DEMO_MODE=on` and a random local `AUTH_SECRET` unless you pass one. Pass extra `next start` flags after `--`, e.g. `npm run start:demo -- -p 3201`.
+- **Two instances on Redis.** Start two servers with `REDIS_URL=redis://localhost:6390` and the same `AUTH_SECRET` (`npm run test:redis -- --keep` leaves one running) on ports 3201 and 3202, e.g. `AUTH_SECRET=local-two REDIS_URL=redis://localhost:6390 npm run start:demo -- -p 3201`. Then run `node scripts/credits-stress.mjs --base=http://localhost:3201 --base2=http://localhost:3202 --redis-container=webmcp-redis-1`. This adds the cross-instance and Redis-outage scenarios.
 - **Benchmark against `master`, not against the committed numbers.** See [benchmarks.md](benchmarks.md#reproduce).
 - **A protocol change** also needs a `CHANGELOG.md` entry and a `PROTOCOL_VERSION` bump (rules at the top of the changelog), and matching lines in `lib/agent-instructions.ts` and `skills/navwebmcp-agent/SKILL.md`. `tests/unit/protocol.test.ts` enforces the changelog heading and the skill's version range.
 

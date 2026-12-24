@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // End-to-end check of the NavWebMcp protocol over real MCP Streamable HTTP and
-// POST /api/call, against a running server (npm run build && npm start).
+// POST /api/call, against a running server (npm run build && npm run start:demo).
 //
 //   node scripts/e2e.mjs [--base=http://localhost:3000] [--era=modern|legacy]
 //

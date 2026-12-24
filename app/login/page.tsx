@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { LoginForm } from "@/components/LoginForm";
 import { SESSION_COOKIE } from "@/lib/auth";
 import { userForSession } from "@/lib/auth-tokens";
-import { authMode, oidcSettings, samlSettings } from "@/lib/access/config";
+import { authMode, demoEnabled, oidcSettings, samlSettings } from "@/lib/access/config";
 import { safeReturnTo } from "@/lib/access/signin";
 
 const SSO_ERRORS: Record<string, string> = {
@@ -29,7 +29,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       justifyContent: "center", background: "#f9fafb",
     }}>
       <LoginForm
-        mode={authMode()}
+        mode={authMode() === "idp" ? "idp" : demoEnabled() ? "local" : "off"}
         sso={{ oidc: Boolean(oidcSettings()), saml: Boolean(samlSettings()) }}
         error={SSO_ERRORS[params.error ?? ""]}
         returnTo={returnTo}
