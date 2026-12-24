@@ -23,6 +23,39 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.10.0
+
+A person approves a service's confirmed writes. In 3.9.0 a service could never call an
+operation that needs a person; now it may **ask** for a confirmed write, and the person
+its token names approves or declines it on the site.
+
+- **`ServiceIdentity.owner`:** the userId who approves the service's confirmed writes.
+  The demo's mint route (`POST /api/admin/service-tokens`) takes `owner` (an admin; by
+  default the one minting) and signs it into the token.
+- **Asking:** a service may list a `requiresConfirmation` operation (site approval
+  included). Called directly, it answers `CONFIRMATION_REQUIRED` with `approvalUrl` and
+  `actionId`, always as a site approval, whatever the op's `approval` says, valid for
+  `SERVICE_APPROVAL_TTL_SECONDS` (default 24 h; agents keep their 10 minutes). Nothing the
+  service sends runs it: not `confirm: true`, not a `dryRun`'s token, not the token
+  before the owner approved. Still refused with `FORBIDDEN`: a service without an owner,
+  a confirmed step nested in a composite, and every op with a secure field (a payment).
+- **Deciding:** the approval record names its `approvers` and `service`; only the owner,
+  while still an admin, decides on `/approve/<id>` (`mayDecide()`), and `decidedBy` is
+  recorded. Admins see the requests waiting for them on `/approvals`
+  (`ApprovalsPort.listPending`).
+- **Running:** once approved the server runs it as the service (`DeferredCall.caller.service`),
+  checking its list again, audited on channel `service` with `approvedBy: "user-site"`,
+  and refuses it if the service was revoked since it asked (`requestedAt`).
+- **The outcome**, three ways: re-send the same call with `confirmationToken` (the stored
+  outcome, never a second run; `CONFIRMATION_DENIED` once declined); `GET
+  /api/service/actions/<actionId>` (`pending`, `approved`, `declined`, `expired`, and the
+  outcome); or a webhook given when minting (`webhook: { url }`), which gets each decided
+  request's `action.completed`, signed per Standard Webhooks with the `webhookSecret`
+  returned once, retried up to 3 times. `installActionObserver()` is the package hook the
+  host delivers it with. `DELETE /api/admin/service-tokens { id, webhook: true }` removes it.
+- **Fix:** an operation with a secure field (`payBill`) now counts as needing a person.
+  In 3.9.0 the check read `secure` as a boolean, so a service token could list it.
+
 ## 3.9.0
 
 Public and internal operations. Some APIs are for the platform's own modules and

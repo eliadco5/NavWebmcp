@@ -295,7 +295,9 @@ export function deferredCallOf(operation: string, args: Record<string, unknown>,
     caller: {
       userId: actor.userId, role: actor.role, actor, channel: ctx.meta?.channel ?? "internal",
       ...(ctx.scope && { scope: ctx.scope }), ...(ctx.principal && { principal: ctx.principal }),
+      ...(ctx.service && { service: ctx.service }),
     },
+    requestedAt: Date.now(),
   };
 }
 

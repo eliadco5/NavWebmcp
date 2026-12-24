@@ -54,7 +54,7 @@ export type Access =
       grants?: readonly string[];
       denies?: readonly string[];
       /** Another service (3.9.0): it reaches exactly the operations listed. */
-      service?: { id: string; operations: readonly string[] };
+      service?: { id: string; operations: readonly string[]; owner?: string };
     };
 
 /** The Access of an operation context: its role, its principal's grants and
@@ -64,7 +64,7 @@ export function accessOf(ctx: {
   role: Role;
   scope?: TokenScope;
   principal?: { grants?: readonly string[]; denies?: readonly string[] };
-  service?: { id: string; operations: readonly string[] };
+  service?: { id: string; operations: readonly string[]; owner?: string };
 }): Access {
   const grants = ctx.principal?.grants?.length ? ctx.principal.grants : undefined;
   const denies = ctx.principal?.denies?.length ? ctx.principal.denies : undefined;
@@ -73,7 +73,7 @@ export function accessOf(ctx: {
   return { role: ctx.role, ...(ctx.scope && { scope: ctx.scope }), ...(grants && { grants }), ...(denies && { denies }) };
 }
 
-function serviceOf(access: Access): { id: string; operations: readonly string[] } | undefined {
+function serviceOf(access: Access): { id: string; operations: readonly string[]; owner?: string } | undefined {
   return typeof access === "string" ? undefined : access.service;
 }
 
@@ -150,17 +150,33 @@ export function principalRefusal(access: Access, op: AnyOp): string | null {
 
 /** True when only a person can complete `op` (3.9.0): it needs their
  *  approval (requiresConfirmation, approval "site" included) or a secure
- *  field they fill in on the site (a payment). No service may call it. */
+ *  field they fill in on the site (a payment). */
 export function needsPerson(op: AnyOp): boolean {
-  if (op.requiresConfirmation) return true;
-  return Object.values(op.askInfo?.fields ?? {}).some((f) => (f as { spec?: { secure?: boolean } }).spec?.secure === true);
+  return op.requiresConfirmation === true || hasSecureField(op);
+}
+
+/** A secure asked field (3.8.0): a value only a person enters, on the site. */
+export function hasSecureField(op: AnyOp): boolean {
+  // `secure` is the field's spec object (3.8.0), not a flag.
+  return Object.values(op.askInfo?.fields ?? {}).some((f) => Boolean((f as { spec?: { secure?: unknown } }).spec?.secure));
 }
 
 /** Why a service may not call `op`, or null when it may. `listed`: its token
- *  lists the op, or the composite running it declares it in `uses`. */
-export function serviceRefusal(service: { id: string }, op: AnyOp, listed: boolean): string | null {
+ *  lists the op, or the composite running it declares it in `uses`.
+ *  3.10.0: a confirmed write it calls itself (not nested) is allowed when its
+ *  identity names an owner, who approves it on the site; a secure field never. */
+export function serviceRefusal(
+  service: { id: string; owner?: string },
+  op: AnyOp,
+  listed: boolean,
+  opts: { nested?: boolean } = {},
+): string | null {
   if (op.alwaysOn) return null;
-  if (needsPerson(op)) return `'${op.name}' needs a person's approval; a service can't call it.`;
+  if (hasSecureField(op)) return `'${op.name}' needs a person to enter something on the site; a service can't call it.`;
+  if (op.requiresConfirmation) {
+    if (opts.nested) return `'${op.name}' needs a person's approval; a service can't run it as a step of another operation.`;
+    if (!service.owner) return `'${op.name}' needs a person's approval, and service '${service.id}' has no owner to approve it.`;
+  }
   return listed ? null : `Service '${service.id}' is not permitted to call '${op.name}'.`;
 }
 

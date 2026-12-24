@@ -125,6 +125,13 @@ export function confirmationTtlMs(): number {
 
 /** How long a token for a site-approved write stays valid (3.6.0):
  *  CONFIRMATION_SITE_TTL_SECONDS, default 10 min; a trip to the browser takes longer. */
+/** How long a service's request waits for its owner's decision (3.10.0):
+ *  SERVICE_APPROVAL_TTL_SECONDS, default 24 h. */
+export function serviceApprovalTtlMs(): number {
+  const n = Number(env("SERVICE_APPROVAL_TTL_SECONDS"));
+  return (Number.isFinite(n) && n > 0 ? n : 86_400) * 1000;
+}
+
 export function siteConfirmationTtlMs(): number {
   const n = Number(env("CONFIRMATION_SITE_TTL_SECONDS"));
   return (Number.isFinite(n) && n > 0 ? n : 600) * 1000;

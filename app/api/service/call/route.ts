@@ -2,8 +2,10 @@ import { NextRequest } from "next/server";
 import "@/lib/operations/server"; // populates the registry, internal ops included
 import { executeDetailed, serviceContext, fail } from "@navwebmcp/server";
 import type { ExecuteStage } from "@navwebmcp/server";
-import { claimsForServiceToken } from "@/lib/auth-tokens";
-import { serviceTokenRevoked } from "@/lib/management/service-tokens";
+import { authenticateService, serviceMaxCallsPerHour } from "@/lib/services/auth";
+import type { ServiceClaims } from "@/lib/auth-tokens";
+// 3.10.0: an approved request's outcome goes to the service's webhook.
+import "@/lib/services/webhooks";
 import { withSharedState } from "@/lib/shared-state";
 import { readJsonCapped } from "@/lib/http-limits";
 import { withRequestGate } from "@/lib/credits/gate";
@@ -25,30 +27,21 @@ export const dynamic = "force-dynamic";
 //   Authorization: Bearer svc.…   (minted by POST /api/admin/service-tokens)
 //   { name, params }
 // and reaches exactly the operations its token lists, internal ones included,
-// never one only a person can complete (a confirmation, a payment). It
-// discovers them with the always-on tools through this same route.
+// never one with a secure field (a payment). A confirmed write it asks for
+// (3.10.0) waits for its owner's approval on the site: the answer is
+// CONFIRMATION_REQUIRED with an actionId, read at /api/service/actions/<id>
+// or delivered to its webhook. It discovers them with the always-on tools
+// through this same route.
 // Internal operations are never reachable through /api/call, MCP or WebMCP.
 // Limits: SERVICE_MAX_INFLIGHT requests at once per service on this instance
 // (429), SERVICE_MAX_CALLS_PER_HOUR calls per clock hour (RATE_LIMITED).
 
 const STATUS: Partial<Record<ExecuteStage, number>> = { lookup: 404, rbac: 403, scope: 403, rate: 429 };
 
-function unauthenticated(message: string): Response {
-  return Response.json(fail("UNAUTHENTICATED", message), { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="service"' } });
-}
-
-function maxCallsPerHour(): number {
-  const n = Number(process.env.SERVICE_MAX_CALLS_PER_HOUR);
-  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 6000;
-}
-
 export async function POST(req: NextRequest) {
-  const header = req.headers.get("authorization") ?? "";
-  const bearer = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
-  if (!bearer) return unauthenticated("A service token is required.");
-  const claims = claimsForServiceToken(bearer);
-  if (!claims) return unauthenticated("This service token is not valid, or has expired.");
-  if (await serviceTokenRevoked(claims)) return unauthenticated("This service token was revoked.");
+  const auth = await authenticateService(req);
+  if (auth instanceof Response) return auth;
+  const { claims, bearer } = auth;
 
   return withRequestGate(
     `s:${claims.id}`,
@@ -70,11 +63,13 @@ export async function POST(req: NextRequest) {
 const run = withSharedState(async function run(
   req: NextRequest,
   bearer: string,
-  claims: { id: string; operations: string[] },
+  claims: ServiceClaims,
   body: unknown
 ) {
   const { name, params } = (body ?? {}) as { name?: unknown; params?: unknown };
-  const ctx = serviceContext({ id: claims.id, operations: claims.operations, maxCallsPerHour: maxCallsPerHour() }, bearer, req.headers);
+  const ctx = serviceContext({
+    id: claims.id, operations: claims.operations, maxCallsPerHour: serviceMaxCallsPerHour(), ...(claims.owner && { owner: claims.owner }),
+  }, bearer, req.headers);
   const { result, stage } = await executeDetailed(
     typeof name === "string" ? name : "",
     params && typeof params === "object" ? (params as Record<string, unknown>) : {},

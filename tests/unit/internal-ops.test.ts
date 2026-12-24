@@ -348,12 +348,12 @@ describe('another service, with a service identity', () => {
     expect((await s.execute('compositeTwoSteps', {}, listed) as Any).data).toEqual({ internal: true, public: 'ok' })
   })
 
-  it('never calls an op only a person can complete, even when listed, nested, or as a dryRun', async () => {
+  it('without an owner, never calls an op only a person can complete, even when listed, nested, or as a dryRun', async () => {
     const s = await setup()
     const ctx = s.serviceContext({ id: 'ops', operations: ['cancelAnyReservation', 'compositeCancel', 'getReservation'] }, 'svc.test')
     const direct = await s.executeDetailed('cancelAnyReservation', { reservationId: 'res_001', confirm: true }, ctx)
     expect(direct.stage).toBe('rbac')
-    expect((direct.result as Any).error).toMatchObject({ code: 'FORBIDDEN', message: "'cancelAnyReservation' needs a person's approval; a service can't call it." })
+    expect((direct.result as Any).error).toMatchObject({ code: 'FORBIDDEN', message: "'cancelAnyReservation' needs a person's approval, and service 'ops' has no owner to approve it." })
     const dry = await s.execute('cancelAnyReservation', { reservationId: 'res_001', dryRun: true }, ctx) as Any
     expect(dry.error.code).toBe('FORBIDDEN')
     expect(dry.error.confirmation).toBeUndefined()
@@ -609,12 +609,13 @@ describe('service-token hardening', () => {
     }
   }
 
-  it("can't be minted for an op only a person can complete", async () => {
+  it("can't be minted for an op with a secure field (3.10.0: a confirmed one is fine)", async () => {
     await signIn('u_bob')
     const { mint } = await tokensRoute()
-    const res = await mint({ id: 'ops', operations: ['getStoreStats', 'cancelAnyReservation'] })
+    const res = await mint({ id: 'ops', operations: ['getStoreStats', 'payBill'] })
     expect(res.status).toBe(400)
-    expect((await res.json()).error.message).toContain("'cancelAnyReservation' needs a person's approval")
+    expect((await res.json()).error.message).toContain("'payBill' needs a person to enter something on the site")
+    expect((await mint({ id: 'ops', operations: ['getStoreStats', 'cancelAnyReservation'] })).status).toBe(200)
   })
 
   it('a revocation refuses every earlier token for the service; a new one works', async () => {

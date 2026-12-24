@@ -14,7 +14,7 @@ import { acceptsDryRun, type Actor, type CallMeta, type Channel, type Operation,
 import type { ActionPreview, ConfirmationInfo } from "./result.js";
 import {
   CONFIRMATION_TOKEN_FIELD, DRY_RUN_FIELD, checkConfirmationToken, confirmationTokenRequired, mintConfirmationToken,
-  redeemConfirmationToken, siteConfirmationTtlMs,
+  redeemConfirmationToken, serviceApprovalTtlMs, siteConfirmationTtlMs,
   type ApprovedBy, type ConfirmationBinding,
 } from "./ports/confirmation.js";
 import { approvalsPort, type ApprovalRecord } from "./ports/approvals.js";
@@ -376,7 +376,7 @@ export async function executeDetailed(
     // 3.9.0: for a service, its list (or the running composite's `uses`), and
     // never an op only a person can complete; a user's role applies as ever.
     const denied = ctx.service
-      ? serviceRefusal(ctx.service, op, ctx.service.operations.includes(name) || declared)
+      ? serviceRefusal(ctx.service, op, ctx.service.operations.includes(name) || declared, { nested })
       : principalRefusal(accessOf({ ...ctx, role: actor.role, scope: undefined }), op);
     if (denied) {
       return finish("rbac", fail("FORBIDDEN", denied, ctx.service
@@ -495,7 +495,7 @@ export async function executeDetailed(
       delete args[IDEMPOTENCY_KEY_FIELD];
       const preview = await withDeadline(previewOf(op, args, callCtx), deadlineMs);
       if (!preview.success) return finish("handler", preview);
-      const confirmation = op.requiresConfirmation ? await mintFor(op, args, actor, preview.data.summary, meta.channel) : undefined;
+      const confirmation = op.requiresConfirmation ? await mintFor(op, args, actor, preview.data.summary, meta.channel, ctx.service) : undefined;
       return finish("handler", { success: true, data: { dryRun: true, preview: preview.data, ...(confirmation && { confirmation }) } });
     }
 
@@ -680,27 +680,38 @@ async function bindingFor(operation: string, args: Record<string, unknown>, acto
 /** A token for one call, and for a site-approved write (3.6.0) its approval
  *  record and page. A person on this site (the UI, the in-page agent's dialog)
  *  needs no page: they are already here. */
-async function mintFor(op: AnyOp, args: Record<string, unknown>, actor: Actor, summary: string, channel?: Channel) {
-  return mintWithBinding(op, await bindingFor(op.name, args, actor), actor, summary, channel);
+async function mintFor(op: AnyOp, args: Record<string, unknown>, actor: Actor, summary: string, channel?: Channel, service?: ServiceIdentity) {
+  return mintWithBinding(op, await bindingFor(op.name, args, actor), actor, summary, channel, undefined, service);
 }
+
+/** 3.10.0: the next step for a service whose write waits for its owner. */
+const SERVICE_HINT = "Its owner approves or declines it on the site. Don't re-send it in a loop: poll GET /api/service/actions/<confirmation.actionId> every few minutes, or wait for this service's webhook. Re-sending the same call with confirmationToken: confirmation.token also returns the outcome once there is one, and never runs it twice.";
 
 /** The next step for a write the user approves on the site (3.6.0). */
 const SITE_HINT = "Give the user confirmation.approvalUrl and the summary. With confirmation.actionId the server runs it once they approve and sends an action.completed event: wait for it. Otherwise, once they say they approved it, re-call with the same arguments plus confirmationToken: confirmation.token.";
 
 function needsSite(op: AnyOp, channel: Channel | undefined): boolean {
+  // 3.10.0: another service never approves its own write: always on the site,
+  // by the person its identity names.
+  if (channel === "service") return true;
   return op.approval === "site" && channel !== "ui" && channel !== "webmcp";
 }
 
-async function mintWithBinding(op: AnyOp, binding: ConfirmationBinding, actor: Actor, summary: string, channel?: Channel, call?: DeferredCall):
-  Promise<{ token: string; expiresAt: string; approvalUrl?: string; actionId?: string }> {
+async function mintWithBinding(
+  op: AnyOp, binding: ConfirmationBinding, actor: Actor, summary: string, channel?: Channel, call?: DeferredCall, service?: ServiceIdentity,
+): Promise<{ token: string; expiresAt: string; approvalUrl?: string; actionId?: string }> {
   if (!needsSite(op, channel)) return mintConfirmationToken(binding);
-  const minted = await mintConfirmationToken(binding, siteConfirmationTtlMs());
+  // 3.10.0: a service's request waits for its owner, who may not be looking.
+  const minted = await mintConfirmationToken(binding, service ? serviceApprovalTtlMs() : siteConfirmationTtlMs());
   const rec = await approvalsPort().create({
     token: minted.token, expiresAt: minted.expiresAt, userId: actor.userId, clientId: binding.clientId,
-    ...(actor.agent?.name && { clientName: actor.agent.name }), operation: op.name, summary,
+    ...(service ? { clientName: `Service ${service.id}` } : actor.agent?.name && { clientName: actor.agent.name }),
+    operation: op.name, summary,
     argsHash: binding.argsHash,
     // 3.8.0: with the call, the server runs it itself once the user approves.
     ...(call && { call }),
+    // 3.10.0: who decides a service's request: its owner, not the (service) caller.
+    ...(service?.owner && { approvers: [service.owner], service: { id: service.id } }),
   });
   return { ...minted, approvalUrl: rec.path, ...(call && { actionId: rec.id }) };
 }
@@ -783,7 +794,9 @@ async function confirmationGate(
     const preview = await withDeadline(previewOf(op, data, ctx), deadlineMs);
     if (!preview.success) return { approved: false, result: preview };
     const confirmation: ConfirmationInfo = { preview: preview.data, token: t, expiresAt: rec.expiresAt, approvalUrl: rec.path, ...(rec.call && { actionId: rec.id }) };
-    return { approved: false, result: fail("CONFIRMATION_REQUIRED", `Not approved on the site yet. Ask the user to open the approval page and approve: ${preview.data.summary}`, { confirmation, hint: SITE_HINT }) };
+    return { approved: false, result: fail("CONFIRMATION_REQUIRED", meta.channel === "service"
+      ? `Not decided yet: its owner approves or declines it on the site. ${preview.data.summary}`
+      : `Not approved on the site yet. Ask the user to open the approval page and approve: ${preview.data.summary}`, { confirmation, hint: meta.channel === "service" ? SERVICE_HINT : SITE_HINT }) };
   };
 
   for (const t of elicited?.siteTokens ?? []) {
@@ -810,11 +823,13 @@ async function confirmationGate(
       ...(meta.idempotencyKey !== undefined && { [IDEMPOTENCY_KEY_FIELD]: meta.idempotencyKey }),
       ...(hasInjectedReason(op) && meta.reason !== undefined && { [REASON_FIELD]: meta.reason }),
     }, ctx);
-    const confirmation: ConfirmationInfo = { preview: preview.data, ...(await mintWithBinding(op, binding, actor, preview.data.summary, meta.channel, call)) };
-    const where = confirmation.actionId
+    const confirmation: ConfirmationInfo = { preview: preview.data, ...(await mintWithBinding(op, binding, actor, preview.data.summary, meta.channel, call, ctx.service)) };
+    const where = ctx.service
+      ? ` Its owner approves it on the site, at approvalUrl; the server then runs it. Poll GET /api/service/actions/${confirmation.actionId ?? "<actionId>"} (or re-call with the confirmationToken), or wait for this service's webhook.`
+      : confirmation.actionId
       ? ` The user approves it on the site, at approvalUrl; the server then runs it and sends an action.completed event (actionId ${confirmation.actionId}). Without events, send the confirmationToken once they have.`
       : confirmation.approvalUrl ? " The user approves it on the site, at approvalUrl; then send the confirmationToken." : "";
-    return { approved: false, result: fail(code, `${why} ${preview.data.summary}${where}`, { confirmation, ...(confirmation.approvalUrl && { hint: SITE_HINT }) }) };
+    return { approved: false, result: fail(code, `${why} ${preview.data.summary}${where}`, { confirmation, ...(confirmation.approvalUrl && { hint: meta.channel === "service" ? SERVICE_HINT : SITE_HINT }) }) };
   };
 
   if (typeof presentedToken === "string" && site) {
