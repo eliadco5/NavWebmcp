@@ -2,6 +2,7 @@
 // The IdP posts the signed SAMLResponse and our RelayState here; a valid,
 // first-use assertion starts an app session, in the browser that started the
 // sign-in (3.11.2).
+import { auditSignInFailure } from "@/lib/audit/refusals";
 import { NextRequest } from "next/server";
 import { readTextCapped } from "@/lib/http-limits";
 import { cookies } from "next/headers";
@@ -37,14 +38,8 @@ export async function POST(req: NextRequest) {
   try {
     who = await finishSaml(appOrigin(req), samlResponse);
   } catch (err) {
-    await auditAuth({
-      action: "auth.login",
-      outcome: "denied",
-      errorCode: "SSO_INVALID",
-      actor: { type: "human", userId: "anonymous", role: "customer", assurance: "asserted" },
-      ...requestInfo(req.headers),
-      detail: { protocol: "saml", why: String((err as Error)?.message ?? err).slice(0, 200) },
-    });
+    // 3.13.1 (security P10): bounded per address.
+    await auditSignInFailure({ errorCode: "SSO_INVALID", ...requestInfo(req.headers), detail: { protocol: "saml", why: String((err as Error)?.message ?? err).slice(0, 200) } });
     return loginError(req, "sso_invalid");
   }
   return completeSignIn(req, who, relay.r);

@@ -4,6 +4,7 @@
 //
 // Denials are audited: someone probing admin endpoints is exactly what an
 // auditor wants to see (SOC2 CC6.1 / CC7.2).
+import { auditBounded } from "@/lib/audit/bounded";
 import { accessOf, getOpByName, principalRefusal } from "@navwebmcp/server";
 import "@/lib/operations/server";
 import { cookies } from "next/headers";
@@ -51,13 +52,14 @@ export async function requireAdmin(req: Request, action: string): Promise<AdminC
   const actor = humanActor(auth.user, auth.sid);
   const isAllowed = auth.user.role === "admin";
   if (!isAllowed) {
-    await auditAdmin({ action, outcome: "denied", errorCode: "FORBIDDEN", actor, ...info });
+    // 3.13.1 (security P10): bounded per session, counted past the bound.
+    await auditBounded(`admin-refused:${auth.sid ?? actor.userId}`, action, () => auditAdmin({ action, outcome: "denied", errorCode: "FORBIDDEN", actor, ...info }));
     return deny(403, "FORBIDDEN", "Admin access required.");
   }
   const twin = ADMIN_ROUTE_TWINS[action] ? getOpByName().get(ADMIN_ROUTE_TWINS[action]) : undefined;
   const refusedByPolicy = twin ? principalRefusal(accessOf({ role: auth.user.role, principal: auth.user.principal }), twin) : null;
   if (refusedByPolicy) {
-    await auditAdmin({ action, outcome: "denied", errorCode: "FORBIDDEN", actor, ...info });
+    await auditBounded(`admin-refused:${auth.sid ?? actor.userId}`, action, () => auditAdmin({ action, outcome: "denied", errorCode: "FORBIDDEN", actor, ...info }));
     return deny(403, "FORBIDDEN", refusedByPolicy);
   }
   // 3.11.2: a change must come from this app's own page, with a JSON body. The

@@ -47,9 +47,28 @@ function actionSettler(kind: ActionKind, a: { id: string; userId: string; client
 }
 
 /** The call's input for the logs, with every secure field's value hidden (3.8.0). */
-function scrubSecure(op: Parameters<typeof secureFields>[0], args: Record<string, unknown>): Record<string, unknown> {
-  const fields = secureFields(op);
-  if (fields.length === 0 || !args || typeof args !== "object") return args;
+function scrubSecure(op: Parameters<typeof secureFields>[0] | undefined, args: Record<string, unknown>, depth = 0): Record<string, unknown> {
+  if (!op || !args || typeof args !== "object") return args;
+  // 3.13.1 (security P10): an operation that carries others' arguments (invoke,
+  // single or batch, nested) has each target's secure fields scrubbed too.
+  if ((op as { dispatchesOps?: boolean }).dispatchesOps && depth < 8) {
+    const out: Record<string, unknown> = { ...args };
+    const of = (n: unknown) => (typeof n === "string" ? getOpByName().get(n) : undefined);
+    if (typeof args.name === "string" && args.args && typeof args.args === "object") {
+      out.args = scrubSecure(of(args.name), args.args as Record<string, unknown>, depth + 1);
+    }
+    if (Array.isArray(args.calls)) {
+      out.calls = args.calls.map((c) => {
+        const call = c as { name?: unknown; args?: unknown };
+        return call && typeof call === "object" && call.args && typeof call.args === "object"
+          ? { ...call, args: scrubSecure(of(call.name), call.args as Record<string, unknown>, depth + 1) }
+          : c;
+      });
+    }
+    return out;
+  }
+  const fields = secureFields(op as Parameters<typeof secureFields>[0]);
+  if (fields.length === 0) return args;
   const out = { ...args };
   for (const f of fields) if (out[f] !== undefined) out[f] = "[SECURE]";
   return out;

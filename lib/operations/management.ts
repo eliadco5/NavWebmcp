@@ -300,7 +300,10 @@ export const verifyAuditChain = defineOperation({
   roles: ["admin"],
   module: "admin.audit",
   tags: ["audit", "integrity", "tamper", "verify", "chain"],
-  inputSchema: {},
+  inputSchema: {
+    // 3.13.1 (security P10): a long trail is verified in steps.
+    fromSeq: z.number().int().min(0).optional().describe("Continue from resumeFrom"),
+  },
   outputSchema: {
     ok: z.boolean(),
     checked: z.number().int(),
@@ -311,13 +314,16 @@ export const verifyAuditChain = defineOperation({
       id: z.string(),
       reason: z.enum(["hash_mismatch", "link_mismatch", "seq_gap"]),
     }).optional(),
+    problem: z.enum(["head_unsigned", "head_mismatch", "head_rolled_back", "prefix_missing", "events_missing"]).optional().describe("The trail itself is incomplete"),
+    resumeFrom: z.number().int().optional().describe("Not finished: call again with fromSeq"),
+    undelivered: z.number().int().optional().describe("Events not yet in the durable trail"),
     durable: z.boolean(),
   },
   audit: { target: () => null },
-  async handler(_input, _ctx) {
+  async handler({ fromSeq }, _ctx) {
     const s = svc();
     if (!s) return UNAVAILABLE();
-    return ok(clean(await s.verifyAudit()) as never);
+    return ok(clean(await s.verifyAudit(fromSeq)) as never);
   },
 });
 

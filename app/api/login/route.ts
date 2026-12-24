@@ -1,3 +1,4 @@
+import { auditSignInFailure } from "@/lib/audit/refusals";
 import { NextRequest } from "next/server";
 import { cookieWriteRefusal } from "@/lib/http-origin";
 import { cookies } from "next/headers";
@@ -41,14 +42,8 @@ export async function POST(req: NextRequest) {
 
   const blockedMs = await loginBlockedFor(info.ip, username);
   if (blockedMs !== null) {
-    await auditAuth({
-      action: "auth.login",
-      outcome: "denied",
-      errorCode: "TOO_MANY_ATTEMPTS",
-      actor: { type: "human", userId: "anonymous", role: "customer", assurance: "asserted" },
-      ...info,
-      detail: { username: username.slice(0, 64) },
-    });
+    // 3.13.1 (security P10): bounded per address, whatever the username.
+    await auditSignInFailure({ errorCode: "TOO_MANY_ATTEMPTS", ...info, detail: { username: username.slice(0, 64) } });
     const retryS = Math.max(1, Math.ceil(blockedMs / 1000));
     return Response.json(
       { success: false, error: { code: "TOO_MANY_ATTEMPTS", message: `Too many failed sign-ins. Try again in ${retryS} s.` } },
@@ -60,14 +55,7 @@ export async function POST(req: NextRequest) {
   if (!user) {
     await noteLoginFailure(info.ip, username);
     // Failed sign-ins are what brute-force monitoring looks for (SOC2 CC7.2).
-    await auditAuth({
-      action: "auth.login",
-      outcome: "denied",
-      errorCode: "INVALID_CREDENTIALS",
-      actor: { type: "human", userId: "anonymous", role: "customer", assurance: "asserted" },
-      ...info,
-      detail: { username: String(username ?? "").slice(0, 64) },
-    });
+    await auditSignInFailure({ errorCode: "INVALID_CREDENTIALS", ...info, detail: { username: String(username ?? "").slice(0, 64) } });
     return Response.json(
       { success: false, error: { code: "INVALID_CREDENTIALS", message: "Invalid username or password." } },
       { status: 401 }

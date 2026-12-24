@@ -21,7 +21,7 @@ without the fix.
 | P7 | Failing closed on Redis errors; secrets at rest | 5 | Fixed in 3.12.2 |
 | P8 | Events and service lifecycle | 6 | Fixed in 3.12.3 |
 | P9 | Untrusted content reaching agents | 12 | Fixed in 3.13.0 |
-| P10 | Audit completeness and integrity | 12 | Open |
+| P10 | Audit completeness and integrity | 12 | Fixed in 3.13.1 |
 
 ## Findings
 
@@ -57,12 +57,12 @@ In the report's order (severity, then as found).
 | 26 | High | Unauthenticated bench reset wipes business data when AUTH_MODE=idp and DEMO_MODE is unset | Missing Authentication · CWE-306 | P1 | Fixed | deployment-posture: "POST /api/bench/reset" |
 | 27 | High | OAuth refresh chains never hit an absolute lifetime, so removed SSO users keep access | Insufficient session expiration · CWE-613 | P2 | Fixed | oauth: "a chain refreshed regularly stops at OAUTH_REFRESH_CHAIN_MAX_SECONDS", "claims source: … IDP_CLAIMS_MAX_AGE_SECONDS" |
 | 28 | Medium | Agent audit view trusts caller-written text, hiding events and revealing internal operations | Reliance on untrusted input · CWE-807 | P9 | Fixed | untrusted-content: #28 |
-| 29 | Medium | Downloads of bug report screenshots, replays and video are not audited | Insufficient logging · CWE-778 | P10 | Open |  |
-| 30 | Medium | Frozen or out-of-credit callers are refused at the door without an audit event | Insufficient logging · CWE-778 | P10 | Open |  |
-| 31 | Medium | Rejected bearer tokens at the MCP and service endpoints leave no audit event | Insufficient logging · CWE-778 | P10 | Open |  |
-| 32 | Medium | OAuth refresh, revocation and failed client authentication write no audit event | Insufficient logging · CWE-778 | P10 | Open |  |
-| 33 | Medium | Refused approvals, payments and role changes are unrecorded or audited as failures | Insufficient logging · CWE-778 | P10 | Open |  |
-| 34 | Medium | Anonymous sign-in failures append year-long audit events with no effective rate limit | Excessive logging · CWE-779 | P10 | Open |  |
+| 29 | Medium | Downloads of bug report screenshots, replays and video are not audited | Insufficient logging · CWE-778 | P10 | Fixed | audit-integrity: #29 |
+| 30 | Medium | Frozen or out-of-credit callers are refused at the door without an audit event | Insufficient logging · CWE-778 | P10 | Fixed | audit-integrity: #30 |
+| 31 | Medium | Rejected bearer tokens at the MCP and service endpoints leave no audit event | Insufficient logging · CWE-778 | P10 | Fixed | audit-integrity: #31 |
+| 32 | Medium | OAuth refresh, revocation and failed client authentication write no audit event | Insufficient logging · CWE-778 | P10 | Fixed | audit-integrity: #32 |
+| 33 | Medium | Refused approvals, payments and role changes are unrecorded or audited as failures | Insufficient logging · CWE-778 | P10 | Fixed | audit-integrity: #33 |
+| 34 | Medium | Anonymous sign-in failures append year-long audit events with no effective rate limit | Excessive logging · CWE-779 | P10 | Fixed | audit-integrity: #34 |
 | 35 | Medium | Anonymous dynamic client registrations accumulate in Redis without expiry or cap | Uncontrolled resource consumption · CWE-770 | P4 | Fixed | shared-state-bounds: "dynamic client registration" |
 | 36 | Medium | One service can flood its owner's approvals queue until pending requests disappear | Uncontrolled resource consumption · CWE-770 | P6 | Fixed | approvals-payments: #36; redis-live: approvals store dedupes and caps |
 | 37 | Medium | AgentBridge approves confirmed writes automatically when onConfirmation is not supplied | Insecure default · CWE-1188 | P1 | Fixed | agentbridge: "without onConfirmation a confirmed write is refused" |
@@ -88,10 +88,10 @@ In the report's order (severity, then as found).
 | 57 | Medium | getLoyaltyStatus exposes every guest's loyalty account to customers | Missing object-level authorization · CWE-639 | P5 | Fixed | object-authz: "%s: another guest is NOT_FOUND" (getLoyaltyStatus); rbac |
 | 58 | Medium | Simulated payment gateway settles real bills when Stripe keys are missing in production | Insecure default · CWE-1188 | P1 | Fixed | deployment-posture: "payments: the simulated gateway only when chosen" |
 | 59 | Medium | getGuestPreferences returns any guest's dietary and notes record to customers | Missing object-level authorization · CWE-639 | P5 | Fixed | object-authz: "%s: another guest is NOT_FOUND" (getGuestPreferences); rbac |
-| 60 | Medium | Card number sent through invoke is stored unredacted in audit trail and activity feed | Sensitive data in logs · CWE-532 | P10 | Open |  |
-| 61 | Medium | Audit chain verification does not detect removal of the oldest or all events | Insufficient Integrity Check · CWE-354 | P10 | Open |  |
+| 60 | Medium | Card number sent through invoke is stored unredacted in audit trail and activity feed | Sensitive data in logs · CWE-532 | P10 | Fixed | audit-integrity: #60 |
+| 61 | Medium | Audit chain verification does not detect removal of the oldest or all events | Insufficient Integrity Check · CWE-354 | P10 | Fixed | audit-integrity: #61 |
 | 62 | Medium | Confirmation previews send guests' free text to agents without the untrusted wrapper | Prompt Injection · CWE-1427 | P9 | Fixed | untrusted-content: #62 |
-| 63 | Medium | Event reads and refused subscriptions leave no audit record | Insufficient logging · CWE-778 | P10 | Open |  |
+| 63 | Medium | Event reads and refused subscriptions leave no audit record | Insufficient logging · CWE-778 | P10 | Fixed | audit-integrity: #63 |
 | 64 | Medium | Unauthenticated open redirect through /oauth/authorize error responses | Open redirect · CWE-601 | P2 | Fixed | oauth: "a self-registered external redirect gets the error on our page" |
 | 65 | Medium | Unbounded client metadata cache lets anonymous callers exhaust server memory | Uncontrolled resource consumption · CWE-770 | P3 | Fixed | request-bounds: "client metadata documents" |
 | 66 | Low | Event-log overflow is not reported as truncated, so flooding silently hides others' events | Silent event loss · CWE-223 | P4 | Fixed | shared-state-bounds: "events trimmed by count are reported as truncated" |
@@ -101,13 +101,13 @@ In the report's order (severity, then as found).
 | 70 | Low | Revoking a service does not end its event webhook subscriptions | Insufficient session expiration · CWE-613 | P8 | Fixed | events-lifecycle: #70 |
 | 71 | Low | Experimental webhook subscribe skips credits and the admin freeze on agents | Missing authorization · CWE-862 | P8 | Fixed | events-lifecycle: #71 |
 | 72 | Low | Service tokens can subscribe to event webhooks on the experimental control path | Incorrect authorization · CWE-863 | P8 | Fixed | events-lifecycle: #72 (both control paths) |
-| 73 | Low | CSV audit export neutralizes formulas only at the very start of a cell | CSV injection · CWE-1236 | P10 | Open |  |
+| 73 | Low | CSV audit export neutralizes formulas only at the very start of a cell | CSV injection · CWE-1236 | P10 | Fixed | audit-integrity: #73 |
 | 74 | Low | Restricted admins can mint service credentials for operations their organisation denies them | Incorrect authorization · CWE-863 | P5 | Fixed | object-authz: "an admin can't give a service an operation they are denied" |
 | 75 | Low | Admin freeze of an agent is not enforced when the credit store answers slowly | Failing open · CWE-636 | P7 | Fixed | redis-fail-closed: #75 |
 | 76 | Low | Revocations accepted during a Redis outage are never written to Redis and are lost | Failing open · CWE-636 | P7 | Fixed | redis-fail-closed: #76 |
-| 77 | Low | Audit redaction leaves guest email addresses in error messages and search queries | Sensitive data in logs · CWE-532 | P10 | Open |  |
+| 77 | Low | Audit redaction leaves guest email addresses in error messages and search queries | Sensitive data in logs · CWE-532 | P10 | Fixed | audit-integrity: #77 |
 | 78 | Low | Live bearer tokens are stored in clear text in shared Redis state | Cleartext credential storage · CWE-312 | P4 | Fixed | shared-state-bounds: "load_tools and Apps state are stored under a hash" |
-| 79 | Low | Audit events are silently dropped from the durable trail under append contention | Insufficient logging · CWE-778 | P10 | Open |  |
+| 79 | Low | Audit events are silently dropped from the durable trail under append contention | Insufficient logging · CWE-778 | P10 | Fixed | audit-integrity: #79 |
 | 80 | Low | Used confirmation token is accepted again when its Redis one-use check times out | Fail-open error handling · CWE-636 | P7 | Fixed | redis-fail-closed: #80 |
 | 81 | Low | MCP endpoint buffers DELETE request bodies without the size limit | Uncontrolled resource consumption · CWE-770 | P3 | Fixed | request-bounds: "MCP: a DELETE never has its body read" |
 | 82 | Low | WebMCP tools advertise no untrusted content while returning guest-written comments | Prompt injection · CWE-1427 | P9 | Fixed | untrusted-content: #82 |

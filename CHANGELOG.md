@@ -23,6 +23,43 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.13.1
+
+Security phase P10 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): audit completeness
+and integrity, 12 findings. PATCH: no protocol field, code or Result shape changed
+(`verifyAuditChain` gains an optional `fromSeq` and the `problem`, `resumeFrom` and `undelivered`
+outputs).
+
+- **What wasn't recorded now is.** Refusals at the door for credits or a freeze (MCP and
+  `/api/call`; the ledger's refused count now rises once whichever path refused); rejected bearer
+  tokens at `/api/mcp` and `/api/service/*` (why, and the agent client or service when the
+  signature checks out; never the token); OAuth refreshes, revocations and every refused token or
+  revocation request, all with the caller's IP and user agent; route refusals (a non-admin
+  deciding a service's request, a role switch while it's off, an SSO session that lost access);
+  every events request (poll, stream open and close, subscribe, unsubscribe; webhook host, never
+  the secret); and every bug-report attachment download, allowed or refused (the package's new
+  `onAccess` hook).
+- **Bounded, not flooded.** Anonymous and repeated events (failed sign-ins, forged tokens,
+  refusals of one caller, empty polls) are written at most 5 a minute per source and 300 in total;
+  the rest are counted into `audit.suppressed` summary events. The first of each window is always
+  written. The bound never depends on the submitted username.
+- **One outcome mapping.** `DENIAL_CODES` and `outcomeForReason()` decide `denied` vs `failure`
+  for every route: someone who may not decide an approval or payment is denied; an expired,
+  unknown or decided item is a failure.
+- **No card numbers, emails or phone numbers in the trail.** `invoke`'s targets' secure fields are
+  `[SECURE]` at every depth; a Luhn-valid card number is masked in any string of the trail and the
+  activity feed; email addresses and phone numbers are masked in any string of an event; the guest
+  conflict errors name the field, not its value.
+- **The trail can't be cut back unnoticed.** The head is signed with its sequence number, a signed
+  high-water mark only rises, and a retention trim records a signed floor; verification fails on
+  a rolled-back or unsigned head, a deleted stream or a prefix removed outside retention. It runs
+  page by page in constant memory and resumes from `resumeFrom`.
+- **Contention never drops an event.** Appends retry with backoff far past realistic concurrency;
+  events kept in memory while Redis is down are written to the durable chain, in order, once it
+  can be, and until then counted in `/api/admin/health` (`audit.undelivered`) and in verification.
+- **CSV export:** every cell is quoted and no formula can start at a cell's beginning (after
+  whitespace or control characters) or after a comma, semicolon or tab.
+
 ## 3.13.0
 
 Security phase P9 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): untrusted content and

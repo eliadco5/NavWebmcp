@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { isDurable, retentionDays } from "@/lib/audit";
+import { isDurable, retentionDays, undeliveredAuditEvents } from "@/lib/audit";
 import { AUDIT_SINKS } from "@/lib/audit/sinks";
 import { otlpEnabled } from "@/lib/telemetry/otlp";
 import { getRedis, isRedisDown } from "@/lib/shared-state/redis";
@@ -32,6 +32,8 @@ export async function GET(req: NextRequest) {
       redis: { configured, connected, cooldown: isRedisDown() },
       audit: {
         durable,
+        // 3.13.1 (security P10): events kept here that the durable trail doesn't have yet.
+        undelivered: undeliveredAuditEvents(),
         retentionDays: retentionDays(),
         hmacKey: posture.secrets.audit === "development" ? "insecure-default" : posture.secrets.audit ?? "unkeyed",
         sinks: AUDIT_SINKS.map((s) => ({ name: s.name, enabled: s.enabled() })),

@@ -1,5 +1,6 @@
 import type { Role } from "@/lib/auth";
 import { jsonPreview, jsonSize } from "@navwebmcp/server";
+import { scrubCards } from "@/lib/audit/redact";
 import {
   installCallLog,
   type ActorAssurance, type ActorType, type AgentIdentity, type CallRecord, type Channel,
@@ -94,8 +95,9 @@ class AuditLog {
       id: c.meta.callId ?? crypto.randomUUID(),
       timestamp: new Date().toISOString(),
       operation: clip(c.operation)!,
-      input: clipForFeed(c.input) as Record<string, unknown>,
-      output: clipForFeed(c.output),
+      // 3.13.1 (security P10): a card number never reaches the feed, under any key.
+      input: clipForFeed(scrubCards(c.input)) as Record<string, unknown>,
+      output: clipForFeed(scrubCards(c.output)),
       success: c.success,
       source: c.actor.type === "human" ? "ui" : "agent",
       userId: c.actor.userId,

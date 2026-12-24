@@ -6,6 +6,8 @@
 // expires; and only from this site's own page (a same-origin Origin header,
 // besides the SameSite session cookie). The agent's retry then runs the write,
 // audited as approvedBy "user-site", or answers CONFIRMATION_DENIED.
+import { auditRouteRefusal } from "@/lib/audit/refusals";
+import { outcomeForReason } from "@/lib/audit/types";
 import { cookies } from "next/headers";
 import { nonJsonRefusal } from "@/lib/http-origin";
 import { z } from "zod";
@@ -49,6 +51,8 @@ export async function POST(req: Request, route: { params: Promise<{ id: string }
   // 3.10.0: a service's request is decided by its owner, who must still be an admin.
   const pre = await serverApprovalsPort.get(id);
   if (pre?.service && user.role !== "admin") {
+    // 3.13.1 (security P10): recorded before the answer goes out.
+    await auditRouteRefusal({ action: `approval.${parsed.data.decision === "approved" ? "approve" : "decline"}`, actor: humanActor(user, sid), errorCode: "OTHER_USER", target: { type: "approval", id }, ...info });
     const [status, message] = REFUSALS.other_user;
     return Response.json({ error: "OTHER_USER", message }, { status });
   }
@@ -56,7 +60,8 @@ export async function POST(req: Request, route: { params: Promise<{ id: string }
   const rec = result.ok ? result.record : result.record;
   await auditAuth({
     action: `approval.${parsed.data.decision === "approved" ? "approve" : "decline"}`,
-    outcome: result.ok ? "success" : "failure",
+    // 3.13.1: one mapping for every route: someone who may not decide it is denied.
+    outcome: result.ok ? "success" : outcomeForReason(result.reason),
     ...(!result.ok && { errorCode: result.reason.toUpperCase() }),
     actor: humanActor(user, sid),
     channel: "ui",

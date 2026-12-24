@@ -29,7 +29,7 @@ export interface RevokeResult {
 
 export interface ManagementPort {
   queryAudit(q: AuditQuery): Promise<{ events: AuditEvent[]; nextBeforeSeq?: number }>;
-  verifyAudit(): Promise<ChainVerification & { durable: boolean }>;
+  verifyAudit(fromSeq?: number): Promise<ChainVerification & { durable: boolean }>;
   usageSummary(q: UsageQuery, exclude?: UsageExclude): Promise<UsageSummary>;
   listSessions(filter: { userId?: string }): Promise<SessionView[]>;
   listClients(filter: { userId?: string }): Promise<ClientView[]>;

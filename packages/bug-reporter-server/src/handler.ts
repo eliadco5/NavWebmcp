@@ -30,6 +30,9 @@ export interface BugReportHandlerOptions {
   maxBodyBytes?: number;
   /** Largest single attachment upload. Default 4.5 MB (Vercel's body limit). */
   maxUploadBytes?: number;
+  /** 3.13.1: told of every attachment download, allowed or refused (to audit it).
+   *  Never given the content. Optional. */
+  onAccess?: (e: { req: Request; reportId: string; kind: string; allowed: boolean }) => Promise<void> | void;
   /** 3.13.0: the app's own credential formats, removed from every field of a
    *  report before it is stored or sent to a sink (on top of the defaults). */
   secretPatterns?: readonly RegExp[];
@@ -172,7 +175,9 @@ export function createBugReportHandler(opts: BugReportHandlerOptions): BugReport
   };
 
   const download = async (req: Request, id: string, kind: string) => {
-    if (!(await opts.authorize.read(req))) return errorResponse(403, "FORBIDDEN", "Not allowed to read bug reports.");
+    const allowed = Boolean(await opts.authorize.read(req));
+    await Promise.resolve(opts.onAccess?.({ req, reportId: id.slice(0, 100), kind: kind.slice(0, 40), allowed })).catch(() => undefined);
+    if (!allowed) return errorResponse(403, "FORBIDDEN", "Not allowed to read bug reports.");
     return attachmentResponse(attachments, id, kind);
   };
 

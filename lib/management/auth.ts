@@ -14,6 +14,11 @@ import {
 import type { User } from "@/lib/auth";
 import { endRecord, getEnd, recordClient, recordSession, revokeRecord, touch } from "./sessions";
 import { auditAuth, humanActor } from "@/lib/audit";
+import { auditRouteRefusal } from "@/lib/audit/refusals";
+import { auditBounded } from "@/lib/audit/bounded";
+
+/** A control event through the bounded writer (3.13.1). */
+const auditBoundedAuth = (source: string, e: Parameters<typeof auditAuth>[0]) => auditBounded(source, e.action, () => auditAuth(e));
 import { capToGroups, resolveUser, type ResolveFailure } from "@/lib/access/resolve";
 
 type CookieStore = Parameters<typeof getOrProvisionUser>[0] & {
@@ -86,6 +91,11 @@ export async function authenticateSession(cookieStore: CookieStore, info: Reques
   // 2.11.0: an IdP user's role and grants are worked out again on every request.
   const resolved = await resolveUser(user);
   if (!resolved.ok) {
+    // 3.13.1 (security P10): a session the organisation no longer gives access,
+    // on the record (bounded per session, so a stale tab can't flood the trail).
+    if (resolved.reason !== "UNAVAILABLE") {
+      await auditRouteRefusal({ action: "auth.session_rejected", actor: humanActor(user, sid), errorCode: resolved.reason, target: { type: "session", id: sid }, ...info });
+    }
     if (resolved.reason !== "UNAVAILABLE") cookieStore.delete?.(SESSION_COOKIE);
     return { user: null, provisioned: false, reason: resolved.reason, message: resolved.message };
   }
@@ -143,8 +153,9 @@ export async function authenticateAgentToken(
     throw err;
   }
   if (clientEnd || sessionEnd?.reason === "revoked") {
-    // A revoked agent still trying to connect: worth seeing.
-    await auditAuth({
+    // A revoked agent still trying to connect: worth seeing. 3.13.1: bounded
+    // per client (counted past the bound, never dropped uncounted).
+    await auditBoundedAuth(`token:${claims.clientId}`, {
       action: "auth.agent_token_rejected",
       outcome: "denied",
       errorCode: "UNAUTHENTICATED",

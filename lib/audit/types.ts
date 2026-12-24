@@ -77,14 +77,37 @@ export interface AuditEvent extends AuditEventBody {
   hash: string;
 }
 
-const DENIAL_CODES = new Set([
+/** The one place a refusal's code says "denied" rather than "failure"
+ *  (3.13.1, security P10: the access checks every route uses too). */
+export const DENIAL_CODES: ReadonlySet<string> = new Set([
   "FORBIDDEN",
   "UNAUTHENTICATED",
   "CONFIRMATION_DENIED",
   "INVALID_CREDENTIALS",
   "SESSION_ENDED",
   "RATE_LIMITED",
+  "INSUFFICIENT_CREDITS",
+  "OTHER_USER",
+  "NO_ACCESS",
+  "DEPROVISIONED",
+  "ROLE_SWITCH_DISABLED",
+  "INVALID_TOKEN",
+  "TOKEN_EXPIRED",
+  "TOKEN_REVOKED",
+  "TOO_MANY_ATTEMPTS",
+  "CROSS_ORIGIN",
+  "access_denied",
+  "invalid_client",
+  "invalid_grant",
+  "unauthorized_client",
 ]);
+
+/** A route's refusal reason (approvals, payments: "other_user", "expired", …)
+ *  as the audit outcome: someone who may not decide it is denied; an expired,
+ *  unknown or already decided item is a failure. */
+export function outcomeForReason(reason: string): AuditOutcome {
+  return DENIAL_CODES.has(reason.toUpperCase()) || DENIAL_CODES.has(reason) ? "denied" : "failure";
+}
 
 export function outcomeFor(success: boolean, errorCode?: string): AuditOutcome {
   if (success) return "success";

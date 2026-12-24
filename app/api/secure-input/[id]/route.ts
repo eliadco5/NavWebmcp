@@ -11,6 +11,7 @@
 // dropped: the session keeps the gateway token, the brand and the last 4.
 // Nothing about the card is logged or audited, and the answer says only
 // whether it worked.
+import { outcomeForReason } from "@/lib/audit/types";
 import { cookies } from "next/headers";
 import { nonJsonRefusal } from "@/lib/http-origin";
 import { z } from "zod";
@@ -81,9 +82,10 @@ export async function POST(req: Request, route: { params: Promise<{ id: string }
   const by = { userId: user.id, ...(sid && { sessionId: sid }) };
   const refusal = !rec ? "not_found" : rec.userId !== user.id ? "other_user" : rec.status !== "pending" ? "done" : Date.parse(rec.expiresAt) <= Date.now() ? "expired" : null;
 
+  // 3.13.1 (security P10): the outcome follows the refusal's reason (lib/audit/types).
   const audit = (action: string, outcome: "success" | "failure", extra: Record<string, unknown> = {}, errorCode?: string) =>
     auditAuth({
-      action, outcome, ...(errorCode && { errorCode }),
+      action, outcome: outcome === "success" ? "success" : outcomeForReason(errorCode ?? "failure"), ...(errorCode && { errorCode }),
       actor: humanActor(user, sid), channel: "ui", ...info,
       target: { type: "secure_input", id },
       ...(rec && { detail: { operation: rec.operation, clientId: rec.clientId, amount: rec.amount, currency: rec.currency, ...extra } }),
