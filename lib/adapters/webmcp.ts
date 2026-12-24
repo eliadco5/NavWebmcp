@@ -65,6 +65,8 @@ export function initAgentBridge(
   // upgraded role still need registering. AgentBridge.register() is idempotent
   // by name, so re-registering an already-visible op here is a cheap no-op.
   for (const op of registry) {
+    // Internal ops (3.9.0) are for other services, never the in-page agent.
+    if (op.visibility === "internal") continue;
     _bridge.register({
       name: op.name,
       title: op.title,
@@ -78,6 +80,7 @@ export function initAgentBridge(
       dispatchesOps: op.dispatchesOps,
       openOutput: op.openOutput,
       tags: op.tags,
+      visibility: op.visibility,
       // ui_* ops act on this page's own components, so they never go to the server.
       handler: op.runsInPage
         ? async (input) => {

@@ -40,6 +40,11 @@ function viewerOf(ctx: HandlerContext): { viewer: Viewer; actor: Actor } {
   const userId = auth?.extra?.userId as string | undefined;
   const role = auth?.extra?.role as Role | undefined;
   if (!userId || !role) throw new ProtocolError(EVENTS_ERRORS.Forbidden, "A valid user token is required.", { reason: "unauthenticated" });
+  // 3.11.0: a service over MCP has no person's events to read; the outcomes of
+  // its own requests go to its webhook or /api/service/actions/<id> (3.10.0).
+  if (auth?.extra?.service) {
+    throw new ProtocolError(EVENTS_ERRORS.Forbidden, "Services don't read events; register a webhook for your requests' outcomes, or read /api/service/actions/<id>.", { reason: "service" });
+  }
   const clientId = auth?.clientId ?? userId;
   const scope = auth?.extra?.scope as TokenScope | undefined;
   const principal = auth?.extra?.principal as Principal | undefined;

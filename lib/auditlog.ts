@@ -32,6 +32,12 @@ export interface AuditEntry {
   /** Set by scopeFeed() on another user's entry: only enough is left to tell
    *  the page that data changed (operation, outcome, time). */
   redacted?: true;
+  /** 3.9.0: an internal operation's call. Shown to non-admins as operation
+   *  "internal", redacted, whoever made it. */
+  internal?: true;
+  /** 3.9.0: the call was a write (set on every entry; lets the page refresh
+   *  after a write it can't see the name of). */
+  write?: true;
 }
 
 /**
@@ -43,9 +49,12 @@ export interface AuditEntry {
 export function scopeFeed(entries: AuditEntry[], viewer: { id: string; role: Role }): AuditEntry[] {
   if (viewer.role === "admin") return entries;
   return entries.map((e) =>
-    e.userId === viewer.id
-      ? e
-      : { id: e.id, timestamp: e.timestamp, operation: e.operation, success: e.success, source: e.source, input: {}, redacted: true }
+    e.internal
+      // 3.9.0: never named to a non-admin, even their own (a composite ran it for them).
+      ? { id: e.id, timestamp: e.timestamp, operation: "internal", success: e.success, source: e.source, input: {}, redacted: true, ...(e.write && { write: true }) }
+      : e.userId === viewer.id
+        ? e
+        : { id: e.id, timestamp: e.timestamp, operation: e.operation, success: e.success, source: e.source, input: {}, redacted: true, ...(e.write && { write: true }) }
   );
 }
 
@@ -92,6 +101,8 @@ class AuditLog {
       parentCallId: c.meta.parentCallId,
       errorCode: c.errorCode,
       durationMs: c.durationMs,
+      ...(c.internal && { internal: true as const }),
+      ...(c.write && { write: true as const }),
     });
   }
 

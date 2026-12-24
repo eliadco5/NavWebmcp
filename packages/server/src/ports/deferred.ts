@@ -10,7 +10,7 @@
 // confirmation token; a retry with them still works, and returns the same
 // outcome instead of running again (one claim per record decides who runs).
 import type { Result } from "../result.js";
-import type { Principal } from "../access.js";
+import type { Principal, ServiceIdentity } from "../access.js";
 import type { TokenScope } from "../scope.js";
 import type { Actor, Channel } from "../types.js";
 import type { Role } from "../roles.js";
@@ -29,7 +29,11 @@ export interface DeferredCall {
     channel: Channel;
     scope?: TokenScope;
     principal?: Principal;
+    /** 3.10.0: another service asked; the run is as that service. */
+    service?: ServiceIdentity;
   };
+  /** When it was asked (ms); a service revoked since then is refused. */
+  requestedAt?: number;
 }
 
 export type ActionKind = "payment" | "approval";
@@ -63,8 +67,26 @@ export function actionEventData(a: { id: string; kind: ActionKind; operation: st
   };
 }
 
+/** Told of every announced outcome (3.10.0): the host delivers a service's
+ *  by webhook, say. Must not throw; errors are logged. */
+export type ActionObserver = (a: { id: string; kind: ActionKind; operation: string; userId: string; clientId: string }, o: ActionOutcome) => void | Promise<void>;
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __navwebmcpActionObserver: ActionObserver | undefined;
+}
+
+export function installActionObserver(fn: ActionObserver | undefined): void {
+  globalThis.__navwebmcpActionObserver = fn;
+}
+
 /** Announce an outcome. Never throws: a lost event is logged, the outcome stays on the record. */
 export async function announceAction(a: { id: string; kind: ActionKind; operation: string; userId: string; clientId: string }, o: ActionOutcome): Promise<void> {
+  try {
+    await globalThis.__navwebmcpActionObserver?.(a, o);
+  } catch (err) {
+    console.warn("[deferred] the action observer failed:", err);
+  }
   try {
     await eventLog().append({
       eventId: `evt_${globalThis.crypto.randomUUID()}`,

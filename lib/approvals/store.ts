@@ -19,6 +19,8 @@ const decKey = (id: string) => `webmcp:approval:${env()}:dec:${id}`;
 // 3.8.0: who runs the approved call (NX), and how it ended.
 const runKey = (id: string) => `webmcp:approval:${env()}:run:${id}`;
 const outKey = (id: string) => `webmcp:approval:${env()}:out:${id}`;
+// 3.10.0: per approver, the ids of the requests they may decide for someone else.
+const whoKey = (userId: string) => `webmcp:approval:${env()}:who:${userId}`;
 
 function timeoutMs(): number {
   const n = Number(process.env.APPROVALS_REDIS_TIMEOUT_MS);
@@ -40,7 +42,7 @@ function warn(what: string, err: unknown) {
 /** Keep records a minute past their expiry, so the page can say "expired". */
 const ttlOf = (expiresAt: string) => Math.max(1000, Date.parse(expiresAt) - Date.now() + 60_000);
 
-interface Decision { status: Exclude<ApprovalStatus, "pending">; at: string; session?: string }
+interface Decision { status: Exclude<ApprovalStatus, "pending">; at: string; session?: string; by?: string }
 
 function merged(raw: string | null, dec: string | null, out: string | null = null): ApprovalRecord | null {
   if (!raw) return null;
@@ -51,6 +53,7 @@ function merged(raw: string | null, dec: string | null, out: string | null = nul
     rec.status = d.status;
     rec.decidedAt = d.at;
     if (d.session) rec.decidedSession = d.session;
+    if (d.by) rec.decidedBy = d.by;
   }
   return rec;
 }
@@ -65,10 +68,14 @@ export const serverApprovalsPort: ApprovalsPort = {
       userId: input.userId, clientId: input.clientId, ...(input.clientName && { clientName: input.clientName }),
       operation: input.operation, summary: input.summary, expiresAt: input.expiresAt, status: "pending",
       ...(input.argsHash && { argsHash: input.argsHash }), ...(input.call && { call: input.call }),
+      ...(input.approvers && { approvers: [...input.approvers] }), ...(input.service && { service: { ...input.service } }),
     };
     try {
       const px = ttlOf(rec.expiresAt);
-      await timed(r.multi().set(recKey(id), JSON.stringify(rec), { PX: px }).set(tokKey(rec.tokenHash), id, { PX: px }).exec());
+      const m = r.multi().set(recKey(id), JSON.stringify(rec), { PX: px }).set(tokKey(rec.tokenHash), id, { PX: px });
+      // The set lives as long as its newest request (ids past their own expiry are skipped when listed).
+      for (const a of rec.approvers ?? []) m.sAdd(whoKey(a), id).pExpire(whoKey(a), px);
+      await timed(m.exec());
       return rec;
     } catch (err) {
       warn("create", err);
@@ -110,10 +117,10 @@ export const serverApprovalsPort: ApprovalsPort = {
         if (rec) {
           const refused = checkDecision(rec, by);
           if (refused) return refused;
-          const d: Decision = { status: decision, at: new Date().toISOString(), ...(by.sessionId && { session: by.sessionId }) };
+          const d: Decision = { status: decision, at: new Date().toISOString(), by: by.userId, ...(by.sessionId && { session: by.sessionId }) };
           const set = await timed(r.set(decKey(id), JSON.stringify(d), { NX: true, PX: ttlOf(rec.expiresAt) }));
           if (set !== "OK") return { ok: false, reason: "decided", record: (await this.get(id)) ?? rec };
-          return { ok: true, record: { ...rec, status: decision, decidedAt: d.at, ...(d.session && { decidedSession: d.session }) } };
+          return { ok: true, record: { ...rec, status: decision, decidedAt: d.at, decidedBy: by.userId, ...(d.session && { decidedSession: d.session }) } };
         }
       } catch (err) {
         warn("decide", err);
@@ -143,7 +150,11 @@ export const serverApprovalsPort: ApprovalsPort = {
         const raw = await timed(r.get(recKey(id)));
         if (raw) {
           const rec = JSON.parse(raw) as ApprovalRecord;
-          await timed(r.set(outKey(id), JSON.stringify(outcome), { PX: ttlOf(rec.expiresAt) + 3_600_000 }));
+          // Kept an hour past the record's expiry, and the record with it, so a
+          // service polling its action late (3.10.0) still finds the outcome.
+          const px = ttlOf(rec.expiresAt) + 3_600_000;
+          await timed(r.multi().set(outKey(id), JSON.stringify(outcome), { PX: px })
+            .pExpire(recKey(id), px).pExpire(decKey(id), px).exec());
           return;
         }
       } catch (err) {
@@ -151,5 +162,20 @@ export const serverApprovalsPort: ApprovalsPort = {
       }
     }
     return memoryApprovalsPort.setOutcome(id, outcome);
+  },
+  async listPending(approverId) {
+    const r = await getRedis().catch(() => null);
+    if (r) {
+      try {
+        const ids = await timed(r.sMembers(whoKey(approverId)));
+        const now = Date.now();
+        const recs = (await Promise.all(ids.map((id) => this.get(id)))).filter((x): x is ApprovalRecord =>
+          x !== null && x.status === "pending" && Date.parse(x.expiresAt) > now && (x.approvers?.includes(approverId) ?? false));
+        return recs.sort((a, b) => b.expiresAt.localeCompare(a.expiresAt));
+      } catch (err) {
+        warn("list", err);
+      }
+    }
+    return memoryApprovalsPort.listPending(approverId);
   },
 };

@@ -15,6 +15,7 @@ import { appOrigin } from "@/lib/access/signin";
 import { serverApprovalsPort } from "@/lib/approvals/store";
 import { flushFeedNow } from "@/lib/shared-state";
 import { runDeferred, settleRefusal } from "@/lib/deferred/run";
+import "@/lib/confirmation"; // installs the shared approvals store
 
 export const runtime = "nodejs";
 
@@ -40,6 +41,12 @@ export async function POST(req: Request, route: { params: Promise<{ id: string }
   const parsed = Body.safeParse(await readJsonOrEmpty(req));
   if (!parsed.success) return Response.json({ error: "INVALID_INPUT", message: "Send { decision: \"approved\" | \"declined\" }." }, { status: 400 });
 
+  // 3.10.0: a service's request is decided by its owner, who must still be an admin.
+  const pre = await serverApprovalsPort.get(id);
+  if (pre?.service && user.role !== "admin") {
+    const [status, message] = REFUSALS.other_user;
+    return Response.json({ error: "OTHER_USER", message }, { status });
+  }
   const result = await serverApprovalsPort.decide(id, { userId: user.id, ...(sid && { sessionId: sid }) }, parsed.data.decision);
   const rec = result.ok ? result.record : result.record;
   await auditAuth({
@@ -50,7 +57,7 @@ export async function POST(req: Request, route: { params: Promise<{ id: string }
     channel: "ui",
     ...info,
     target: { type: "approval", id },
-    ...(rec && { detail: { operation: rec.operation, clientId: rec.clientId } }),
+    ...(rec && { detail: { operation: rec.operation, clientId: rec.clientId, ...(rec.service && { service: rec.service.id }) } }),
   });
   await flushFeedNow();
   if (!result.ok) {

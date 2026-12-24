@@ -14,7 +14,7 @@ import { acceptsDryRun, type Actor, type CallMeta, type Channel, type Operation,
 import type { ActionPreview, ConfirmationInfo } from "./result.js";
 import {
   CONFIRMATION_TOKEN_FIELD, DRY_RUN_FIELD, checkConfirmationToken, confirmationTokenRequired, mintConfirmationToken,
-  redeemConfirmationToken, siteConfirmationTtlMs,
+  redeemConfirmationToken, serviceApprovalTtlMs, siteConfirmationTtlMs,
   type ApprovedBy, type ConfirmationBinding,
 } from "./ports/confirmation.js";
 import { approvalsPort, type ApprovalRecord } from "./ports/approvals.js";
@@ -23,7 +23,9 @@ import {
   isIdempotentOp, scopeKey, sha256Hex, type IdempotencyRecord,
 } from "./ports/idempotency.js";
 import { captureEvents } from "./ports/events.js";
-import { accessOf, canAccess, principalRefusal, scopeRefusal, type Access } from "./scope.js";
+import { accessOf, canAccess, hiddenFrom, needsPerson, principalRefusal, scopeRefusal, serviceRefusal, type Access } from "./scope.js";
+import { roles } from "./roles.js";
+import type { ServiceIdentity } from "./access.js";
 import { REASON_FIELD, hasInjectedReason, reasonOf } from "./reason.js";
 import { CALL_WINDOW_MS, callCounter, callWindow } from "./ports/call-limit.js";
 import { OFFERS_SHOWN_FIELD, deferredCallOf, gatherInput, invalidSecure, missingAsks, missingOffers, resolveSecureFields, secureFields } from "./asks.js";
@@ -84,6 +86,21 @@ export function requestMeta(channel: Channel, headers?: Headers): CallMeta {
   };
 }
 
+/** The context for a call from another service (3.9.0), once the host has
+ *  verified its service token. Its actor is "system", accountable as
+ *  `service:<id>`; it holds the lowest role only because a context needs one:
+ *  what it may call is its identity's list, not a role. `meta`: the surface's
+ *  own request meta (3.11.0: a service over MCP keeps channel "mcp"). */
+export function serviceContext(service: ServiceIdentity, token: string, headers?: Headers, meta?: CallMeta): OperationContext {
+  const userId = `service:${service.id}`;
+  const role = roles()[0];
+  return {
+    userId, role, token, service,
+    actor: { type: "system", userId, role, assurance: "verified", service: { id: service.id } },
+    meta: meta ?? requestMeta("service", headers),
+  };
+}
+
 function editDistance(a: string, b: string): number {
   const prev = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
@@ -131,6 +148,37 @@ function normaliseFailure(result: Result<unknown>, meta: CallMeta): Result<unkno
     callId: extra.callId ?? meta.callId,
   });
   return result.credits ? { ...normalised, credits: result.credits } : normalised;
+}
+
+/** Codes whose meaning the caller still acts on (wait, retry, split the
+ *  request), kept when an internal step's error is masked. */
+const KEEP_WHEN_MASKED = new Set(["FORBIDDEN", "HANDLER_TIMEOUT", "IDEMPOTENCY_IN_PROGRESS", "RATE_LIMITED", "FANOUT_LIMIT"]);
+
+/** 3.9.0: a failure going back to a caller that names an internal op hidden
+ *  from it (a composite relaying its internal step's error, say) becomes a
+ *  plain HANDLER_ERROR: no message, details, hint or suggestions of the step.
+ *  Names the caller gave itself (the operation, or one in its arguments, as
+ *  with invoke) aren't news to it: an error about those passes unchanged, so
+ *  a hidden name answers exactly like a made-up one. */
+function maskInternal(result: Result<unknown>, access: Access, self: string, args: Record<string, unknown>): Result<unknown> {
+  if (result.success) return result;
+  let given = "";
+  try { given = JSON.stringify(args ?? {}); } catch { /* unserialisable: nothing given */ }
+  const names = registry
+    .filter((o) => o.name !== self && hiddenFrom(access, o) && !new RegExp(`\\b${o.name}\\b`).test(given))
+    .map((o) => o.name);
+  if (names.length === 0) return result;
+  const e = result.error;
+  const text = [e.message, e.hint, ...(e.details ?? []).map((d) => `${d.path} ${d.message}`), ...(e.suggestions ?? [])].join("\n");
+  const re = new RegExp(`\\b(?:${names.map((n) => n.replace(/[^A-Za-z0-9_]/g, "")).join("|")})\\b`);
+  if (!re.test(text)) return result;
+  const keep = KEEP_WHEN_MASKED.has(e.code);
+  const masked = fail(keep ? e.code : "HANDLER_ERROR", `A step inside '${self}' failed (${e.code}).`, {
+    ...(keep && { retryable: e.retryable }),
+    ...(e.requestId && { requestId: e.requestId }),
+    ...(e.callId && { callId: e.callId }),
+  });
+  return result.credits ? { ...masked, credits: result.credits } : masked;
 }
 
 /** Where a call stopped. Lets a surface map gate failures to its own status
@@ -204,11 +252,22 @@ export async function executeDetailed(
     approvedBy: undefined,
     dryRun: undefined,
     dispatches: undefined,
+    uses: undefined,
     reason: undefined,
   };
   const callCtx: OperationContext = { ...ctx, actor, meta };
+  // 3.9.0: what this caller sees. A call whose result goes back to the caller
+  // (top level, or dispatched for it by invoke) never names an internal op it
+  // can't reach; a composite's own nested calls get their results raw.
+  const callerAccess = accessOf({ ...ctx, role: actor.role });
+  const toCaller = !nested || parentMeta.dispatches === true;
 
   const op = getOpByName().get(name);
+  // 3.9.0: a nested call may reach an internal op only when the operation
+  // running it declares it in `uses`; every other call sees only what its
+  // caller's access does (invoke, or an op dispatching by a caller's name).
+  const declared = nested && (parentMeta.uses?.includes(name) ?? false);
+  const hidden = op !== undefined && !declared && hiddenFrom(callerAccess, op);
   let settleCredits: ((o: CallOutcome) => Promise<(CreditInfo & { hinted: boolean }) | null>) | undefined;
   // 3.8.0: the page-backed action this call runs under (a redeemed payment, a
   // claimed site approval): its outcome is stored and announced once it ends.
@@ -248,6 +307,10 @@ export async function executeDetailed(
       meta,
       errorCode: result.success ? undefined : result.error.code,
       durationMs: Math.round((performance.now() - started) * 100) / 100,
+      // Only a call that reached the internal op: one that was refused as an
+      // unknown name (hidden from its caller) is recorded exactly as one.
+      ...(op?.visibility === "internal" && !hidden && { internal: true as const }),
+      ...(op?.permission === "write" && !hidden && { write: true as const }),
     };
     // Activity feed (the host's, if installed: ports/call-log.ts).
     logCall(call);
@@ -255,9 +318,19 @@ export async function executeDetailed(
     // caller sees the result; the recorder never throws.
     // Usage metrics + OTLP alongside it; best-effort, also never throws.
     await Promise.all([
-      auditRecorder()?.({ ...call, op }),
-      telemetryObserver()?.({ ...call, permission: op?.permission, startedAt, credits: credits?.charged }),
+      // A hidden op's lookup is recorded exactly as an unknown name's (no op).
+      auditRecorder()?.({ ...call, op: hidden ? undefined : op }),
+      // 3.9.0: an internal op's runs are counted as "internal:<name>", so a view
+      // for agents can leave them out without leaving out a caller's attempts
+      // at the same name (counted under that name, as for any unknown one).
+      telemetryObserver()?.({
+        ...call,
+        ...(call.internal && { operation: `internal:${name}` }),
+        permission: hidden ? undefined : op?.permission, startedAt, credits: credits?.charged,
+      }),
     ]);
+    // The audit trail keeps the raw error; the caller gets it masked.
+    if (toCaller && !result.success) result = maskInternal(result, callerAccess, name, args);
     return { result, stage, credits };
   };
 
@@ -274,11 +347,14 @@ export async function executeDetailed(
     }
   }
 
+
   // Credits: only the top-level call pays, before anything runs, so a
   // composite can never run out halfway through its writes.
-  const meter = nested ? undefined : creditsPort();
+  // 3.9.0: another service's calls aren't metered (credits pace agents).
+  const meter = nested || ctx.service ? undefined : creditsPort();
   if (meter) {
-    const admission = await meter.admit({ operation: name, op, args, actor, meta });
+    // An op hidden from this caller is admitted (and charged) as an unknown name.
+    const admission = await meter.admit({ operation: name, op: hidden ? undefined : op, args, actor, meta });
     if (!admission.admitted) {
       const c = admission.credits;
       return finish("credits", { ...fail("INSUFFICIENT_CREDITS", c.hint ?? "Out of credits; retry later."), credits: c }, c);
@@ -292,13 +368,23 @@ export async function executeDetailed(
   // This call's idempotency claim, while it is open.
   let idem: { scope: string; token: string } | undefined;
   try {
-    if (!op) {
-      return finish("lookup", fail("UNKNOWN_TOOL", `No operation named '${name}'.`, { suggestions: suggestOpNames(name, accessOf({ ...ctx, role: actor.role })) }));
+    // 3.9.0: an internal op the caller can't reach answers exactly as a
+    // missing name, so nothing tells it the op exists.
+    if (!op || hidden) {
+      return finish("lookup", fail("UNKNOWN_TOOL", `No operation named '${name}'.`, { suggestions: suggestOpNames(name, callerAccess) }));
     }
     // RBAC: the role, plus the principal's per-operation grants and denies (2.11.0).
-    const denied = principalRefusal(accessOf({ ...ctx, role: actor.role, scope: undefined }), op);
+    // 3.9.0: for a service, its list (or the running composite's `uses`), and
+    // never an op only a person can complete; a user's role applies as ever.
+    const denied = ctx.service
+      ? serviceRefusal(ctx.service, op, ctx.service.operations.includes(name) || declared, { nested })
+      : principalRefusal(accessOf({ ...ctx, role: actor.role, scope: undefined }), op);
     if (denied) {
-      return finish("rbac", fail("FORBIDDEN", denied));
+      return finish("rbac", fail("FORBIDDEN", denied, ctx.service
+        ? { hint: needsPerson(op)
+            ? "Only a person can approve this. Don't retry from a service."
+            : "This service token doesn't list it. Don't retry; use a token that does." }
+        : undefined));
     }
     // 2.10.0: the agent token's scope, after the role (it can only narrow it).
     // Nested calls inherit ctx.scope, so invoke and composites are held to it too.
@@ -317,6 +403,18 @@ export async function executeDetailed(
         const mins = Math.max(1, Math.ceil(w.resetMs / 60_000));
         return finish("rate", fail("RATE_LIMITED", `This agent token allows ${maxPerHour} calls per hour; the limit resets in ${mins} min.`, {
           details: [{ path: "scope.limits.maxCallsPerHour", message: `At most ${maxPerHour} calls per clock hour.` }],
+          hint: `Wait ${mins} min, then retry. Batch work with invoke({ calls }) to make fewer calls.`,
+        }));
+      }
+    }
+    // 3.9.0: another service's own hourly limit, set by the host.
+    const svcMax = ctx.service?.maxCallsPerHour;
+    if (svcMax !== undefined && !nested) {
+      const w = callWindow(Date.now());
+      const count = await callCounter().hit(`s:${ctx.service!.id}`, w.start, CALL_WINDOW_MS);
+      if (count > svcMax) {
+        const mins = Math.max(1, Math.ceil(w.resetMs / 60_000));
+        return finish("rate", fail("RATE_LIMITED", `Service '${ctx.service!.id}' may make ${svcMax} calls per hour; the limit resets in ${mins} min.`, {
           hint: `Wait ${mins} min, then retry. Batch work with invoke({ calls }) to make fewer calls.`,
         }));
       }
@@ -344,6 +442,7 @@ export async function executeDetailed(
     // calls (top level, or dispatched for it by invoke), never a composite's,
     // and never the server finishing a call the user already saw (3.8.0).
     meta.dispatches = op.dispatchesOps === true || undefined;
+    meta.uses = op.uses?.length ? op.uses : undefined;
     const ownCall = (!nested || parentMeta.dispatches === true) && !meta.deferred;
     const offered = ownCall ? missingOffers(op, data, actor) : [];
     // 3.8.0: a dryRun opens no secure page: it never needs the secret. The
@@ -397,7 +496,7 @@ export async function executeDetailed(
       delete args[IDEMPOTENCY_KEY_FIELD];
       const preview = await withDeadline(previewOf(op, args, callCtx), deadlineMs);
       if (!preview.success) return finish("handler", preview);
-      const confirmation = op.requiresConfirmation ? await mintFor(op, args, actor, preview.data.summary, meta.channel) : undefined;
+      const confirmation = op.requiresConfirmation ? await mintFor(op, args, actor, preview.data.summary, meta.channel, ctx.service) : undefined;
       return finish("handler", { success: true, data: { dryRun: true, preview: preview.data, ...(confirmation && { confirmation }) } });
     }
 
@@ -582,27 +681,39 @@ async function bindingFor(operation: string, args: Record<string, unknown>, acto
 /** A token for one call, and for a site-approved write (3.6.0) its approval
  *  record and page. A person on this site (the UI, the in-page agent's dialog)
  *  needs no page: they are already here. */
-async function mintFor(op: AnyOp, args: Record<string, unknown>, actor: Actor, summary: string, channel?: Channel) {
-  return mintWithBinding(op, await bindingFor(op.name, args, actor), actor, summary, channel);
+async function mintFor(op: AnyOp, args: Record<string, unknown>, actor: Actor, summary: string, channel?: Channel, service?: ServiceIdentity) {
+  return mintWithBinding(op, await bindingFor(op.name, args, actor), actor, summary, channel, undefined, service);
 }
+
+/** 3.10.0: the next step for a service whose write waits for its owner. */
+const SERVICE_HINT = "Its owner approves or declines it on the site. Don't re-send it in a loop: poll GET /api/service/actions/<confirmation.actionId> every few minutes, or wait for this service's webhook. Re-sending the same call with confirmationToken: confirmation.token also returns the outcome once there is one, and never runs it twice.";
 
 /** The next step for a write the user approves on the site (3.6.0). */
 const SITE_HINT = "Give the user confirmation.approvalUrl and the summary. With confirmation.actionId the server runs it once they approve and sends an action.completed event: wait for it. Otherwise, once they say they approved it, re-call with the same arguments plus confirmationToken: confirmation.token.";
 
-function needsSite(op: AnyOp, channel: Channel | undefined): boolean {
+function needsSite(op: AnyOp, channel: Channel | undefined, service?: ServiceIdentity): boolean {
+  // 3.10.0: another service never approves its own write: always on the site,
+  // by the person its identity names. 3.11.0: by its identity, whatever the
+  // surface (a service over MCP is on the mcp channel).
+  if (service || channel === "service") return true;
   return op.approval === "site" && channel !== "ui" && channel !== "webmcp";
 }
 
-async function mintWithBinding(op: AnyOp, binding: ConfirmationBinding, actor: Actor, summary: string, channel?: Channel, call?: DeferredCall):
-  Promise<{ token: string; expiresAt: string; approvalUrl?: string; actionId?: string }> {
-  if (!needsSite(op, channel)) return mintConfirmationToken(binding);
-  const minted = await mintConfirmationToken(binding, siteConfirmationTtlMs());
+async function mintWithBinding(
+  op: AnyOp, binding: ConfirmationBinding, actor: Actor, summary: string, channel?: Channel, call?: DeferredCall, service?: ServiceIdentity,
+): Promise<{ token: string; expiresAt: string; approvalUrl?: string; actionId?: string }> {
+  if (!needsSite(op, channel, service)) return mintConfirmationToken(binding);
+  // 3.10.0: a service's request waits for its owner, who may not be looking.
+  const minted = await mintConfirmationToken(binding, service ? serviceApprovalTtlMs() : siteConfirmationTtlMs());
   const rec = await approvalsPort().create({
     token: minted.token, expiresAt: minted.expiresAt, userId: actor.userId, clientId: binding.clientId,
-    ...(actor.agent?.name && { clientName: actor.agent.name }), operation: op.name, summary,
+    ...(service ? { clientName: `Service ${service.id}` } : actor.agent?.name && { clientName: actor.agent.name }),
+    operation: op.name, summary,
     argsHash: binding.argsHash,
     // 3.8.0: with the call, the server runs it itself once the user approves.
     ...(call && { call }),
+    // 3.10.0: who decides a service's request: its owner, not the (service) caller.
+    ...(service?.owner && { approvers: [service.owner], service: { id: service.id } }),
   });
   return { ...minted, approvalUrl: rec.path, ...(call && { actionId: rec.id }) };
 }
@@ -640,7 +751,7 @@ async function confirmationGate(
   deadlineMs: number
 ): Promise<Gate> {
   const binding = await bindingFor(op.name, data, actor);
-  const site = needsSite(op, meta.channel);
+  const site = needsSite(op, meta.channel, ctx.service);
   const elicited = meta.elicitation;
   const denied = (): Gate => ({ approved: false, result: fail("CONFIRMATION_DENIED", `The user declined: nothing was done (${op.name}).`) });
 
@@ -685,7 +796,9 @@ async function confirmationGate(
     const preview = await withDeadline(previewOf(op, data, ctx), deadlineMs);
     if (!preview.success) return { approved: false, result: preview };
     const confirmation: ConfirmationInfo = { preview: preview.data, token: t, expiresAt: rec.expiresAt, approvalUrl: rec.path, ...(rec.call && { actionId: rec.id }) };
-    return { approved: false, result: fail("CONFIRMATION_REQUIRED", `Not approved on the site yet. Ask the user to open the approval page and approve: ${preview.data.summary}`, { confirmation, hint: SITE_HINT }) };
+    return { approved: false, result: fail("CONFIRMATION_REQUIRED", ctx.service
+      ? `Not decided yet: its owner approves or declines it on the site. ${preview.data.summary}`
+      : `Not approved on the site yet. Ask the user to open the approval page and approve: ${preview.data.summary}`, { confirmation, hint: ctx.service ? SERVICE_HINT : SITE_HINT }) };
   };
 
   for (const t of elicited?.siteTokens ?? []) {
@@ -712,11 +825,13 @@ async function confirmationGate(
       ...(meta.idempotencyKey !== undefined && { [IDEMPOTENCY_KEY_FIELD]: meta.idempotencyKey }),
       ...(hasInjectedReason(op) && meta.reason !== undefined && { [REASON_FIELD]: meta.reason }),
     }, ctx);
-    const confirmation: ConfirmationInfo = { preview: preview.data, ...(await mintWithBinding(op, binding, actor, preview.data.summary, meta.channel, call)) };
-    const where = confirmation.actionId
+    const confirmation: ConfirmationInfo = { preview: preview.data, ...(await mintWithBinding(op, binding, actor, preview.data.summary, meta.channel, call, ctx.service)) };
+    const where = ctx.service
+      ? ` Its owner approves it on the site, at approvalUrl; the server then runs it. Poll GET /api/service/actions/${confirmation.actionId ?? "<actionId>"} (or re-call with the confirmationToken), or wait for this service's webhook.`
+      : confirmation.actionId
       ? ` The user approves it on the site, at approvalUrl; the server then runs it and sends an action.completed event (actionId ${confirmation.actionId}). Without events, send the confirmationToken once they have.`
       : confirmation.approvalUrl ? " The user approves it on the site, at approvalUrl; then send the confirmationToken." : "";
-    return { approved: false, result: fail(code, `${why} ${preview.data.summary}${where}`, { confirmation, ...(confirmation.approvalUrl && { hint: SITE_HINT }) }) };
+    return { approved: false, result: fail(code, `${why} ${preview.data.summary}${where}`, { confirmation, ...(confirmation.approvalUrl && { hint: ctx.service ? SERVICE_HINT : SITE_HINT }) }) };
   };
 
   if (typeof presentedToken === "string" && site) {

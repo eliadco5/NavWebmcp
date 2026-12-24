@@ -78,7 +78,16 @@ export interface UsageQuery {
 const toMs = (v: string | number | undefined, dflt: number) =>
   v === undefined ? dflt : typeof v === "number" ? v : Date.parse(v);
 
-export async function getUsageSummary(q: UsageQuery = {}, now = Date.now()) {
+/** Rows to leave out before aggregating (3.9.0: what an agent may not see,
+ *  internal operations and the service channel), so the totals still add up. */
+export interface UsageExclude {
+  operations?: readonly string[];
+  /** Leave out operations whose name starts with one of these ("internal:"). */
+  operationPrefixes?: readonly string[];
+  channels?: readonly string[];
+}
+
+export async function getUsageSummary(q: UsageQuery = {}, now = Date.now(), exclude?: UsageExclude) {
   const to = toMs(q.to, now);
   const from = toMs(q.from, to - 24 * 3_600_000);
   const resolution: Resolution = resolutionFor(from, to);
@@ -94,6 +103,8 @@ export async function getUsageSummary(q: UsageQuery = {}, now = Date.now()) {
     const point = { t: new Date(b.start).toISOString(), human: 0, agent: 0, system: 0, errors: 0, denials: 0 };
     for (const [field, value] of b.fields) {
       const { dim, metric } = parseField(field);
+      if (exclude && (exclude.channels?.includes(dim.channel) || exclude.operations?.includes(dim.operation)
+        || exclude.operationPrefixes?.some((p) => dim.operation.startsWith(p)))) continue;
       const actor = (ACTOR_TYPES.includes(dim.actorType as ActorType) ? dim.actorType : "system") as ActorType;
       add(total, metric, value, dim.kind, dim.outcome);
       add(byActor[actor], metric, value, dim.kind, dim.outcome);

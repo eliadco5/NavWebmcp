@@ -93,7 +93,7 @@ export function AuditExplorer({ focus }: { focus?: { targetType: string; targetI
         style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 8, marginBottom: 12, alignItems: "end" }}
       >
         {select("actorType", ["human", "agent", "system"], "Who")}
-        {select("channel", ["ui", "webmcp", "mcp", "internal"], "Channel")}
+        {select("channel", ["ui", "webmcp", "mcp", "internal", "service"], "Channel")}
         {select("category", ["operation", "auth", "admin"], "Category")}
         {select("outcome", ["success", "failure", "denied"], "Outcome")}
         {text("action", "Action", "createReservation")}

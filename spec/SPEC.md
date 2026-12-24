@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 3.8.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.11.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
@@ -13,6 +13,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 - **1.3** The **always-on operations** are the twelve in § 4. Every other operation is a **business operation**.
 - **1.4** A **surface** is a way to reach the registry: MCP Streamable HTTP (§ 3), and optionally the in-page WebMCP `document.modelContext` (§ 13).
 - **1.5** **Conformance.** A server conforms to this version when it meets every MUST in §§ 2–10 for the features it implements. §§ 3–8 are required of every server; §§ 9–12 apply to the optional features each one names, and a server that implements one of them MUST implement it as written. The conformance kit fails a server on a broken MUST and warns on a broken SHOULD.
+- **1.6** (≥ 3.9.0) An operation's **visibility** is `public` (the default) or `internal`. A public operation is reachable on every surface its roles allow. An internal one is for the platform's own modules and services (§ 11.5): to every other caller it doesn't exist. A host that bundles its registry into the browser (for the in-page surface) SHOULD keep internal operations' definitions, guides and examples out of that bundle.
 
 ## 2. Versioning
 
@@ -29,6 +30,9 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 - **3.3** A request with a token the server doesn't accept (malformed, expired, revoked, or for another audience) MUST be answered HTTP 401. **Check:** `auth.bad-token`
 - **3.4** Tokens SHOULD be audience-bound to the MCP endpoint (RFC 8707) and SHOULD expire.
 - **3.5** The server's agent instructions (MCP `instructions`) SHOULD tell the agent to call `getContext` and `getCapabilities` first, to gather every missing parameter before asking the user, and to ask once.
+- **3.6** (≥ 3.9.0) A server with internal operations (1.6) MAY offer another service a transport of its own, authenticated with a credential that is neither a user's nor an agent's (a service token). That credential MUST NOT be accepted by the MCP surface (before 3.11.0; see 3.8), nor a user or agent token by the service transport. The reference host: `POST /api/service/call` with `Authorization: Bearer svc.…` and `{ name, params }`, answering the Result with the same HTTP statuses as its UI route.
+- **3.7** (≥ 3.10.0) A server that lets services ask for confirmed writes (11.5) SHOULD let the service read where each stands by its `actionId` (pending, approved, declined, expired, and the outcome once it ran) over its own transport, and MAY also POST the outcome to a webhook registered for the service, signed per Standard Webhooks. The reference host: `GET /api/service/actions/<actionId>`, and a webhook given when the token is minted.
+- **3.8** (≥ 3.11.0) A server that implements OAuth client credentials for services (11.6) MAY also accept a service's credential on the MCP surface. There the service has its service identity (11.5) limited to the **public** operations on its list: an internal operation stays reachable only over the service transport (3.6), and to the service on MCP it doesn't exist (6.9). The server MUST NOT send a service an elicitation (it has no user): a confirmed write answers `CONFIRMATION_REQUIRED` for its owner, as in 11.5, and an operation with a secure field is refused. A service's calls on MCP are audited as the service, on the `mcp` channel.
 
 ## 4. The always-on operations
 
@@ -59,13 +63,14 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 - **5.1.1** It MUST return `protocolVersion`, `capabilityHash`, `count` and `tools`, one entry per operation the caller may call, each with `name`, `title`, `permission`, `roles`, `requiresConfirmation` and `credits`. `count` MUST equal the number of entries. **Check:** `cap.schema`, `cap.count`
 - **5.1.2** It MUST list only what the caller may call: by role, by per-operation grants and denies, and by the token's scope (§ 11), the always-on operations included.
 - **5.1.3** A write that accepts `idempotencyKey` (§ 9.1) MUST be marked `idempotent: true`.
+- **5.1.4** (≥ 3.9.0) An internal operation (1.6) MUST NOT be listed, nor counted in `capabilityHash` (5.2), for any caller but a service whose identity lists it (11.5): adding or changing one MUST NOT change a public caller's hash. **Check:** `internal.hidden`
 
 ### 5.2 `capabilityHash`
 - **5.2.1** It MUST be 8 lowercase hex characters. **Check:** `cap.hash-format`
 - **5.2.2** It MUST be a content hash of the caller's visible operations (their names, input and output schemas, flags and credit cost), so it changes when and only when that set changes. Two calls with the same token and an unchanged registry MUST return the same hash. **Check:** `cap.hash-stable`
 
 ### 5.3 `getContext`
-- **5.3.1** It MUST return `authenticated`, `role`, `user`, `locale`, `page`, and the platform clock: `now` (ISO 8601), `today` (`YYYY-MM-DD`) and `timezone` (IANA). Agents resolve relative dates against these, not their own clock. **Check:** `ctx.schema`, `ctx.clock`
+- **5.3.1** It MUST return `authenticated`, `role`, `user`, `locale`, `page`, and the platform clock: `now` (ISO 8601), `today` (`YYYY-MM-DD`) and `timezone` (IANA). Agents resolve relative dates against these, not their own clock. **Check:** `ctx.schema`, `ctx.clock` For a service (11.5) it MUST also return `service: { id }` (≥ 3.9.0); `user` is then null.
 
 ### 5.4 `explore`
 - **5.4.1** With no path it MUST return the platform overview: the modules the caller can see. With a module path it MUST return that module's sub-modules and the functions in it the caller may call. **Check:** `explore.schema`, `explore.module`
@@ -73,12 +78,13 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 
 ### 5.5 `search`
 - **5.5.1** It MUST accept exactly one of `query` (free text, ranked best first) and `pattern` (a glob over `module/path/functionName`; a bare word means `**/*word*`). Both or neither MUST be `INVALID_INPUT`. **Check:** `search.schema`, `search.exactly-one`
-- **5.5.2** Results MUST be scoped like `getCapabilities` (5.1.2).
+- **5.5.2** Results MUST be scoped like `getCapabilities` (5.1.2, 5.1.4); so MUST `explore`'s, and `UNKNOWN_TOOL` suggestions (8.5).
 
 ### 5.6 `describe_tool`
 - **5.6.1** It MUST accept one name or an array of names (the array form answers `{ tools }`). For each name it MUST return the operation's `inputSchema` and `outputSchema` as JSON Schema, its `permission`, `requiresConfirmation` and `credits`, or, per name, an `error` (`UNKNOWN_TOOL` with `suggestions`, or `FORBIDDEN`). **Check:** `describe.schema`, `describe.unknown`
 - **5.6.2** It SHOULD return `sideEffects` for every write, and MAY return `preconditions`, `nextSteps`, `compensatedBy` and, on request, `examples`.
 - **5.6.3** For an operation that asks for missing input (§ 9.4, ≥ 3.3.0), it MUST return `asks`: the fields a caller may leave out. For an operation that offers optional fields (§ 9.4.8, ≥ 3.7.0), it MUST return `offers`.
+- **5.6.4** (≥ 3.9.0) For an internal operation the caller can't reach, it MUST answer as for a name that doesn't exist: `UNKNOWN_TOOL`, the same message, never `FORBIDDEN`. **Check:** `internal.hidden`
 
 ## 6. Invocation
 
@@ -88,8 +94,10 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 - **6.4** If call `i` failed or the path doesn't resolve, the dependent call MUST NOT run and MUST fail with `DEPENDENCY_FAILED`. **Check:** `invoke.ref-missing`
 - **6.5** A `$ref` that doesn't parse, or points at the same or a later call, MUST fail the whole batch with `INVALID_INPUT` before anything runs. **Check:** `invoke.ref-forward`
 - **6.6** `load_tools([names])` MUST make those operations native MCP tools for this caller and return the loaded set as `loaded`; `unload_tools([names])` MUST remove them and return what is still loaded. **Check:** `load.roundtrip`
-- **6.7** Invoking an operation by any route (`invoke`, a loaded native tool, a composite) MUST apply the same checks: role, scope, input validation, confirmation, credits.
+- **6.7** Invoking an operation by any route (`invoke`, a loaded native tool, a composite) MUST apply the same checks: role (for a service, its list, 11.5), scope, input validation, confirmation, and credits where calls are metered.
 - **6.8** A request MUST NOT nest more than 3 levels or run more than 200 operations; past either it MUST fail with `FANOUT_LIMIT`.
+- **6.9** (≥ 3.9.0) A call to an internal operation (1.6) the caller can't reach MUST fail with `UNKNOWN_TOOL`, as a missing name, on every surface: an MCP tool call, `invoke` (single or in a batch: `invoke` calls for its caller), `load_tools`, the in-page surface. A composite MAY call an internal operation for its caller; the operation's `roles` still apply to that caller. **Check:** `internal.hidden`
+- **6.10** (≥ 3.9.0) A composite MUST declare the internal operations it calls (`uses`); a nested call MAY reach an internal operation the caller can't only when the operation running it declares it. Any other nested call, under `invoke` or under an operation that runs a name its caller gave, sees exactly the caller's view. A failure going back to a caller MUST NOT name an internal operation the caller can't reach, unless the caller named it itself: such a failure becomes `HANDLER_ERROR` (keeping `FORBIDDEN`, `HANDLER_TIMEOUT`, `IDEMPOTENCY_IN_PROGRESS`, `RATE_LIMITED` and `FANOUT_LIMIT`) without its details, hint or suggestions. Other records shown to such a caller (an activity feed, audit queries) MUST NOT name it either.
 
 ## 7. The Result envelope
 
@@ -127,6 +135,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
   - where the client declares `url` mode, the server SHOULD send the page as a URL elicitation, and a retried call MAY wait a short time for the decision;
   - the approval MUST be audited as `approvedBy: "user-site"`. A person in the server's own UI approves as before (9.2.1a);
   - (≥ 3.8.0) the server MAY run the approved write itself and announce it (9.4.12).
+  - (≥ 3.10.0) a service's call (11.5) MUST be handled as `"site"`, whatever the operation says, and its approval decided only by the person its identity names as owner, never by the service.
 
   **Check:** `confirm.modes` (needs `--site-op`)
 
@@ -188,6 +197,8 @@ An operation can name fields the server asks for when a caller doesn't know them
 - **11.2** **Scoped agent tokens** (optional feature, ≥ 2.10.0): a token MAY carry a scope (`permissions`, `modules`, `operations`, `limits`) that only narrows. It MUST be enforced on every call, nested ones included, and discovery (§ 5) MUST show only what it allows. `limits.maxCallsPerHour`, once reached, MUST be `RATE_LIMITED`.
 - **11.3** **OAuth** (optional feature, ≥ 2.12.0): a server that acts as its own authorization server MUST follow the MCP authorization specification (2026-07-28): RFC 8414 and RFC 9728 metadata, PKCE S256, RFC 8707 `resource`, RFC 9207 `iss`.
 - **11.4** **Enterprise-managed authorization** (optional feature, ≥ 2.13.0): a server that implements `io.modelcontextprotocol/enterprise-managed-authorization` MUST validate ID-JAGs as draft-ietf-oauth-identity-assertion-authz-grant § 4.4.1 requires and MUST advertise `urn:ietf:params:oauth:grant-profile:id-jag` in `authorization_grant_profiles_supported`.
+- **11.5** **Services** (optional feature, ≥ 3.9.0): a caller authenticated as another service (3.6) has a service identity naming the operations it may call, internal or public. It MUST be refused anything else (an unlisted internal operation as in 6.9, an unlisted public one with `FORBIDDEN`), except the always-on operations, which MUST show it exactly what it may call, and the steps a listed composite declares in `uses` (6.10). It MUST be refused, with `FORBIDDEN`, every operation with a secure field (9.4.11), listed or not, and no secure page is ever opened for it. (≥ 3.10.0) A confirmed operation (`requiresConfirmation`, § 9.2) it lists and calls itself MAY be asked for when its identity names an owner: the answer is `CONFIRMATION_REQUIRED` with `approvalUrl` and `actionId`, approved only on the site by that owner (9.2.5), and it MUST NOT run on anything the service itself sends (`confirm: true`, a `dryRun`'s token, the token before approval). Once approved it runs as the service, whose list is checked again, and is refused if the service's credentials were revoked since it asked. Without an owner, or as a step nested in a composite, a confirmed operation MUST be refused with `FORBIDDEN`. (Before 3.10.0 every confirmed operation was refused to services.) Roles, grants, denies and token scopes don't apply to it. Its calls MUST be audited, as the service; they need not be metered (§ 12), and a server SHOULD limit them per service (calls per hour, `RATE_LIMITED`; requests in progress) and SHOULD let an administrator revoke a service's credentials.
+- **11.6** **OAuth client credentials for services** (optional feature, ≥ 3.11.0; `io.modelcontextprotocol/oauth-client-credentials`): a server that acts as its own authorization server (11.3) MAY let a service registered by an administrator (a **service client**: its service identity, 11.5, and how it authenticates) get its own short-lived service credentials with `grant_type=client_credentials` (RFC 6749 § 4.4). Such a server MUST advertise `client_credentials` in `grant_types_supported` and the extension in `server/discover` and in its authorization server metadata `extensions`. It MUST accept, and SHOULD recommend, a JWT client assertion (RFC 7523 § 2.2, `private_key_jwt`): `iss` and `sub` the client_id, `aud` the token endpoint (or the issuer), signed with one of the client's registered public keys under an asymmetric algorithm (listed in `token_endpoint_auth_signing_alg_values_supported`), short-lived (minutes), and each `jti` accepted once. It MAY accept a client secret (`client_secret_basic`, `client_secret_post`), which it MUST store only hashed and SHOULD let an administrator rotate. A service client MUST be refused every other grant, and every other client this one (`unauthorized_client`). `scope`, when present, is a space-separated list of operation names that MUST only narrow the client's list (`invalid_scope` otherwise); `resource`, when present, MUST be this server's MCP endpoint or service transport (`invalid_target`). No refresh token is issued. The credential issued MUST be refused once an administrator deletes the client or revokes the service, on its next call. Each issuance and refusal SHOULD be audited as the service.
 
 ## 12. Credits (optional feature, ≥ 1.4.0)
 
@@ -197,7 +208,7 @@ An operation can name fields the server asks for when a caller doesn't know them
 
 ## 13. Extensions and the in-page surface
 
-- **13.1** A server MAY offer the MCP Events extension (`io.modelcontextprotocol/events`), Skills over MCP (`io.modelcontextprotocol/skills`), MCP Apps (`io.modelcontextprotocol/ui`, ≥ 3.1.0) and enterprise-managed authorization; it MUST advertise each one it offers in `server/discover` capabilities.
+- **13.1** A server MAY offer the MCP Events extension (`io.modelcontextprotocol/events`), Skills over MCP (`io.modelcontextprotocol/skills`), MCP Apps (`io.modelcontextprotocol/ui`, ≥ 3.1.0), enterprise-managed authorization and OAuth client credentials (≥ 3.11.0); it MUST advertise each one it offers in `server/discover` capabilities.
 
 ### 13.4 Events by webhook (optional feature, ≥ 3.4.0)
 A server that offers Events MAY offer webhook delivery, as in the Events extension (SEP-3415, `specification/beta/events`); these rules are the parts this protocol adds or pins down.
@@ -272,4 +283,6 @@ A server that offers Events MAY offer push delivery (`events/stream`), as in the
 | `input.secure` | 9.4.11 | `--secure-op`, `--secure-args` (an operation with a secure asked field; it never runs) |
 | `events.webhook` | 13.4.1, 13.4.3, 13.4.4 | `--webhook-event`, `--webhook-op` (a write that emits it); the kit runs a receiver on `--webhook-port`, which the server must be allowed to reach |
 | `events.push` | 13.5.1, 13.5.2 | runs by default; `--push-op` (a write that emits the event) also checks a delivery |
+| `internal.hidden` | 5.1.4, 5.6.4, 6.9 | `--internal-op` (the name of an internal operation, which the token must not reach) |
 | `confirm.modes` | 9.2.4, 9.2.5 | runs by default (no form to a URL-only client); `--site-op`, `--site-args` (a write with `approval: "site"`) also check its token waits for the site |
+| `oauth.client-credentials` | 11.6, 3.8 | runs when the server's authorization server metadata advertises `client_credentials`; `--service-client <id>:<secret>` (a service client) also gets a token and connects to MCP with it |

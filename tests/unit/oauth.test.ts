@@ -95,7 +95,8 @@ describe('metadata', () => {
     expect(as).toMatchObject({
       issuer: ORIGIN, authorization_endpoint: `${ORIGIN}/oauth/authorize`, token_endpoint: `${ORIGIN}/api/oauth/token`,
       code_challenge_methods_supported: ['S256'], client_id_metadata_document_supported: true, authorization_response_iss_parameter_supported: true,
-      grant_types_supported: ['authorization_code', 'refresh_token'],
+      // 3.11.0: services get tokens with client_credentials.
+      grant_types_supported: ['authorization_code', 'refresh_token', 'client_credentials'],
     })
     const pr = await (await import('@/app/.well-known/oauth-protected-resource/route')).GET().json()
     expect(pr.authorization_servers).toEqual([ORIGIN])
@@ -271,7 +272,7 @@ describe('refresh tokens', () => {
     expect(t.body.refresh_token).toBeUndefined()
     expect((await token({ grant_type: 'refresh_token', refresh_token: 'rt1.a.b', client_id: reg.client_id })).body.error).toBe('unsupported_grant_type')
     const as = await (await import('@/app/.well-known/oauth-authorization-server/route')).GET().json()
-    expect(as.grant_types_supported).toEqual(['authorization_code'])
+    expect(as.grant_types_supported).toEqual(['authorization_code', 'client_credentials'])
   })
 
   it('expire unused after OAUTH_REFRESH_TOKEN_TTL_SECONDS', async () => {

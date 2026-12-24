@@ -215,7 +215,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
             // so they must not make every panel refetch.
             const hasWrite = newEntries.some((e) => {
               const op = registry.find((o) => o.name === e.operation);
-              return op?.permission === "write" && !op.runsInPage;
+              // 3.9.0: an internal op isn't in this (browser) registry; its entry says whether it wrote.
+              if (!op) return e.write === true;
+              return op.permission === "write" && !op.runsInPage;
             });
             if (hasWrite) setStoreVersion((v) => v + 1);
           }

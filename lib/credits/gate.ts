@@ -13,16 +13,24 @@
 // The credit ledger (shared through Redis) still governs the total.
 import { creditsEnabled } from "./policy";
 
-export type GateProfile = "agent" | "human";
+/** "service" (3.9.0): another service on /api/service/call. It isn't metered,
+ *  so its gate applies whether or not credits are on. */
+export type GateProfile = "agent" | "human" | "service";
 
 function envInt(name: string, fallback: number): number {
   const n = Number(process.env[name]);
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : fallback;
 }
 
-/** CREDITS_MAX_INFLIGHT_AGENT (default 8), CREDITS_MAX_INFLIGHT_HUMAN (default 16). */
+/** CREDITS_MAX_INFLIGHT_AGENT (default 8), CREDITS_MAX_INFLIGHT_HUMAN (default 16),
+ *  SERVICE_MAX_INFLIGHT (default 8). */
 export function gateLimit(profile: GateProfile): number {
+  if (profile === "service") return envInt("SERVICE_MAX_INFLIGHT", 8);
   return profile === "agent" ? envInt("CREDITS_MAX_INFLIGHT_AGENT", 8) : envInt("CREDITS_MAX_INFLIGHT_HUMAN", 16);
+}
+
+function gated(profile: GateProfile): boolean {
+  return profile === "service" || creditsEnabled();
 }
 
 declare global {
@@ -52,7 +60,7 @@ export async function withRequestGate<T>(
   fn: () => Promise<T>,
   refuse: (limit: number) => T | Promise<T>
 ): Promise<T> {
-  if (!creditsEnabled()) return fn();
+  if (!gated(profile)) return fn();
   const map = inflight();
   const limit = gateLimit(profile);
   const n = map.get(key) ?? 0;
@@ -89,7 +97,7 @@ export async function withResponseGate(
   fn: () => Promise<Response>,
   refuse: (limit: number) => Response | Promise<Response>
 ): Promise<Response> {
-  if (!creditsEnabled()) return fn();
+  if (!gated(profile)) return fn();
   const map = inflight();
   const limit = gateLimit(profile);
   const n = map.get(key) ?? 0;
