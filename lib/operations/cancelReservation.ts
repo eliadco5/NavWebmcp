@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
-import { store } from "@/lib/store";
+import { BookingStore, store } from "@/lib/store";
 import { ok, fail } from "@navwebmcp/server";
 import { Id, Confirm } from "./schemas";
 import { whenOf } from "./previews";
@@ -28,6 +28,7 @@ export const cancelReservation = defineOperation({
     const r = store.getReservationById(reservationId);
     if (!r) return fail("NOT_FOUND", `Reservation ${reservationId} not found`);
     if (r.userId !== ctx.userId) return fail("FORBIDDEN", "You do not own this reservation");
+    if (!BookingStore.cancellable(r) || store.bills.has(r.id)) return fail("INVALID_STATE", `Reservation ${reservationId} was checked in; it can't be cancelled.`, { hint: "A seated or billed reservation is checked out at the front desk, not cancelled." });
     return ok({ summary: `Cancel reservation ${r.id} for ${r.name}, party of ${r.partySize}${whenOf(r)}.`, data: { reservation: r } });
   },
   async handler({ reservationId, confirm }, ctx) {
@@ -41,6 +42,7 @@ export const cancelReservation = defineOperation({
     const result = store.cancelReservation(reservationId, ctx.userId);
     if (result === "not_found") return fail("NOT_FOUND", `Reservation ${reservationId} not found`);
     if (result === "forbidden") return fail("FORBIDDEN", "You do not own this reservation");
+    if (result === "wrong_state") return fail("INVALID_STATE", `Reservation ${reservationId} was checked in; it can't be cancelled.`, { hint: "A seated or billed reservation is checked out at the front desk, not cancelled." });
 
     return ok({ cancelled: true as const, reservationId });
   },

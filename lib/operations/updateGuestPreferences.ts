@@ -1,4 +1,5 @@
 import { stamp } from "@/lib/provenance";
+import { guestRefusal } from "./ownership";
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
 import { fail, ok } from "@navwebmcp/server";
@@ -22,9 +23,17 @@ export const updateGuestPreferences = defineOperation({
     specialNotes: LongText().optional().describe("Free-text special notes or requests"),
   },
   outputSchema: { preferences: PreferencesSchema },
+  // 3.11.4: a dry run is refused for someone else's record too.
+  async preview({ guestId }, ctx) {
+    const refused = guestRefusal(ctx, guestId) ?? (crmGuests().has(guestId) ? null : fail("NOT_FOUND", `Guest ${guestId} not found`));
+    if (refused) return refused;
+    return ok({ summary: `Update the preferences of guest ${guestId}.`, data: { guestId } });
+  },
   async handler({ guestId, dietaryRestrictions, seatingPreference, specialNotes }, ctx) {
-    // 3.11.4: only for a guest that exists, so there are never more preference
-    // records than guests.
+    // 3.11.4: a customer changes only their own record, and only for a guest
+    // that exists (so there are never more preference records than guests).
+    const refused = guestRefusal(ctx, guestId);
+    if (refused) return refused;
     if (!crmGuests().has(guestId)) return fail("NOT_FOUND", `Guest ${guestId} not found`);
     const existing: GuestPreferences = preferencesMap.get(guestId) ?? {
       guestId,

@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 3.11.4.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.12.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
@@ -56,6 +56,7 @@ Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) fo
 - **4.2** On connect, `tools/list` MUST NOT list business operations the caller hasn't loaded (§ 6.6). This is progressive disclosure: the connect cost stays fixed however large the registry is. **Check:** `list.no-business-ops`
 - **4.3** Each always-on operation's input MUST accept what its input schema in `schemas/operations/` accepts, and its output data MUST validate against its output schema. Servers MAY add optional output fields. **Check:** `cap.schema`, `ctx.schema`, `explore.schema`, `search.schema`, `describe.schema`, `ui.list-schema`
 - **4.4** Input objects MUST be strict: an unknown key is `INVALID_INPUT` (§ 8). **Check:** `invoke.invalid-input`
+- **4.5** (≥ 3.12.0) A UI component MAY name the `operation` whose data it shows. A server MUST NOT list such a component in `ui_list` to a caller that may not call that operation (its role, grants and denies, or its token's scope), and MUST answer `ui_get_state`, `ui_set_state` and `ui_action` on it with `FORBIDDEN` (`details[].path` `scope`) without relaying anything to the page.
 
 ## 5. Preflight and discovery
 

@@ -246,10 +246,14 @@ export interface AuditQuery {
   /** Page backwards from just below this seq (cursor). */
   beforeSeq?: number;
   limit?: number;
+  /** 3.11.4: only events this caller may see count: they fill the page and the
+   *  cursor points at one of them, so hidden events change nothing in the answer. */
+  visible?: (e: AuditEvent) => boolean;
 }
 
 function matches(e: AuditEvent, q: AuditQuery): boolean {
   return (
+    (!q.visible || q.visible(e)) &&
     (!q.userId || e.actor.userId === q.userId) &&
     (!q.actorType || e.actor.type === q.actorType) &&
     (!q.channel || e.channel === q.channel) &&
