@@ -168,7 +168,7 @@ async function politeCall(token, name, argsIn = {}, opts = {}) {
 async function call(cookie, name, params = {}, { base = BASE, agent = false, headers = {}, rawBody, timeoutMs } = {}) {
   const r = await http(`${base}/api/call`, {
     method: "POST",
-    headers: { cookie, "content-type": "application/json", ...(agent && { "x-navwebmcp-channel": "webmcp" }), ...headers },
+    headers: { cookie, "content-type": "application/json", "x-navwebmcp-channel": agent ? "webmcp" : "ui", ...headers },
     body: rawBody ?? JSON.stringify({ name, params }),
   }, timeoutMs);
   let body = null;
@@ -177,7 +177,7 @@ async function call(cookie, name, params = {}, { base = BASE, agent = false, hea
 }
 
 async function admin(cookie, payload, base = BASE) {
-  return http(`${base}/api/admin/credits`, { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(payload) });
+  return http(`${base}/api/admin/credits`, { method: "POST", headers: { cookie, "content-type": "application/json", origin: base }, body: JSON.stringify(payload) });
 }
 
 /** Run `fn` with `concurrency` workers until `durationMs` passes; collect each result. */
@@ -286,12 +286,12 @@ async function main() {
     check("MCP body over 64 KB → 413", overMcp.status === 413, overMcp.status);
     // Chunked upload with no Content-Length: must still be capped.
     const chunked = await http(`${BASE}/api/call`, {
-      method: "POST", headers: { cookie: alice.cookie, "content-type": "application/json" }, duplex: "half",
+      method: "POST", headers: { cookie: alice.cookie, "content-type": "application/json", "x-navwebmcp-channel": "ui" }, duplex: "half",
       body: new ReadableStream({ start(c) { for (let i = 0; i < 80; i++) c.enqueue(new TextEncoder().encode("x".repeat(1024))); c.close(); } }),
     });
     check("chunked body (no Content-Length) over the cap → 413", chunked.status === 413, chunked.status);
     // fetch refuses to send a lying Content-Length, so speak raw HTTP.
-    const lieStatus = await rawHttp(BASE, `POST /api/call HTTP/1.1\r\nHost: x\r\nCookie: ${alice.cookie}\r\nContent-Type: application/json\r\nContent-Length: 999999999\r\nConnection: close\r\n\r\n{}`);
+    const lieStatus = await rawHttp(BASE, `POST /api/call HTTP/1.1\r\nHost: x\r\nCookie: ${alice.cookie}\r\nContent-Type: application/json\r\nx-navwebmcp-channel: ui\r\nContent-Length: 999999999\r\nConnection: close\r\n\r\n{}`);
     check("lying Content-Length (claims 1 GB) → 413 at once, nothing buffered", lieStatus === 413, lieStatus);
     const shortStatus = await rawHttp(BASE, `POST /api/call HTTP/1.1\r\nHost: x\r\nCookie: ${alice.cookie}\r\nContent-Type: application/json\r\nContent-Length: 50\r\nConnection: close\r\n\r\n{"name":`, 4000);
     check("body shorter than its Content-Length → no hang past the client, no 5xx", shortStatus !== 500, shortStatus);
@@ -410,7 +410,7 @@ async function main() {
     const a = await newAgent(alice.cookie, "s14");
     // Slowloris: a body trickled in over ~8 s.
     const slowBody = http(`${BASE}/api/call`, {
-      method: "POST", headers: { cookie: alice.cookie, "content-type": "application/json" }, duplex: "half",
+      method: "POST", headers: { cookie: alice.cookie, "content-type": "application/json", "x-navwebmcp-channel": "ui" }, duplex: "half",
       body: new ReadableStream({
         async start(c) {
           const s = JSON.stringify({ name: "explore", params: {} });

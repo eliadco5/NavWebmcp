@@ -14,7 +14,7 @@ import { listClients, listSessions, revokeRecord } from "@/lib/management/sessio
 import { demoEnabled, permissionMap, permissionsSource, roleMap } from "./config";
 import { getIdpUser, isIdpUserId, type IdpUser } from "./idp-users";
 import { PlatformUnavailable, askPlatform } from "./platform";
-import { accessFromGroups, type ResolvedAccess } from "./policy";
+import { accessFromGroups, narrowerAccess, type ResolvedAccess } from "./policy";
 import type { Principal } from "@navwebmcp/server";
 
 export type ResolveFailure = "NO_ACCESS" | "DEPROVISIONED" | "UNAVAILABLE";
@@ -109,5 +109,27 @@ export async function resolveUser(user: User): Promise<Resolution> {
       role: access.role,
       principal: principalFor(record, access, groups),
     },
+  };
+}
+
+/** 3.11.2: a resolved IdP user, capped at what `groups` give (an ID-JAG's
+ *  groups, for an identity linked to another account). Null when the groups
+ *  give no access at all. */
+export function capToGroups(user: User, groups: readonly string[]): User | null {
+  const cap = accessForGroups(groups);
+  if (!cap) return null;
+  const own: ResolvedAccess = { role: user.role, grants: user.principal?.grants ?? [], denies: user.principal?.denies ?? [] };
+  const access = narrowerAccess(own, cap);
+  return {
+    ...user,
+    role: access.role,
+    ...(user.principal && {
+      principal: (({ grants: _g, denies: _d, ...rest }) => ({
+        ...rest,
+        role: access.role,
+        ...(access.grants.length && { grants: access.grants }),
+        ...(access.denies.length && { denies: access.denies }),
+      }))(user.principal),
+    }),
   };
 }

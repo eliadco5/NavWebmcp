@@ -265,11 +265,11 @@ describe('OIDC sign-in through the routes', () => {
   it('password sign-in and the role switcher are off in idp mode', async () => {
     const login = await import('@/app/api/login/route')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const r = await login.POST(new NextRequest('http://localhost/api/login', { method: 'POST', body: JSON.stringify({ username: 'bob', password: 'password' }) }) as any)
+    const r = await login.POST(new NextRequest('http://localhost/api/login', { headers: { 'Content-Type': 'application/json' }, method: 'POST', body: JSON.stringify({ username: 'bob', password: 'password' }) }) as any)
     expect(r.status).toBe(403)
     const sw = await import('@/app/api/switch-role/route')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect((await sw.POST(new NextRequest('http://localhost/api/switch-role', { method: 'POST', body: '{"role":"admin"}' }) as any)).status).toBe(403)
+    expect((await sw.POST(new NextRequest('http://localhost/api/switch-role', { headers: { 'Content-Type': 'application/json' }, method: 'POST', body: '{"role":"admin"}' }) as any)).status).toBe(403)
   })
 })
 
@@ -307,21 +307,22 @@ describe('SAML sign-in through the routes', () => {
     const me = await (await (await import('@/app/api/me/route')).GET(new Request('http://localhost/api/me'))).json()
     expect(me.user).toMatchObject({ role: 'admin', signIn: 'idp', username: 'omar@hotel.test' })
 
+    // 3.11.2: a fresh sign-in in the same browser can't replay it either.
     jar.clear()
-    const replay = await post(response, relay)
+    const replay = await post(response, await relayState())
     expect(replay.headers.get('location')).toMatch(/error=sso_invalid/)
   })
 
   it('an assertion signed by another key, or without our RelayState, is refused', async () => {
     setupSaml()
-    const relay = await relayState()
     const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
     const forged = signedSamlResponse({ audience: SP, acs: ACS, nameId: 'mallory', groups: ['hotel-managers'], key: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() })
-    expect((await post(forged, relay)).headers.get('location')).toMatch(/error=sso_invalid/)
+    expect((await post(forged, await relayState())).headers.get('location')).toMatch(/error=sso_invalid/)
     const genuine = signedSamlResponse({ audience: SP, acs: ACS, nameId: 'carl', groups: ['hotel-front-desk'] })
+    await relayState()
     expect((await post(genuine, 'not-ours')).headers.get('location')).toMatch(/error=sso_expired/)
     const wrongAudience = signedSamlResponse({ audience: 'https://other.app/sp', acs: ACS, nameId: 'carl', groups: ['hotel-front-desk'] })
-    expect((await post(wrongAudience, relay)).headers.get('location')).toMatch(/error=sso_invalid/)
+    expect((await post(wrongAudience, await relayState())).headers.get('location')).toMatch(/error=sso_invalid/)
   })
 
   it('reads every group when the IdP sends one <Attribute> per group (Keycloak)', async () => {

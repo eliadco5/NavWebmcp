@@ -12,6 +12,7 @@
 // Nothing about the card is logged or audited, and the answer says only
 // whether it worked.
 import { cookies } from "next/headers";
+import { nonJsonRefusal } from "@/lib/http-origin";
 import { z } from "zod";
 import { readJsonOrEmpty } from "@/lib/http-limits";
 import { authenticateSession, requestInfo } from "@/lib/management/auth";
@@ -64,6 +65,10 @@ export async function POST(req: Request, route: { params: Promise<{ id: string }
   if (!origin || origin !== appOrigin(req)) {
     return Response.json({ error: "FORBIDDEN", message: "Pay on this site's own payment page." }, { status: 403, headers: noStore });
   }
+  // 3.11.2: a JSON body only, so a cross-origin sender can't skip the preflight.
+  const notJson = nonJsonRefusal(req);
+  if (notJson) return notJson;
+
   const info = requestInfo(req.headers);
   const { user, sid } = await authenticateSession(await cookies(), info);
   if (!user) return Response.json({ error: "UNAUTHENTICATED", message: "Sign in first." }, { status: 401, headers: noStore });

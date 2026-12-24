@@ -82,7 +82,7 @@ How each surface is classified:
 
 | Surface | `actor.type` | `channel` | `assurance` | Identity comes from |
 |---|---|---|---|---|
-| A person clicking in the app | `human` | `ui` | `asserted` | the signed session cookie |
+| A person clicking in the app | `human` | `ui` | `asserted` | the signed session cookie, plus the `x-navwebmcp-channel: ui` header the app sends (3.11.2: required; a call from another origin is refused) |
 | The in-page WebMCP agent | `agent` | `webmcp` | `asserted` | the signed session cookie, plus the `x-navwebmcp-channel: webmcp` header the page adds to the agent's calls (`x-navwebmcp-agent` carries its name) |
 | An external MCP agent | `agent` | `mcp` | `verified` | the server-issued bearer token, which names the agent client |
 | In-process calls (tests, scripts) | `system` | `internal` | `asserted` | — |

@@ -31,7 +31,10 @@ export type RecordKind =
   // 3.9.0: per service id, the time before which its service tokens are refused.
   | "serviceRevocations"
   // 3.10.0: per service id, the webhook its approved requests' outcomes go to.
-  | "serviceWebhooks";
+  | "serviceWebhooks"
+  // 3.11.2: per agent client of an ID-JAG identity linked to another account,
+  // the groups its last ID-JAG carried, which cap its access.
+  | "accessCaps";
 
 function keyFor(kind: RecordKind): string {
   return `webmcp:mgmt:${NAMESPACE}:${kind}`;

@@ -5,6 +5,8 @@
 // admin revocation) or this agent client been revoked — and it records the
 // heartbeat that drives "who's connected right now". Every API route and the
 // MCP endpoint authenticate through here.
+import { ACCESS_CAP_PREFIX } from "@/lib/oauth/access-cap";
+import { getRecord } from "@/lib/management/records";
 import { SESSION_COOKIE } from "@/lib/constants";
 import {
   getOrProvisionUser, claimsForToken, COOKIE_OPTS, type TokenClaims,
@@ -12,7 +14,7 @@ import {
 import type { User } from "@/lib/auth";
 import { endRecord, getEnd, recordClient, recordSession, revokeRecord, touch } from "./sessions";
 import { auditAuth, humanActor } from "@/lib/audit";
-import { resolveUser, type ResolveFailure } from "@/lib/access/resolve";
+import { capToGroups, resolveUser, type ResolveFailure } from "@/lib/access/resolve";
 
 type CookieStore = Parameters<typeof getOrProvisionUser>[0] & {
   delete?(name: string): void;
@@ -162,6 +164,14 @@ export async function authenticateAgentToken(
     return null;
   }
   claims.user = resolved.user;
+  // 3.11.2: an ID-JAG identity linked to another account: never more than the
+  // groups its last ID-JAG carried (lib/oauth/id-jag.ts).
+  if (claims.clientId.startsWith(ACCESS_CAP_PREFIX)) {
+    const cap = await getRecord<{ groups: string[] }>("accessCaps", claims.clientId);
+    const capped = cap ? capToGroups(claims.user, cap.groups) : null;
+    if (!capped) return null;
+    claims.user = capped;
+  }
 
   if (await touch(claims.clientId, seen)) {
     await recordClient({

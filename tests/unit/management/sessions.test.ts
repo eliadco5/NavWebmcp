@@ -144,7 +144,7 @@ describe('/api/agent-clients', () => {
     jar.set(SESSION_COOKIE, createSession(await alice(), newSessionId()))
   }
   function req(method: string, body?: unknown) {
-    return new Request('http://localhost/api/agent-clients', { method, body: body ? JSON.stringify(body) : undefined })
+    return new Request('http://localhost/api/agent-clients', { headers: { 'Content-Type': 'application/json' }, method, body: body ? JSON.stringify(body) : undefined })
   }
 
   it('mints a labelled client, lists it, and revokes it', async () => {

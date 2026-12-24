@@ -27,6 +27,7 @@ import type { Actor } from "@navwebmcp/server";
 import { fail, type CreditInfo } from "@navwebmcp/server";
 import { AGENT_HEADER, CHANNEL_HEADER, CREDIT_HEADERS } from "@/lib/constants";
 import { readJsonCapped } from "@/lib/http-limits";
+import { cookieWriteRefusal } from "@/lib/http-origin";
 import { gateHint, withResponseGate } from "@/lib/credits/gate";
 import { quickRefusal } from "@/lib/credits";
 import type { User } from "@/lib/auth";
@@ -55,6 +56,19 @@ function creditHeaders(c: CreditInfo | undefined): Record<string, string> {
 // and so does the request gate: a caller can only hold a few places in this
 // instance's queue (lib/credits/gate.ts). Only executing the call is locked.
 export async function POST(req: NextRequest) {
+  // 3.11.2: only this app's pages. A cross-origin page is refused, a JSON body
+  // must say so, and the caller must name its channel: a custom header, which
+  // no cross-origin page can send without a CORS preflight. A call that doesn't
+  // say it is the site's own UI is never treated as a person's approval.
+  const refused = cookieWriteRefusal(req);
+  if (refused) return refused;
+  const channel = req.headers.get(CHANNEL_HEADER);
+  if (channel !== "ui" && channel !== "webmcp") {
+    return Response.json(
+      fail("INVALID_INPUT", `Send the ${CHANNEL_HEADER} header: "ui" for the site's own page, "webmcp" for an in-page agent.`),
+      { status: 400 }
+    );
+  }
   const auth = await authenticateSession(await cookies(), requestInfo(req.headers));
   const { user, sid } = auth;
   if (!user) {
@@ -71,7 +85,7 @@ export async function POST(req: NextRequest) {
   const body = await readJsonCapped(req);
   if (body instanceof Response) return body;
 
-  const isAgent = req.headers.get(CHANNEL_HEADER) === "webmcp";
+  const isAgent = channel === "webmcp";
   const key = isAgent ? `a:webmcp-${sid}` : `h:${user.id}`;
   return withResponseGate(
     key,

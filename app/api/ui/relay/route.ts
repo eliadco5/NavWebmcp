@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { cookieWriteRefusal } from "@/lib/http-origin";
 import { z } from "zod";
 import { authenticateSession } from "@/lib/management/auth";
 import { TabRef } from "@navwebmcp/server";
@@ -23,6 +24,8 @@ const Body = z.object({
 });
 
 export async function POST(req: Request) {
+  const refused = cookieWriteRefusal(req);
+  if (refused) return refused;
   const { user } = await authenticateSession(await cookies());
   if (!user) {
     return Response.json({ success: false, error: { code: "UNAUTHENTICATED", message: "Login required." } }, { status: 401 });

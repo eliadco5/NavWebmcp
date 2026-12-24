@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { cookieWriteRefusal } from "@/lib/http-origin";
 import { cookies } from "next/headers";
 import { verifyCredentials, SESSION_COOKIE } from "@/lib/auth";
 import { createSession, issueToken, newSessionId, signingEnabled, COOKIE_OPTS } from "@/lib/auth-tokens";
@@ -9,6 +10,8 @@ import { readJsonCapped } from "@/lib/http-limits";
 import { authMode, demoEnabled } from "@/lib/access/config";
 
 export async function POST(req: NextRequest) {
+  const refused = cookieWriteRefusal(req);
+  if (refused) return refused;
   const info = requestInfo(req.headers);
   // 2.11.0: with an IdP, people sign in through it; there are no app passwords.
   if (authMode() === "idp") {

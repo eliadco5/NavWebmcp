@@ -1,4 +1,5 @@
 import { readJsonOrEmpty } from "@/lib/http-limits";
+import { cookieWriteRefusal } from "@/lib/http-origin";
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
@@ -20,6 +21,8 @@ export const dynamic = "force-dynamic";
 const Body = z.object({ role: z.enum(["customer", "support", "admin"]) });
 
 export async function POST(req: NextRequest) {
+  const refused = cookieWriteRefusal(req);
+  if (refused) return refused;
   // Off outside demo mode, and with an IdP (2.11.0: the organisation decides the role).
   if (!demoEnabled()) {
     return Response.json(
