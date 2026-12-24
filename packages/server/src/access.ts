@@ -43,6 +43,9 @@ export interface ServiceIdentity {
   operations: readonly string[];
   /** Most top-level calls per clock hour (the host sets it); none when absent. */
   maxCallsPerHour?: number;
+  /** 3.10.0: the person (a userId) who approves its confirmed writes on the
+   *  site. Without one it can't ask for any. */
+  owner?: string;
 }
 
 /** The IdP part of an Actor (2.11.0): who the person is at the IdP and the

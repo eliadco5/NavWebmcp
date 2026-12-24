@@ -139,6 +139,11 @@ export function AppShell() {
             <a href="/docs/navcmcp-comparison.html" target="_blank" rel="noopener" style={{ fontSize: 12, color: "#4f46e5" }}>
               Comparison
             </a>
+            {isAdmin && (
+              <a href="/approvals" style={{ fontSize: 12, color: "#4f46e5" }} data-testid="service-approvals-link">
+                Service approvals
+              </a>
+            )}
           </div>
         </div>
         {user && (
