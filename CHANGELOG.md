@@ -23,6 +23,47 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.11.0
+
+OAuth client credentials for services (`io.modelcontextprotocol/oauth-client-credentials`).
+A service no longer needs an admin to hand it a long-lived token: it is registered once
+as an OAuth client and gets its own short-lived service tokens, and it can use them on
+the MCP endpoint as well as on `/api/service/call`.
+
+- **Service clients:** `POST /api/admin/service-clients { id, operations, owner?, webhook?,
+  jwks? | jwksUri? }` (admin only, audited) registers client `svcc_<id>` with the same rules
+  as a minted service token (registered operations, none with a secure field, an admin
+  owner). With public keys it authenticates by JWT assertion; without, a client secret is
+  returned once and stored hashed. `PATCH { id, rotateSecret: true }` and `PATCH { id, jwks
+  | jwksUri }` switch credentials (the old ones stop at once); `DELETE { id }` deletes it
+  and revokes every service token issued for the service so far. `GET` lists them.
+- **The grant:** `POST /api/oauth/token` with `grant_type=client_credentials`, authenticated
+  with `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` +
+  `client_assertion` (RFC 7523 § 2.2, `private_key_jwt`: iss = sub = client_id, aud = the
+  token endpoint or issuer, RS/PS/ES/EdDSA only, at most 5 minutes, each `jti` once) or
+  the secret (`client_secret_basic` / `client_secret_post`). Optional `scope`: operation
+  names that narrow the list (`invalid_scope` otherwise); optional `resource`: the MCP
+  endpoint or the service route (`invalid_target`). The answer is a `svc.` service token
+  (3.9.0's, with the same claims, owner, limits and revocation),
+  `OAUTH_SERVICE_TOKEN_TTL_SECONDS` long (default 15 min, at most 1 h), with no refresh
+  token. A service client may use no other grant, and no other client this one
+  (`unauthorized_client`). `OAUTH_CLIENT_CREDENTIALS=false` turns it off. Audited as
+  `auth.service_token_issued`, refusals included.
+- **Metadata:** `client_credentials` in `grant_types_supported`, `private_key_jwt` in
+  `token_endpoint_auth_methods_supported`, `token_endpoint_auth_signing_alg_values_supported`,
+  and the extension in `extensions` and in MCP `server/discover`.
+- **Services on MCP** (SPEC 3.8): the MCP endpoint accepts a `svc.` token. The service
+  sees and calls only the **public** operations on its list (internal ones stay on
+  `/api/service/call`), runs as itself (`serviceContext`, no credits, its hourly limit),
+  is audited as the service on channel `mcp`, and is never sent an elicitation: a
+  confirmed write answers `CONFIRMATION_REQUIRED` for its owner as in 3.10.0. It can't
+  read events (its outcomes go to its webhook or `/api/service/actions/<id>`).
+- **Package:** `withMcpAuthRole` takes a sixth getter, the `ServiceIdentity`;
+  `serviceContext()` takes the surface's `CallMeta`. Whether a write needs the site now
+  follows the caller's service identity, not the `service` channel, so a service on MCP
+  can't approve its own write with the token it was sent.
+- **Conformance:** `oauth.client-credentials` (42 checks), with `--service-client id:secret`.
+
 ## 3.10.0
 
 A person approves a service's confirmed writes. In 3.9.0 a service could never call an

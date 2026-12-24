@@ -695,6 +695,15 @@ An MCP client no longer needs a pasted token. The app is its own OAuth 2.1 autho
 4. **Tokens:** `POST /api/oauth/token`. The code is used once, by its client, with its verifier and redirect URI. The access token is the usual agent token (audience-bound, scoped as approved), for an hour by default; it names a new agent client of kind `oauth`, listed and revocable on the Agent tab. A refresh token (optional, 30 days unused by default) rotates on every use; using one twice revokes the whole connection. Revoking the connection, or the session that approved it, ends refresh too; an SSO user is re-resolved on every refresh.
 5. **Revocation:** `POST /api/oauth/revoke` (RFC 7009) ends the connection behind either token.
 
+### Services with OAuth client credentials (≥ 3.11.0)
+
+Another service (a scheduled job, CI, another backend) gets its own short-lived tokens, with no person signing in (`io.modelcontextprotocol/oauth-client-credentials`):
+
+1. **Register once.** An admin calls `POST /api/admin/service-clients { id, operations, owner?, webhook?, jwks? | jwksUri? }`. That is the same service identity as a hand-minted `svc.` token (3.9.0): the operations its tokens may call, internal ones included, and the admin who approves its confirmed writes (3.10.0). With public keys (inline JWKS, or an https `jwksUri`) the client signs JWT assertions; without, the answer carries a `clientSecret`, shown once. The client id is `svcc_<id>`.
+2. **Get a token.** `POST /api/oauth/token` with `grant_type=client_credentials` and either `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` + `client_assertion` (recommended: a JWT with `iss` = `sub` = the client id, `aud` = the token endpoint, a fresh `jti`, at most 5 minutes, signed RS/PS/ES/EdDSA) or the secret (Basic or form). Optional `scope` narrows it to some of its operations by name; optional `resource` is `/api/mcp` or `/api/service/call`. The answer is a `svc.` token for 15 minutes (`OAUTH_SERVICE_TOKEN_TTL_SECONDS`, at most 1 hour) and no refresh token: ask again when it expires.
+3. **Use it** on `POST /api/service/call` (every listed operation), or connect to `/api/mcp` with it. On MCP the service sees only the **public** operations on its list, runs as itself (its hourly limit, no credits, audited as `service:<id>` on channel `mcp`) and is never sent an elicitation: a confirmed write answers `CONFIRMATION_REQUIRED` with `actionId`, and its owner decides on the site.
+4. **Rotate and remove.** `PATCH { id, rotateSecret: true }` or `PATCH { id, jwks | jwksUri }` replace the credentials at once. `DELETE { id }` deletes the client and revokes every token already issued for the service. A service client can use no other grant, and `OAUTH_CLIENT_CREDENTIALS=false` turns the grant off.
+
 ### Organisation sign-in: the IdP decides (≥ 2.11.0)
 
 The protocol is identity-agnostic: nothing an agent sends or receives changes with how its user signed in. With `AUTH_MODE=idp` people sign in through the organisation's IdP (OIDC or SAML), and what they may do comes from their groups there:

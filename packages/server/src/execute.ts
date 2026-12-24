@@ -89,14 +89,15 @@ export function requestMeta(channel: Channel, headers?: Headers): CallMeta {
 /** The context for a call from another service (3.9.0), once the host has
  *  verified its service token. Its actor is "system", accountable as
  *  `service:<id>`; it holds the lowest role only because a context needs one:
- *  what it may call is its identity's list, not a role. */
-export function serviceContext(service: ServiceIdentity, token: string, headers?: Headers): OperationContext {
+ *  what it may call is its identity's list, not a role. `meta`: the surface's
+ *  own request meta (3.11.0: a service over MCP keeps channel "mcp"). */
+export function serviceContext(service: ServiceIdentity, token: string, headers?: Headers, meta?: CallMeta): OperationContext {
   const userId = `service:${service.id}`;
   const role = roles()[0];
   return {
     userId, role, token, service,
     actor: { type: "system", userId, role, assurance: "verified", service: { id: service.id } },
-    meta: requestMeta("service", headers),
+    meta: meta ?? requestMeta("service", headers),
   };
 }
 
@@ -690,17 +691,18 @@ const SERVICE_HINT = "Its owner approves or declines it on the site. Don't re-se
 /** The next step for a write the user approves on the site (3.6.0). */
 const SITE_HINT = "Give the user confirmation.approvalUrl and the summary. With confirmation.actionId the server runs it once they approve and sends an action.completed event: wait for it. Otherwise, once they say they approved it, re-call with the same arguments plus confirmationToken: confirmation.token.";
 
-function needsSite(op: AnyOp, channel: Channel | undefined): boolean {
+function needsSite(op: AnyOp, channel: Channel | undefined, service?: ServiceIdentity): boolean {
   // 3.10.0: another service never approves its own write: always on the site,
-  // by the person its identity names.
-  if (channel === "service") return true;
+  // by the person its identity names. 3.11.0: by its identity, whatever the
+  // surface (a service over MCP is on the mcp channel).
+  if (service || channel === "service") return true;
   return op.approval === "site" && channel !== "ui" && channel !== "webmcp";
 }
 
 async function mintWithBinding(
   op: AnyOp, binding: ConfirmationBinding, actor: Actor, summary: string, channel?: Channel, call?: DeferredCall, service?: ServiceIdentity,
 ): Promise<{ token: string; expiresAt: string; approvalUrl?: string; actionId?: string }> {
-  if (!needsSite(op, channel)) return mintConfirmationToken(binding);
+  if (!needsSite(op, channel, service)) return mintConfirmationToken(binding);
   // 3.10.0: a service's request waits for its owner, who may not be looking.
   const minted = await mintConfirmationToken(binding, service ? serviceApprovalTtlMs() : siteConfirmationTtlMs());
   const rec = await approvalsPort().create({
@@ -749,7 +751,7 @@ async function confirmationGate(
   deadlineMs: number
 ): Promise<Gate> {
   const binding = await bindingFor(op.name, data, actor);
-  const site = needsSite(op, meta.channel);
+  const site = needsSite(op, meta.channel, ctx.service);
   const elicited = meta.elicitation;
   const denied = (): Gate => ({ approved: false, result: fail("CONFIRMATION_DENIED", `The user declined: nothing was done (${op.name}).`) });
 
@@ -794,9 +796,9 @@ async function confirmationGate(
     const preview = await withDeadline(previewOf(op, data, ctx), deadlineMs);
     if (!preview.success) return { approved: false, result: preview };
     const confirmation: ConfirmationInfo = { preview: preview.data, token: t, expiresAt: rec.expiresAt, approvalUrl: rec.path, ...(rec.call && { actionId: rec.id }) };
-    return { approved: false, result: fail("CONFIRMATION_REQUIRED", meta.channel === "service"
+    return { approved: false, result: fail("CONFIRMATION_REQUIRED", ctx.service
       ? `Not decided yet: its owner approves or declines it on the site. ${preview.data.summary}`
-      : `Not approved on the site yet. Ask the user to open the approval page and approve: ${preview.data.summary}`, { confirmation, hint: meta.channel === "service" ? SERVICE_HINT : SITE_HINT }) };
+      : `Not approved on the site yet. Ask the user to open the approval page and approve: ${preview.data.summary}`, { confirmation, hint: ctx.service ? SERVICE_HINT : SITE_HINT }) };
   };
 
   for (const t of elicited?.siteTokens ?? []) {
@@ -829,7 +831,7 @@ async function confirmationGate(
       : confirmation.actionId
       ? ` The user approves it on the site, at approvalUrl; the server then runs it and sends an action.completed event (actionId ${confirmation.actionId}). Without events, send the confirmationToken once they have.`
       : confirmation.approvalUrl ? " The user approves it on the site, at approvalUrl; then send the confirmationToken." : "";
-    return { approved: false, result: fail(code, `${why} ${preview.data.summary}${where}`, { confirmation, ...(confirmation.approvalUrl && { hint: meta.channel === "service" ? SERVICE_HINT : SITE_HINT }) }) };
+    return { approved: false, result: fail(code, `${why} ${preview.data.summary}${where}`, { confirmation, ...(confirmation.approvalUrl && { hint: ctx.service ? SERVICE_HINT : SITE_HINT }) }) };
   };
 
   if (typeof presentedToken === "string" && site) {

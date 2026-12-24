@@ -2,13 +2,28 @@
 // grant_type=authorization_code (PKCE, exact redirect_uri, resource) and
 // grant_type=refresh_token (rotation; reuse revokes the connection), and since
 // 2.13.0 the JWT bearer grant with the organisation's ID-JAG (enterprise-managed
-// authorization, lib/oauth/id-jag.ts).
+// authorization, lib/oauth/id-jag.ts). Since 3.11.0, grant_type=client_credentials
+// for service clients, which may also authenticate with a JWT assertion
+// (private_key_jwt; lib/oauth/client-credentials.ts).
 // Form-encoded, RFC 6749 errors, never cached.
 import { NextRequest } from "next/server";
 import { oauthEnabled } from "@/lib/oauth/config";
 import { ClientError, authenticateClient, getOAuthClient } from "@/lib/oauth/clients";
 import { OAuthError, redeemCode, refresh } from "@/lib/oauth/grants";
 import { JWT_BEARER_GRANT, redeemAssertion } from "@/lib/oauth/id-jag";
+import {
+  CLIENT_ASSERTION_TYPE, CLIENT_CREDENTIALS_GRANT, clientCredentials as grantClientCredentials, verifyClientAssertion,
+} from "@/lib/oauth/client-credentials";
+
+/** The client a JWT assertion names (its sub), unverified: only to look the client up. */
+function assertionSubject(assertion: string): string {
+  try {
+    const sub = (JSON.parse(Buffer.from(assertion.split(".")[1] ?? "", "base64url").toString("utf8")) as { sub?: unknown }).sub;
+    return typeof sub === "string" ? sub : "";
+  } catch {
+    return "";
+  }
+}
 
 export const dynamic = "force-dynamic";
 
@@ -32,17 +47,34 @@ export async function POST(req: NextRequest) {
   if (!oauthEnabled()) return oauthError("invalid_request", "OAuth is turned off.", 404);
   if (Number(req.headers.get("content-length") ?? 0) > 16 * 1024) return oauthError("invalid_request", "Request too large.");
   const form = new URLSearchParams(await req.text());
-  const creds = clientCredentials(req, form);
+  // 3.11.0: a JWT client assertion (RFC 7523 §2.2) names its client in sub.
+  const assertion = form.get("client_assertion");
+  const assertionType = form.get("client_assertion_type");
+  if (assertion !== null && assertionType !== CLIENT_ASSERTION_TYPE) {
+    return oauthError("invalid_request", `client_assertion_type must be ${CLIENT_ASSERTION_TYPE}.`);
+  }
+  const creds = assertion !== null ? { id: form.get("client_id") || assertionSubject(assertion) } : clientCredentials(req, form);
   let client;
   try {
     client = await getOAuthClient(creds.id);
   } catch (err) {
     return oauthError("invalid_client", err instanceof ClientError ? err.message : "Unknown client.", 401);
   }
-  if (!authenticateClient(client, creds.secret)) return oauthError("invalid_client", "Client authentication failed.", 401);
 
   try {
+    if (assertion !== null) await verifyClientAssertion(client, assertion);
+    else if (!authenticateClient(client, creds.secret)) return oauthError("invalid_client", "Client authentication failed.", 401);
     const grant = form.get("grant_type");
+    // 3.11.0: a service client gets service tokens, and nothing else.
+    if (client.kind === "service" && grant !== CLIENT_CREDENTIALS_GRANT) {
+      return oauthError("unauthorized_client", "A service client may only use grant_type=client_credentials.");
+    }
+    if (grant === CLIENT_CREDENTIALS_GRANT) {
+      const tokens = await grantClientCredentials(client, form.get("scope") ?? undefined, form.get("resource") ?? undefined, {
+        ip: req.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? undefined, userAgent: req.headers.get("user-agent") ?? undefined,
+      });
+      return Response.json(tokens, { headers: HEADERS });
+    }
     if (grant === "authorization_code") {
       const tokens = await redeemCode(form.get("code") ?? "", client, form.get("redirect_uri") ?? "", form.get("code_verifier") ?? "", form.get("resource") ?? undefined);
       return Response.json(tokens, { headers: HEADERS });
@@ -54,7 +86,7 @@ export async function POST(req: NextRequest) {
       const tokens = await redeemAssertion(form.get("assertion") ?? "", client, form.get("scope") ?? undefined, form.get("resource") ?? undefined);
       return Response.json(tokens, { headers: HEADERS });
     }
-    return oauthError("unsupported_grant_type", "Use authorization_code, refresh_token or the JWT bearer grant with an ID-JAG.");
+    return oauthError("unsupported_grant_type", "Use authorization_code, refresh_token, the JWT bearer grant with an ID-JAG, or client_credentials (service clients).");
   } catch (err) {
     if (err instanceof OAuthError) return oauthError(err.code, err.message, err.status);
     console.warn("[oauth] token endpoint failed:", err);
