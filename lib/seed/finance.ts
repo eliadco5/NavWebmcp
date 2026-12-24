@@ -16,6 +16,10 @@ export interface Payment extends Provenanced {
   covers: number;
   status: PaymentStatus;
   timestamp: string;
+  /** 3.11.1: the gateway that charged it ("stripe", "simulated"); absent on seeded records. */
+  gateway?: string;
+  /** 3.11.1: the gateway's charge id. */
+  chargeId?: string;
 }
 
 export interface Adjustment extends Provenanced {

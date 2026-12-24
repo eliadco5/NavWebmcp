@@ -2,7 +2,7 @@ import { z } from "zod";
 import { defineOperation, fail, ok, type OperationContext, type SecurePaymentMethod } from "@navwebmcp/server";
 import { store, type Bill, type Reservation } from "@/lib/store";
 import { financePayments } from "@/lib/seed";
-import { paymentsPort } from "@/lib/payments";
+import { paymentsPort, paymentsProblem } from "@/lib/payments";
 import { stamp } from "@/lib/provenance";
 import { Id, Money } from "./schemas";
 
@@ -40,6 +40,16 @@ function payableBill(reservationId: string, ctx: OperationContext): { ok: true; 
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/** 3.11.1: no gateway configured. Refused before a payment page opens, and again
+ *  before a charge, so no bill is paid without real money moving. */
+function noGateway(): ReturnType<typeof fail> | null {
+  const problem = paymentsProblem();
+  return problem === null ? null : fail("GATEWAY_ERROR", "Payments aren't set up on this server; nothing was charged.", {
+    hint: "Tell the user to pay at the front desk: this server has no payment gateway.",
+    retryable: false,
+  });
+}
+
 export const payBill = defineOperation({
   name: "payBill",
   title: "Pay a Bill",
@@ -65,6 +75,8 @@ export const payBill = defineOperation({
     brand: z.string(),
     last4: z.string(),
     wallet: z.string().optional(),
+    gateway: z.string().describe("The gateway that charged it: \"stripe\", or \"simulated\" (a demo: no money moved)"),
+    chargeId: z.string().describe("The gateway's charge id"),
     status: z.literal("succeeded"),
     paidAt: z.string(),
   },
@@ -75,6 +87,8 @@ export const payBill = defineOperation({
       secure: {
         kind: "payment",
         async amount(known, ctx) {
+          const refused = noGateway();
+          if (refused) return refused;
           const p = payableBill(String(known.reservationId), ctx);
           if (!p.ok) return p.failure;
           const tip = typeof known.tip === "number" ? known.tip : 0;
@@ -89,6 +103,8 @@ export const payBill = defineOperation({
   },
   audit: { target: (input) => ({ type: "reservation", id: String(input.reservationId) }) },
   async handler({ reservationId, tip, paymentMethod }, ctx) {
+    const refused = noGateway();
+    if (refused) return refused;
     const p = payableBill(reservationId, ctx);
     if (!p.ok) return p.failure;
     const amount = round2(p.bill.total + (tip ?? 0));
@@ -120,6 +136,9 @@ export const payBill = defineOperation({
       covers: p.reservation.partySize,
       status: "completed",
       timestamp: paidAt,
+      // 3.11.1: which gateway took it, so a simulated payment is never mistaken for a real one.
+      gateway: paymentMethod.gateway,
+      chargeId: charged.chargeId,
       createdBy: stamp(ctx, paidAt),
     });
     p.bill.paidAt = paidAt;
@@ -129,6 +148,7 @@ export const payBill = defineOperation({
       paymentId, reservationId, amount, currency: currency(),
       brand: paymentMethod.brand, last4: paymentMethod.last4,
       ...(paymentMethod.wallet && { wallet: paymentMethod.wallet }),
+      gateway: paymentMethod.gateway, chargeId: charged.chargeId,
       status: "succeeded" as const, paidAt,
     });
   },

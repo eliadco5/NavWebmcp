@@ -16,24 +16,44 @@ What Redis holds: the business stores, the audit trail, metrics, sessions and ag
 
 Sign-in is required: opening the app without a session takes you to `/login`.
 
+The demo shortcuts are the built-in accounts (alice, bob, carol) with the password published in the README, the role switcher, "Reset demo data" and the simulated payment gateway. Since 3.11.1 they are **opt-in**: a production deployment has none of them unless you choose demo mode.
+
 | `DEMO_MODE` | Behaviour |
 |---|---|
-| unset (default) | Login required. Once signed in, the role switcher in the header works. |
-| `true` | No login: a first-time visitor lands signed in as alice (customer). Role switcher works. |
-| `false` | Login required, and the demo shortcuts (role switcher, "Reset demo data") are disabled. |
+| unset | Production (`next start`, Vercel): **no demo shortcuts**, so with `AUTH_MODE=local` nobody can sign in; use `AUTH_MODE=idp`. `next dev` and the tests: as `on`. |
+| `on` | The demo shortcuts. Login required. |
+| `true` | The demo shortcuts, and no login: a first-time visitor lands signed in as alice (customer). |
+| `false` | No demo shortcuts, anywhere. |
+
+`AUTH_MODE=idp` always turns the demo shortcuts off, whatever `DEMO_MODE` says. Turning them off also ends every existing session, agent token and OAuth grant of a built-in account. `GET /api/admin/health` reports the mode (`deployment`), and the server logs a warning at startup while demo mode is on in production.
+
+A public demo deployment sets `DEMO_MODE=on` (or `true`) and its own `AUTH_SECRET`. Locally, `npm run start:demo` runs the production build that way.
 
 ## Configuration reference
 
-Every environment variable the app reads. All are optional: with none set, the app runs locally with in-memory state and demo secrets.
+Every environment variable the app reads. In `npm run dev` all are optional: with none set, the app runs with in-memory state, the demo accounts and built-in development keys. In production (`NODE_ENV=production`) the built-in keys are never used (3.11.1).
 
-**Secrets and identity.** Set the first two on any deployment that isn't a local demo.
+**Secrets and identity.** Set the first two on every deployment.
 
 | Variable | Default | What it does |
 |---|---|---|
-| `AUTH_SECRET` | insecure built-in default | Signs session cookies and agent tokens |
-| `AUDIT_HMAC_KEY` | `AUTH_SECRET`, then an insecure built-in default | Key for the audit hash chain. Keep it apart from `AUTH_SECRET` |
+| `AUTH_SECRET` | development: a built-in key; production: **none** | Signs session cookies, agent tokens, OAuth codes, sign-in state and service tokens. In production without it nothing is issued or accepted, so nobody can sign in; the startup log and `/api/admin/health` say so |
+| `AUDIT_HMAC_KEY` | `AUTH_SECRET`; development: a built-in key; production: none (the chain is unkeyed) | Key for the audit hash chain. Keep it apart from `AUTH_SECRET` |
+| `CONFIRMATION_SECRET` | `AUTH_SECRET`; development: a built-in key; production: none (confirmations refused) | Signs confirmation tokens and paging cursors |
+| `EVENTS_WEBHOOK_KEY` | `AUTH_SECRET`; development: a built-in key; production: none (no webhooks) | Seals webhook signing secrets at rest |
 | `MCP_RESOURCE_URL` | `https://$VERCEL_PROJECT_PRODUCTION_URL/api/mcp`, else `http://localhost:3000/api/mcp` | The audience agent tokens are bound to (RFC 8707). Must match the URL agents connect to |
-| `DEMO_MODE` | unset | See [Demo mode](#demo-mode) |
+| `DEMO_MODE` | unset | `on`, `true` or `false`; see [Demo mode](#demo-mode) |
+
+**Payments** (3.8.0; 3.11.1: the simulated gateway only when chosen). `payBill` takes the card on this site's own page.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `STRIPE_SECRET_KEY`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | unset | Both set: payments go through Stripe. Only one set is a configuration error: every payment is refused, even in demo mode |
+| `PAYMENTS_GATEWAY` | unset | `simulated`: the simulated gateway outside demo mode (a test deployment). It approves Stripe's test cards and moves no money |
+| `PAYMENTS_CURRENCY` | `USD` | The currency bills are charged in |
+| `PAYMENTS_MERCHANT_NAME` | `AgentBridge Hospitality` | Shown on the payment page and to wallets |
+
+Without Stripe, the simulated gateway runs only in demo mode or with `PAYMENTS_GATEWAY=simulated`. Otherwise there is none: `payBill` answers `GATEWAY_ERROR` before a payment page opens. Each payment names its `gateway` and `chargeId`, and `/api/admin/health` warns while payments are simulated.
 
 **OAuth for MCP clients** (2.12.0). The app is its own OAuth 2.1 authorization server: an MCP client that connects without a token discovers it, registers, signs the person in in a browser and gets its tokens. Pasted tokens from the Agent tab keep working.
 

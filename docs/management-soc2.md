@@ -66,18 +66,21 @@ these and lists what's missing.
 | Setting | Why | Required |
 |---|---|---|
 | `REDIS_URL` | Without it the audit trail, sessions and metrics live in each server instance's memory and are lost on restart. **Not auditable.** | Yes |
-| `AUDIT_HMAC_KEY` | Keys the hash chain. Falls back to `AUTH_SECRET`, then to a public default that makes the chain forgeable. Store it apart from Redis credentials, so whoever can edit Redis can't recompute the chain. | Yes |
-| `AUTH_SECRET` | Signs sessions and agent tokens. | Yes |
+| `AUDIT_HMAC_KEY` | Keys the hash chain. Falls back to `AUTH_SECRET`; in production without either the chain is unkeyed, so whoever can write the store can recompute it. Store it apart from Redis credentials, so whoever can edit Redis can't recompute the chain. | Yes |
+| `AUTH_SECRET` | Signs sessions, agent tokens and OAuth codes. In production nothing is signed or accepted without it (3.11.1). | Yes |
 | `AUDIT_WEBHOOK_URL` (+ `AUDIT_WEBHOOK_SECRET`) or `OTEL_EXPORTER_OTLP_ENDPOINT` | An off-platform copy of the trail (SIEM, log platform, WORM bucket). The in-app store is the system of record; the sink is your independent copy and long-term archive. | Strongly recommended |
 | `AUDIT_RETENTION_DAYS` | In-store retention; default 365. | Optional |
-| `DEMO_MODE` unset or `false` | `DEMO_MODE=true` signs visitors in automatically and enables the one-click role switcher. Role switches are audited, but a production deployment must not have them. | Yes |
+| `AUTH_MODE=idp` | People sign in through the organisation's IdP. With `AUTH_MODE=local` there are no accounts outside demo mode, so nobody can sign in. | Yes |
+| `DEMO_MODE` unset or `false` | `on` and `true` turn on the built-in accounts with their published password, the one-click role switcher, "Reset demo data" and the simulated payment gateway. A production deployment must not have them; with `AUTH_MODE=idp` they are off whatever `DEMO_MODE` says. | Yes |
+| `STRIPE_SECRET_KEY` and `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | A real payment gateway. Without both, payments are refused (never simulated outside demo mode), and health warns. | If payments are used |
 | `REDIS_CONNECT_TIMEOUT_MS`, `REDIS_RETRY_COOLDOWN_MS` | How fast the app falls back to memory when Redis is unreachable (default 1.5 s, then 30 s without retrying). During an outage, events are kept in memory and an error is logged; health reports it. | Optional |
 
 ## Known limits (state these to your auditor)
 
 - **Demo identity.** The three users and their passwords are hard-coded
-  (`lib/auth.ts`). A production deployment needs a real identity provider; the
-  session, agent-client and audit model here is designed to sit behind one.
+  (`lib/auth.ts`), and work only in demo mode (3.11.1). A production deployment
+  signs people in through its identity provider (`AUTH_MODE=idp`); the session,
+  agent-client and audit model here is designed to sit behind one.
 - **Browser-declared channel.** UI vs in-page agent on `/api/call`, and in-page `ui_*`
   reports, are `asserted` by the browser. MCP agent calls are `verified`.
 - **Redis outage.** While Redis is unreachable, new audit events go to the serving

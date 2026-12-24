@@ -7,14 +7,17 @@
 // same token. Without Redis, or while it is down, the per-process map in
 // ./port.ts is used: the same fail-open trade-off as the rest of shared state.
 import { getRedis } from "@/lib/shared-state/redis";
+import { requireSecret } from "@/lib/secrets";
 import { hmacSigner, importHmacKey, installApprovals, installConfirmation, installSecureInput, memoryConfirmationPort, type ConfirmationPort } from "@navwebmcp/server";
 import { serverApprovalsPort } from "@/lib/approvals/store";
 import { serverSecureInputPort } from "@/lib/secure-input/store";
 
 export * from "@navwebmcp/server";
 
+/** 3.11.1: in production without a key this throws, so no confirmation token
+ *  or cursor is minted or accepted (lib/secrets.ts). */
 function secret(): string {
-  return process.env.CONFIRMATION_SECRET ?? process.env.AUTH_SECRET ?? "agentbridge-demo-insecure-confirmation-key";
+  return requireSecret("confirmation");
 }
 
 function redisKey(nonce: string): string {
@@ -38,7 +41,7 @@ let signer: ((payload: string) => Promise<string>) | undefined;
 let signerSecret: string | undefined;
 
 export const serverConfirmationPort: ConfirmationPort = {
-  sign(payload) {
+  async sign(payload) {
     // Re-derived if the secret changes (tests set it per case).
     const s = secret();
     if (!signer || signerSecret !== s) {

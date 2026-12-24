@@ -1,12 +1,12 @@
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { verifyCredentials, SESSION_COOKIE } from "@/lib/auth";
-import { createSession, issueToken, newSessionId, COOKIE_OPTS } from "@/lib/auth-tokens";
+import { createSession, issueToken, newSessionId, signingEnabled, COOKIE_OPTS } from "@/lib/auth-tokens";
 import { requestInfo, startSession } from "@/lib/management/auth";
 import { auditAuth, humanActor } from "@/lib/audit";
 import { loginBlockedFor, noteLoginFailure } from "@/lib/login-throttle";
 import { readJsonCapped } from "@/lib/http-limits";
-import { authMode } from "@/lib/access/config";
+import { authMode, demoEnabled } from "@/lib/access/config";
 
 export async function POST(req: NextRequest) {
   const info = requestInfo(req.headers);
@@ -15,6 +15,20 @@ export async function POST(req: NextRequest) {
     return Response.json(
       { success: false, error: { code: "SSO_REQUIRED", message: "Sign in with your organisation's single sign-on.", retryable: false } },
       { status: 403 }
+    );
+  }
+  // 3.11.1: the only passwords are the built-in demo accounts' (published in the
+  // README), so password sign-in exists only where demo mode was chosen.
+  if (!demoEnabled()) {
+    return Response.json(
+      { success: false, error: { code: "PASSWORD_SIGN_IN_OFF", message: "Password sign-in is turned off on this server: it has no demo accounts. Sign in through your organisation's single sign-on.", retryable: false } },
+      { status: 403 }
+    );
+  }
+  if (!signingEnabled()) {
+    return Response.json(
+      { success: false, error: { code: "MISCONFIGURED", message: "Sign-in isn't configured on this server.", retryable: false } },
+      { status: 503 }
     );
   }
   const body = await readJsonCapped(req, 4096);

@@ -133,9 +133,9 @@ describe('re-resolved on every request', () => {
     expect(r).toMatchObject({ ok: true, user: { role: 'support', principal: { source: 'idp', idp: { subject: rec.subject } } } })
     await signedInRecord(['marketing'], rec.subject) // signs in again, now without a mapped group
     expect(await resolveUser(stand)).toMatchObject({ ok: false, reason: 'NO_ACCESS' })
-    // Built-in users pass through untouched.
+    // 3.11.1: built-in users are refused in idp mode (they were passed through).
     const alice = (await import('@/lib/auth')).getUserById('u_alice')!
-    expect(await resolveUser(alice)).toEqual({ ok: true, user: alice })
+    expect(await resolveUser(alice)).toMatchObject({ ok: false, reason: 'NO_ACCESS' })
   })
 
   it('platform source: cached, a removed permission applies after the cache, down → UNAVAILABLE, never wider', async () => {

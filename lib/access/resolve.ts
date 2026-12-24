@@ -11,7 +11,7 @@ import type { User } from "@/lib/auth";
 import { registry } from "@navwebmcp/server";
 import { auditAuth } from "@/lib/audit";
 import { listClients, listSessions, revokeRecord } from "@/lib/management/sessions";
-import { permissionMap, permissionsSource, roleMap } from "./config";
+import { demoEnabled, permissionMap, permissionsSource, roleMap } from "./config";
 import { getIdpUser, isIdpUserId, type IdpUser } from "./idp-users";
 import { PlatformUnavailable, askPlatform } from "./platform";
 import { accessFromGroups, type ResolvedAccess } from "./policy";
@@ -60,7 +60,14 @@ export async function deprovision(userId: string, why: string): Promise<number> 
 }
 
 export async function resolveUser(user: User): Promise<Resolution> {
-  if (!isIdpUserId(user.id)) return { ok: true, user };
+  // A built-in user (alice, bob, carol): only while demo mode is on (3.11.1).
+  // The one place every credential passes (sessions, agent tokens, OAuth codes
+  // and refreshes), so turning demo mode off, or AUTH_MODE=idp, ends them all.
+  if (!isIdpUserId(user.id)) {
+    return demoEnabled()
+      ? { ok: true, user }
+      : { ok: false, reason: "NO_ACCESS", message: "The built-in demo accounts are turned off on this server." };
+  }
   const record = await getIdpUser(user.id);
   if (!record) return { ok: false, reason: "NO_ACCESS", message: "This SSO account is not known here; sign in again." };
 

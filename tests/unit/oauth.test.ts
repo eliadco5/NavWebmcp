@@ -17,7 +17,7 @@ vi.mock('next/headers', () => ({
 }))
 
 const ENV = ['OAUTH_ENABLED', 'OAUTH_ACCESS_TOKEN_TTL_SECONDS', 'OAUTH_REFRESH_TOKENS', 'OAUTH_REFRESH_TOKEN_TTL_SECONDS', 'OAUTH_TRUSTED_CLIENT_HOSTS', 'APP_BASE_URL',
-  'AUTH_MODE', 'IDP_ROLE_MAP']
+  'AUTH_MODE', 'IDP_ROLE_MAP', 'DEMO_MODE']
 const saved: Record<string, string | undefined> = {}
 const ORIGIN = 'http://localhost:3000'
 const REDIRECT = 'http://127.0.0.1:8976/callback'
@@ -273,6 +273,18 @@ describe('refresh tokens', () => {
     expect((await token({ grant_type: 'refresh_token', refresh_token: 'rt1.a.b', client_id: reg.client_id })).body.error).toBe('unsupported_grant_type')
     const as = await (await import('@/app/.well-known/oauth-authorization-server/route')).GET().json()
     expect(as.grant_types_supported).toEqual(['authorization_code', 'client_credentials'])
+  })
+
+  // 3.11.1 (security P1): a built-in account's grant ends when demo mode does.
+  it.each([['AUTH_MODE', 'idp'], ['DEMO_MODE', 'false']])('a built-in user\'s refresh and access token are refused once %s=%s', async (k, v) => {
+    const { t, reg } = await fullFlow()
+    expect(t.status).toBe(200)
+    process.env[k] = v
+    const r = await token({ grant_type: 'refresh_token', refresh_token: t.body.refresh_token, client_id: reg.client_id })
+    expect(r.body.error).toBe('invalid_grant')
+    expect(r.body.access_token).toBeUndefined()
+    const { authenticateAgentToken } = await import('@/lib/management/auth')
+    expect(await authenticateAgentToken(t.body.access_token)).toBeNull()
   })
 
   it('expire unused after OAUTH_REFRESH_TOKEN_TTL_SECONDS', async () => {

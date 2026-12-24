@@ -67,6 +67,8 @@ const env = {
   ...process.env,
   REDIS_URL: "",
   DEMO_MODE: "",
+  // next start is production: it signs nothing without a key (3.11.1).
+  AUTH_SECRET: process.env.AUTH_SECRET || "e2e-idp-local-only-secret",
   AUTH_MODE: "idp",
   APP_BASE_URL: APP,
   IDP_ISSUER: REALM,

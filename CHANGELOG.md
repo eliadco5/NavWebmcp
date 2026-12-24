@@ -23,6 +23,52 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.11.1
+
+Security phase P1 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): demo mode is
+opt-in, and in production nothing is signed with a key from this repository. PATCH: no
+meta-op, manifest field, Result shape or error code changed. `payBill` and the payment record
+gain two fields (a business operation: `capabilityHash` moves).
+
+- **Demo mode is a choice now.** The built-in accounts (alice, bob, carol) with the password
+  published in the README, the role switcher, "Reset demo data" and the simulated payment
+  gateway are on only when `demoEnabled()` (`lib/access/config.ts`) says so:
+  `DEMO_MODE=on` (new) or `true`, or `next dev` and the tests with it unset. They are off
+  in production with `DEMO_MODE` unset, with `DEMO_MODE=false` anywhere, and always with
+  `AUTH_MODE=idp`. `DEMO_MODE=true` still also signs a first-time visitor in as alice.
+  - Outside demo mode `POST /api/login` answers 403 `PASSWORD_SIGN_IN_OFF` and the login page
+    says no account can sign in. Sessions and agent tokens of built-in users stop verifying,
+    and `resolveUser()` refuses them (`NO_ACCESS`), so an OAuth refresh or code redemption
+    for one answers `invalid_grant`. In 3.11.0 a built-in user passed `resolveUser()` even
+    with `AUTH_MODE=idp`, and `bob` signed in with `DEMO_MODE=false`.
+  - `POST /api/bench/reset` follows the same decision (it ignored `AUTH_MODE` before), needs
+    an existing session (401 without one, also with `DEMO_MODE=true`), and is audited as
+    `demo.reset` with the user who did it.
+- **No published keys in production.** `AUTH_SECRET`, `CONFIRMATION_SECRET`,
+  `EVENTS_WEBHOOK_KEY` and `AUDIT_HMAC_KEY` (`lib/secrets.ts`) fall back to the built-in
+  development keys only outside production. With `NODE_ENV=production` and `AUTH_SECRET`
+  missing or empty, no session, agent token, OAuth code or sign-in state is issued
+  (`MissingSecretError`; `/api/login` answers 503) or accepted, including one signed with the
+  old literal. Without a confirmation key, confirmation tokens and cursors are refused;
+  without a webhook key, nothing is sealed. Without an audit key the chain is unkeyed, never
+  keyed with a value from the source.
+- **The simulated gateway only when chosen.** With both Stripe keys, Stripe. In demo mode or
+  with `PAYMENTS_GATEWAY=simulated`, the simulated one. Otherwise none: `payBill` answers
+  `GATEWAY_ERROR` (not retryable) before a payment page opens, and the page takes no card.
+  Exactly one Stripe key set is a configuration error, never simulation. `payBill`'s result,
+  each payment record (`listPayments`) and its audit event name the `gateway` and `chargeId`.
+- **Told, not guessed.** `GET /api/admin/health` reports `deployment` (auth mode, demo,
+  built-in accounts, where each key comes from, the gateway), and warns about a missing
+  `AUTH_SECRET` on its own, demo mode, and a simulated or missing gateway. The same warnings
+  are logged once at startup (`instrumentation.ts`).
+- **AgentBridge (`@navwebmcp/server/webmcp`):** without `onConfirmation`, a write the server
+  wants confirmed is refused (`CONFIRMATION_DENIED`) and the bridge warns once; it used to be
+  approved. `onConfirmation: "auto-approve"` approves on purpose. The app always passed a
+  handler, so nothing changes here.
+- **Running locally:** `npm run start:demo` is `next start` with `DEMO_MODE=on` and a local
+  `AUTH_SECRET`; the e2e, stress and bench scripts run against it. A deployment that is a
+  public demo sets `DEMO_MODE=on` (or `true`) and `AUTH_SECRET` itself.
+
 ## 3.11.0
 
 OAuth client credentials for services (`io.modelcontextprotocol/oauth-client-credentials`).

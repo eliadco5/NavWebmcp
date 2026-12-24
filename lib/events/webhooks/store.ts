@@ -14,6 +14,7 @@
 // map (single instance, tests). Secrets are encrypted at rest (AES-256-GCM).
 import crypto from "node:crypto";
 import { getRedis } from "@/lib/shared-state/redis";
+import { requireSecret } from "@/lib/secrets";
 import { canonicalArgs, type LogPosition, type TokenScope } from "@navwebmcp/server";
 import type { Role } from "@/lib/auth";
 
@@ -82,7 +83,8 @@ export function subscriptionId(principal: string, url: string, name: string, arg
 // ── Secrets at rest ──────────────────────────────────────────────────────────
 
 function atRestKey(): Buffer {
-  const material = process.env.EVENTS_WEBHOOK_KEY ?? process.env.AUTH_SECRET ?? "agentbridge-demo-insecure-webhook-key";
+  // 3.11.1: in production without a key this throws, so nothing is sealed or opened.
+  const material = requireSecret("webhook");
   return crypto.createHash("sha256").update(`navwebmcp:webhook-secrets:${material}`).digest();
 }
 

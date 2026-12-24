@@ -640,9 +640,14 @@ describe('service-token hardening', () => {
     try {
       expect(claimsForServiceToken(t)).toBeNull()
       expect(() => issueServiceToken('monitor', ['getStoreStats'])).toThrow(/AUTH_SECRET/)
+      // 3.11.1: nor any session to mint one with (nothing is signed or verified).
+      vi.unstubAllEnvs()
       await signIn('u_bob')
+      vi.stubEnv('NODE_ENV', 'production')
+      vi.stubEnv('AUTH_SECRET', '')
+      vi.stubEnv('DEMO_MODE', 'on')
       const { mint } = await tokensRoute()
-      expect((await mint({ id: 'monitor', operations: ['getStoreStats'] })).status).toBe(503)
+      expect((await mint({ id: 'monitor', operations: ['getStoreStats'] })).status).toBe(401)
     } finally {
       vi.unstubAllEnvs()
     }

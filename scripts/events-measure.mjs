@@ -2,7 +2,7 @@
 // Measure (NavWebMcp 2.9.0): an agent waiting for a new reservation, by polling
 // events/poll versus by re-reading listAllReservations, over real MCP HTTP.
 // Counts calls, response tokens (JSON characters / 4) and credits per detected
-// change. Run against a server (npm run build && npm start), REDIS_URL unset:
+// change. Run against a server (npm run build && npm run start:demo), REDIS_URL unset:
 //
 //   node scripts/events-measure.mjs [--base=http://localhost:3000] [--quiet=10] [--changes=3]
 //

@@ -398,7 +398,7 @@ and they add no new error codes.
 | `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` | — | Set to `none` to switch either off |
 | `REDIS_CONNECT_TIMEOUT_MS` | `1500` | How long the first Redis connection may take before falling back to memory |
 | `REDIS_RETRY_COOLDOWN_MS` | `30000` | After a failure, how long requests skip Redis while it reconnects in the background |
-| `DEMO_MODE` | unset | `true` auto-signs-in visitors; leave unset or `false` in production |
+| `DEMO_MODE` | unset | `on`: the demo accounts and shortcuts; `true`: also auto-signs-in visitors. Unset is off in production (on in `next dev`); leave it unset or `false` there ([deployment](deployment.md#demo-mode)) |
 
 ## Testing it
 

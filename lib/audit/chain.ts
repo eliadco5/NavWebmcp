@@ -4,11 +4,15 @@
 // can't recompute a consistent chain after editing it.
 import crypto from "node:crypto";
 import type { AuditEvent, AuditEventBody } from "./types";
+import { secretFor } from "@/lib/secrets";
 
-function key(): string {
-  // Same fallback philosophy as lib/auth-tokens.ts: a deterministic default so a
-  // misconfigured deploy is "weaker" rather than "every instance disagrees".
-  return process.env.AUDIT_HMAC_KEY ?? process.env.AUTH_SECRET ?? "agentbridge-demo-insecure-audit-key";
+/** AUDIT_HMAC_KEY, else AUTH_SECRET, else (outside production) the built-in
+ *  development key: lib/secrets.ts. In production without one (3.11.1) the
+ *  chain is unkeyed rather than keyed with a value from this repository: still
+ *  a chain, but whoever can write the store can recompute it.
+ *  /api/admin/health warns about it. */
+function key(): string | null {
+  return secretFor("audit");
 }
 
 /** JSON with object keys sorted at every level, and undefined fields dropped:
@@ -23,8 +27,8 @@ export function canonicalJson(value: unknown): string {
 }
 
 export function computeHash(prevHash: string, seq: number, body: AuditEventBody): string {
-  return crypto
-    .createHmac("sha256", key())
+  const k = key();
+  return (k === null ? crypto.createHash("sha256") : crypto.createHmac("sha256", k))
     .update(`${prevHash}\n${seq}\n${canonicalJson(body)}`)
     .digest("hex");
 }

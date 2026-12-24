@@ -35,7 +35,7 @@
  *   --format: how the server writes MCP text blocks (NavWebMcp >= 2.3.0; sent as the
  *   X-NavWebMcp-Format header on the MCP lanes). Default: the server's default (pretty).
  *
- * Requires a running server (npm run build && npm start, or --dev against `npm run dev`).
+ * Requires a running server (npm run build && npm run start:demo, or --dev against `npm run dev`).
  */
 
 import { performance } from "perf_hooks";

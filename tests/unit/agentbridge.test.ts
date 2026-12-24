@@ -362,10 +362,24 @@ describe("call — confirmation", () => {
     expect(result.success).toBe(true);
   });
 
-  it("default confirmation handler auto-approves (no onConfirmation option)", async () => {
+  // 3.11.1 (security P1): leaving the handler out used to approve everything.
+  it("without onConfirmation a confirmed write is refused, never re-sent with its token", async () => {
     const { AgentBridge } = await import("@navwebmcp/server/webmcp");
     const handler = serverLike();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const bridge = new AgentBridge({ getUserId: () => "u_alice", getUserRole: () => "customer" });
+    bridge.register({ ...confirmFieldOp, handler });
+    const result = await bridge.call("confirmFieldOp", { reservationId: "res_001" }) as { success: boolean; error?: { code: string } };
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(result.success).toBe(false);
+    expect(result.error?.code).toBe("CONFIRMATION_DENIED");
+    warn.mockRestore();
+  });
+
+  it('onConfirmation: "auto-approve" approves on purpose', async () => {
+    const { AgentBridge } = await import("@navwebmcp/server/webmcp");
+    const handler = serverLike();
+    const bridge = new AgentBridge({ getUserId: () => "u_alice", getUserRole: () => "customer", onConfirmation: "auto-approve" });
     bridge.register({ ...confirmFieldOp, handler });
     const result = await bridge.call("confirmFieldOp", { reservationId: "res_001" }) as { success: boolean };
     expect(handler).toHaveBeenCalledTimes(2);
