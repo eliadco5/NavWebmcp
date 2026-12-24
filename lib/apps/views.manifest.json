@@ -1,9 +1,9 @@
 {
-  "hash": "fd364a2cb6f4490987d3471665f95102e5b46a17b76babfc775aa03d22e14946",
+  "hash": "420faa4de6af9aacadba17b765253b2d43c8a51b35b1c51bc04ce45590c5cee1",
   "budgetBytes": 300000,
   "views": {
     "availability": 265852,
-    "reservations": 267910,
+    "reservations": 267936,
     "report": 268019,
     "confirm": 264876
   },

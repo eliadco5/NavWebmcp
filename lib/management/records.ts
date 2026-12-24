@@ -27,7 +27,11 @@ export type RecordKind =
   | "oauthClients" | "refreshTokens" | "refreshUsed"
   // 2.13.0, enterprise-managed authorization: an IdP identity linked by email to
   // an existing SSO account, and the agent client of each (OAuth client, person).
-  | "idpLinks" | "emaClients";
+  | "idpLinks" | "emaClients"
+  // 3.9.0: per service id, the time before which its service tokens are refused.
+  | "serviceRevocations"
+  // 3.10.0: per service id, the webhook its approved requests' outcomes go to.
+  | "serviceWebhooks";
 
 function keyFor(kind: RecordKind): string {
   return `webmcp:mgmt:${NAMESPACE}:${kind}`;

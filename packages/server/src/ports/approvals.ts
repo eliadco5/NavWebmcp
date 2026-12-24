@@ -41,6 +41,13 @@ export interface ApprovalRecord {
   call?: DeferredCall;
   /** 3.8.0: how that call ended, once it ran (or that it was declined). */
   outcome?: ActionOutcome;
+  /** 3.10.0: who may decide, when it isn't the caller itself (a service's
+   *  request: its owner). Without it, only `userId` may. */
+  approvers?: string[];
+  /** 3.10.0: the service that asked. */
+  service?: { id: string };
+  /** 3.10.0: the person who decided. */
+  decidedBy?: string;
 }
 
 export interface NewApproval {
@@ -53,6 +60,8 @@ export interface NewApproval {
   summary: string;
   argsHash?: string;
   call?: DeferredCall;
+  approvers?: string[];
+  service?: { id: string };
 }
 
 export type DecideResult =
@@ -70,6 +79,9 @@ export interface ApprovalsPort {
   claimRun(id: string): Promise<boolean>;
   /** 3.8.0: store how it ended. */
   setOutcome(id: string, outcome: ActionOutcome): Promise<void>;
+  /** 3.10.0: the pending, unexpired approvals this person may decide for
+   *  someone else (a service's requests), newest first. */
+  listPending(approverId: string): Promise<ApprovalRecord[]>;
 }
 
 export const tokenHashOf = (token: string) => sha256Hex(`approval:${token}`);
@@ -82,10 +94,15 @@ export function newApprovalId(): string {
 
 export const approvalPath = (id: string) => `/approve/${id}`;
 
-/** The decision rules, shared by every store: the user it was made for, once, in time. */
+/** May this person decide it: one of its approvers (3.10.0), else the user it was made for. */
+export function mayDecide(rec: Pick<ApprovalRecord, "userId" | "approvers">, userId: string): boolean {
+  return rec.approvers ? rec.approvers.includes(userId) : rec.userId === userId;
+}
+
+/** The decision rules, shared by every store: the person who may decide, once, in time. */
 export function checkDecision(rec: ApprovalRecord | null, by: { userId: string }, now = Date.now()): DecideResult | null {
   if (!rec) return { ok: false, reason: "not_found" };
-  if (rec.userId !== by.userId) return { ok: false, reason: "other_user" };
+  if (!mayDecide(rec, by.userId)) return { ok: false, reason: "other_user" };
   if (rec.status !== "pending") return { ok: false, reason: "decided", record: rec };
   if (Date.parse(rec.expiresAt) <= now) return { ok: false, reason: "expired", record: rec };
   return null;
@@ -124,6 +141,7 @@ export const memoryApprovalsPort: ApprovalsPort = {
       userId: input.userId, clientId: input.clientId, ...(input.clientName && { clientName: input.clientName }),
       operation: input.operation, summary: input.summary, expiresAt: input.expiresAt, status: "pending",
       ...(input.argsHash && { argsHash: input.argsHash }), ...(input.call && { call: input.call }),
+      ...(input.approvers && { approvers: [...input.approvers] }), ...(input.service && { service: { ...input.service } }),
     };
     mem().byId.set(id, rec);
     mem().byToken.set(rec.tokenHash, id);
@@ -144,6 +162,7 @@ export const memoryApprovalsPort: ApprovalsPort = {
     if (refused) return refused;
     rec!.status = decision;
     rec!.decidedAt = new Date().toISOString();
+    rec!.decidedBy = by.userId;
     if (by.sessionId) rec!.decidedSession = by.sessionId;
     return { ok: true, record: { ...rec! } };
   },
@@ -156,6 +175,13 @@ export const memoryApprovalsPort: ApprovalsPort = {
   async setOutcome(id, outcome) {
     const rec = mem().byId.get(id);
     if (rec) rec.outcome = outcome;
+  },
+  async listPending(approverId) {
+    const now = Date.now();
+    return [...mem().byId.values()]
+      .filter((r) => r.approvers?.includes(approverId) && r.status === "pending" && Date.parse(r.expiresAt) > now)
+      .map((r) => ({ ...r }))
+      .reverse();
   },
 };
 

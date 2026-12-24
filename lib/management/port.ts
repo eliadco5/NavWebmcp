@@ -7,7 +7,7 @@ import type { Actor, Channel } from "@navwebmcp/server";
 import type { AuditEvent } from "@/lib/audit/types";
 import type { AuditQuery } from "@/lib/audit/store";
 import type { ChainVerification } from "@/lib/audit/chain";
-import type { UsageQuery, UsageSummary } from "@/lib/telemetry/summary";
+import type { UsageExclude, UsageQuery, UsageSummary } from "@/lib/telemetry/summary";
 import type { ClientView, SessionView } from "./sessions";
 import type { CreditLedgerView, PolicyChange } from "@/lib/credits/admin";
 import type { Override } from "@/lib/credits/ledger";
@@ -28,7 +28,7 @@ export interface RevokeResult {
 export interface ManagementPort {
   queryAudit(q: AuditQuery): Promise<{ events: AuditEvent[]; nextBeforeSeq?: number }>;
   verifyAudit(): Promise<ChainVerification & { durable: boolean }>;
-  usageSummary(q: UsageQuery): Promise<UsageSummary>;
+  usageSummary(q: UsageQuery, exclude?: UsageExclude): Promise<UsageSummary>;
   listSessions(filter: { userId?: string }): Promise<SessionView[]>;
   listClients(filter: { userId?: string }): Promise<ClientView[]>;
   revokeSession(sid: string, by: Actor, info?: RevokeInfo): Promise<RevokeResult>;

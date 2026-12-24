@@ -28,7 +28,8 @@ export const getContextOperation = () => defineOperation({
     authenticated: z.boolean(),
     locale: z.string().describe("BCP 47 locale for user-facing text"),
     user: z.object({ id: z.string(), displayName: z.string() }).nullable(),
-    role: RoleSchema().describe("The caller's role; it decides which operations are visible"),
+    role: RoleSchema().describe("The caller's role; it decides which operations are visible (for a service, its token's list does)"),
+    service: z.object({ id: z.string() }).optional().describe("Present when the caller is another service (3.9.0)"),
     now: z.string().describe("Current platform time, ISO 8601 in UTC"),
     today: z.string().describe("Current platform date, YYYY-MM-DD in `timezone`"),
     timezone: z.string().describe("IANA timezone that every date and time on this platform is in"),
@@ -73,6 +74,7 @@ export const getContextOperation = () => defineOperation({
       now: now.toISOString(),
       today: dateIn(now, config.timezone),
       timezone: config.timezone,
+      ...(ctx.service && { service: { id: ctx.service.id } }),
       ...(snapshot && { credits: snapshot }),
       ...(idp && {
         signIn: {

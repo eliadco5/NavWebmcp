@@ -23,6 +23,143 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.11.0
+
+OAuth client credentials for services (`io.modelcontextprotocol/oauth-client-credentials`).
+A service no longer needs an admin to hand it a long-lived token: it is registered once
+as an OAuth client and gets its own short-lived service tokens, and it can use them on
+the MCP endpoint as well as on `/api/service/call`.
+
+- **Service clients:** `POST /api/admin/service-clients { id, operations, owner?, webhook?,
+  jwks? | jwksUri? }` (admin only, audited) registers client `svcc_<id>` with the same rules
+  as a minted service token (registered operations, none with a secure field, an admin
+  owner). With public keys it authenticates by JWT assertion; without, a client secret is
+  returned once and stored hashed. `PATCH { id, rotateSecret: true }` and `PATCH { id, jwks
+  | jwksUri }` switch credentials (the old ones stop at once); `DELETE { id }` deletes it
+  and revokes every service token issued for the service so far. `GET` lists them.
+- **The grant:** `POST /api/oauth/token` with `grant_type=client_credentials`, authenticated
+  with `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` +
+  `client_assertion` (RFC 7523 § 2.2, `private_key_jwt`: iss = sub = client_id, aud = the
+  token endpoint or issuer, RS/PS/ES/EdDSA only, at most 5 minutes, each `jti` once) or
+  the secret (`client_secret_basic` / `client_secret_post`). Optional `scope`: operation
+  names that narrow the list (`invalid_scope` otherwise); optional `resource`: the MCP
+  endpoint or the service route (`invalid_target`). The answer is a `svc.` service token
+  (3.9.0's, with the same claims, owner, limits and revocation),
+  `OAUTH_SERVICE_TOKEN_TTL_SECONDS` long (default 15 min, at most 1 h), with no refresh
+  token. A service client may use no other grant, and no other client this one
+  (`unauthorized_client`). `OAUTH_CLIENT_CREDENTIALS=false` turns it off. Audited as
+  `auth.service_token_issued`, refusals included.
+- **Metadata:** `client_credentials` in `grant_types_supported`, `private_key_jwt` in
+  `token_endpoint_auth_methods_supported`, `token_endpoint_auth_signing_alg_values_supported`,
+  and the extension in `extensions` and in MCP `server/discover`.
+- **Services on MCP** (SPEC 3.8): the MCP endpoint accepts a `svc.` token. The service
+  sees and calls only the **public** operations on its list (internal ones stay on
+  `/api/service/call`), runs as itself (`serviceContext`, no credits, its hourly limit),
+  is audited as the service on channel `mcp`, and is never sent an elicitation: a
+  confirmed write answers `CONFIRMATION_REQUIRED` for its owner as in 3.10.0. It can't
+  read events (its outcomes go to its webhook or `/api/service/actions/<id>`).
+- **Package:** `withMcpAuthRole` takes a sixth getter, the `ServiceIdentity`;
+  `serviceContext()` takes the surface's `CallMeta`. Whether a write needs the site now
+  follows the caller's service identity, not the `service` channel, so a service on MCP
+  can't approve its own write with the token it was sent.
+- **Conformance:** `oauth.client-credentials` (42 checks), with `--service-client id:secret`.
+
+## 3.10.0
+
+A person approves a service's confirmed writes. In 3.9.0 a service could never call an
+operation that needs a person; now it may **ask** for a confirmed write, and the person
+its token names approves or declines it on the site.
+
+- **`ServiceIdentity.owner`:** the userId who approves the service's confirmed writes.
+  The demo's mint route (`POST /api/admin/service-tokens`) takes `owner` (an admin; by
+  default the one minting) and signs it into the token.
+- **Asking:** a service may list a `requiresConfirmation` operation (site approval
+  included). Called directly, it answers `CONFIRMATION_REQUIRED` with `approvalUrl` and
+  `actionId`, always as a site approval, whatever the op's `approval` says, valid for
+  `SERVICE_APPROVAL_TTL_SECONDS` (default 24 h; agents keep their 10 minutes). Nothing the
+  service sends runs it: not `confirm: true`, not a `dryRun`'s token, not the token
+  before the owner approved. Still refused with `FORBIDDEN`: a service without an owner,
+  a confirmed step nested in a composite, and every op with a secure field (a payment).
+- **Deciding:** the approval record names its `approvers` and `service`; only the owner,
+  while still an admin, decides on `/approve/<id>` (`mayDecide()`), and `decidedBy` is
+  recorded. Admins see the requests waiting for them on `/approvals`
+  (`ApprovalsPort.listPending`).
+- **Running:** once approved the server runs it as the service (`DeferredCall.caller.service`),
+  checking its list again, audited on channel `service` with `approvedBy: "user-site"`,
+  and refuses it if the service was revoked since it asked (`requestedAt`).
+- **The outcome**, three ways: re-send the same call with `confirmationToken` (the stored
+  outcome, never a second run; `CONFIRMATION_DENIED` once declined); `GET
+  /api/service/actions/<actionId>` (`pending`, `approved`, `declined`, `expired`, and the
+  outcome); or a webhook given when minting (`webhook: { url }`), which gets each decided
+  request's `action.completed`, signed per Standard Webhooks with the `webhookSecret`
+  returned once, retried up to 3 times. `installActionObserver()` is the package hook the
+  host delivers it with. `DELETE /api/admin/service-tokens { id, webhook: true }` removes it.
+- **Fix:** an operation with a secure field (`payBill`) now counts as needing a person.
+  In 3.9.0 the check read `secure` as a boolean, so a service token could list it.
+
+## 3.9.0
+
+Public and internal operations. Some APIs are for the platform's own modules and
+services to call on each other, and outside agents should never see them. Additive:
+every existing operation is public and nothing about it changes.
+
+- **`visibility`** on an operation: `"public"` (default) or `"internal"`. An internal op
+  can't also be `alwaysOn` or `runsInPage`, or use `requiresConfirmation`, `asks` or
+  `offers`: `defineOperation` throws, because nobody is on the other end to ask.
+- **Hidden from every public caller:** an internal op is never in `tools/list`, `explore`,
+  `search`, `getCapabilities` or its `capabilityHash` (adding one leaves the hash as it
+  was), never suggested, and can't be named in an agent token's scope. `describe_tool`,
+  `load_tools` and a call to it (MCP, WebMCP, `/api/call`, `invoke` single or batch)
+  answer `UNKNOWN_TOOL` with the same message as a name that doesn't exist; credits admit
+  it, and an `invoke` batch schedules it, as an unknown name too.
+- **Never named to them either:** a failure going back to a caller that names an internal
+  op it can't reach (a composite relaying its internal step's error) is masked:
+  `HANDLER_ERROR` (or the same `FORBIDDEN`, `HANDLER_TIMEOUT`, `IDEMPOTENCY_IN_PROGRESS`,
+  `RATE_LIMITED`, `FANOUT_LIMIT`) with the message "A step inside '<op>' failed (<code>)."
+  and no details, hint or suggestions. A name the caller gave itself (in its arguments, as
+  with `invoke`) is left alone, so it answers exactly like a made-up name. The composite
+  itself, and the audit trail, see the raw error. The demo's activity feed shows an
+  internal call to non-admins only as operation `"internal"`, and its admin audit tools
+  (`queryAudit`, `getEntityHistory`, `getUsageMetrics`) leave internal and service calls
+  out for an agent caller, and mask an event's output that names an internal op. Usage
+  metrics count an internal op's runs as `internal:<name>`. A caller's attempt at an
+  internal name is recorded everywhere (feed, trail, metrics) exactly like an attempt at
+  a made-up name, so none of them tells an op exists.
+- **`uses`:** a composite lists the internal ops it calls (`uses: ["opName"]`), and only
+  those are reachable from its handler, with its caller's role checked against the op's
+  `roles`. Anything else (`invoke`, which dispatches for its caller, or any op that runs a
+  name its caller gave) sees exactly the caller's view. Not allowed on a `dispatchesOps`
+  op.
+- **Service identity:** `OperationContext.service` (`{ id, operations, maxCallsPerHour? }`,
+  built with `serviceContext()`) is another service calling. It may call exactly the
+  operations it lists, internal or public, and the steps a listed composite declares in
+  `uses`, plus the always-on tools it discovers them with, which list only those. **It
+  never calls an op only a person can complete** (`requiresConfirmation`, site approval
+  included, or a secure field), listed or not, nested or as a `dryRun`: `FORBIDDEN`, and
+  no confirmation token or secure page is ever made for it. No role, grant, deny or token
+  scope applies to it. Its calls aren't metered; `maxCallsPerHour` gives `RATE_LIMITED`.
+  Its actor is `type: "system"` with `service: { id }`, accountable as `service:<id>`, on
+  the new channel `"service"`; `getContext` answers `service: { id }`. Audit, input
+  validation, idempotency, dryRun, fan-out limits and deadlines apply as usual.
+- **Transport (the demo host):** `POST /api/service/call` with
+  `Authorization: Bearer svc.…` and `{ name, params }`. Service tokens are HMAC-signed in
+  their own domain, are never accepted as a session or agent token (nor those as a
+  service token), last 1 h by default and at most 24 h, and are minted by an admin with
+  `POST /api/admin/service-tokens` (`{ id, operations, expiresInS? }`; every name must be
+  registered, and none may need a person). `DELETE /api/admin/service-tokens { id }`
+  revokes every token issued for that service so far. In production the server issues
+  and accepts none without `AUTH_SECRET`. Each service may have `SERVICE_MAX_INFLIGHT`
+  requests in progress per instance (default 8; 429) and `SERVICE_MAX_CALLS_PER_HOUR`
+  calls per hour (default 6000). Internal ops are registered by `lib/operations/server.ts`,
+  never bundled into the browser. The demo has one, `getStoreStats`.
+
+**Upgrading (hosts of `@navwebmcp/server`):** `Channel` gained `"service"`, so an
+exhaustive `Record<Channel, …>` or `switch` needs a case. `Actor.service`,
+`OperationContext.service`, `Operation.visibility`, `Operation.uses` and
+`CallRecord.internal`/`write` are new. `principalRefusal` is unchanged for every caller but
+a service; `canAccess` now also checks `hiddenFrom`. Audit readers with a fixed list of
+channels must accept `"service"`; service calls count as actor type `system` in metrics.
+
 ## 3.8.0
 
 Secure input: payments the model never sees. Additive: ordinary asks are unchanged.

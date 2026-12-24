@@ -16,12 +16,22 @@ export interface OAuthClient {
   clientId: string;
   name: string;
   redirectUris: string[];
-  /** "none" for public clients (PKCE only); else they authenticate at the token endpoint. */
-  authMethod: "none" | "client_secret_post" | "client_secret_basic";
+  /** "none" for public clients (PKCE only); else they authenticate at the token
+   *  endpoint. "private_key_jwt" (3.11.0): a signed JWT assertion, service clients only. */
+  authMethod: "none" | "client_secret_post" | "client_secret_basic" | "private_key_jwt";
   /** sha256 of the secret, for registered confidential clients. */
   secretHash?: string;
-  kind: "cimd" | "registered";
+  /** "service" (3.11.0): a service client, which gets service tokens through
+   *  the client credentials grant and nothing else (lib/oauth/service-clients.ts). */
+  kind: "cimd" | "registered" | "service";
   clientUri?: string;
+  /** 3.11.0, service clients: who it is and what its tokens may call. */
+  service?: { id: string; operations: string[]; owner: string };
+  /** 3.11.0, private_key_jwt: its public keys, inline or at an https URL. */
+  jwks?: { keys: Record<string, unknown>[] };
+  jwksUri?: string;
+  /** 3.11.0: a deleted service client is kept, refused, so its id isn't reused by accident. */
+  disabled?: boolean;
 }
 
 const MAX_DOC_BYTES = 64 * 1024;
@@ -160,6 +170,7 @@ export async function getOAuthClient(clientId: string): Promise<OAuthClient> {
   if (isMetadataClientId(clientId)) return fetchMetadataClient(clientId);
   const rec = await getRecord<OAuthClient>("oauthClients", clientId);
   if (!rec) throw new ClientError("invalid_client", "Unknown client_id.");
+  if (rec.disabled) throw new ClientError("invalid_client", "This client was deleted by an admin.");
   return rec;
 }
 
@@ -202,6 +213,8 @@ export async function registerClient(body: z.infer<typeof RegistrationRequest>):
 /** Client authentication at the token endpoint (RFC 6749 §2.3). */
 export function authenticateClient(client: OAuthClient, presentedSecret: string | undefined): boolean {
   if (client.authMethod === "none") return true;
+  // 3.11.0: a key-based client proves itself with an assertion, never a secret.
+  if (client.authMethod === "private_key_jwt") return false;
   if (!presentedSecret || !client.secretHash) return false;
   const a = Buffer.from(hashSecret(presentedSecret));
   const b = Buffer.from(client.secretHash);

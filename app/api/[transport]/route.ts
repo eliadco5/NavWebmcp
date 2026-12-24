@@ -7,6 +7,12 @@ import { registerEvents } from "@/lib/adapters/mcp-events";
 import { drainDue } from "@/lib/events/webhooks/deliver";
 import { inBackground } from "@/lib/events/webhooks/background";
 import { EMA_EXTENSION_ID, emaEnabled } from "@/lib/oauth/id-jag";
+import { CLIENT_CREDENTIALS_EXTENSION_ID, clientCredentialsEnabled } from "@/lib/oauth/client-credentials";
+import { SERVICE_TOKEN_PREFIX, claimsForServiceToken } from "@/lib/auth-tokens";
+import { serviceTokenRevoked } from "@/lib/management/service-tokens";
+import { serviceMaxCallsPerHour } from "@/lib/services/auth";
+import { publicOperations } from "@/lib/services/grant";
+import { roles, type ServiceIdentity } from "@navwebmcp/server";
 import { attachSkills } from "@/lib/skills";
 import { scopesForRole } from "@/lib/auth";
 import type { Role } from "@/lib/auth";
@@ -46,6 +52,8 @@ const mcpHandler = createMcpHandler(
     server.server.registerCapabilities({ extensions: { [APPS_EXTENSION_ID]: {} } });
     // 2.13.0: tokens can come from the organisation's IdP (an ID-JAG at /api/oauth/token).
     if (emaEnabled()) server.server.registerCapabilities({ extensions: { [EMA_EXTENSION_ID]: {} } });
+    // 3.11.0: services connect with tokens from the client credentials grant.
+    if (clientCredentialsEnabled()) server.server.registerCapabilities({ extensions: { [CLIENT_CREDENTIALS_EXTENSION_ID]: {} } });
   },
   {
     serverInfo: {
@@ -64,6 +72,7 @@ const mcpHandler = createMcpHandler(
 // authorising session an admin revoked) — see lib/management/auth.ts.
 async function verifyToken(req: Request, bearer?: string): Promise<AuthInfo | undefined> {
   if (!bearer) return undefined;
+  if (bearer.startsWith(`${SERVICE_TOKEN_PREFIX}.`)) return verifyServiceToken(bearer);
   const claims = await authenticateAgentToken(bearer, requestInfo(req.headers));
   if (!claims) return undefined;
   const { user, scope } = claims;
@@ -84,6 +93,33 @@ async function verifyToken(req: Request, bearer?: string): Promise<AuthInfo | un
       ...(claims.unavailable && { unavailable: claims.unavailable }),
     },
   };
+}
+
+// 3.11.0: another service, with its service token (from client credentials at
+// /api/oauth/token, or minted by an admin): signature, audience, expiry and the
+// service's revocation, as on /api/service/call. Over MCP it reaches only the
+// public operations on its list; internal ones stay on /api/service/call.
+async function verifyServiceToken(bearer: string): Promise<AuthInfo | undefined> {
+  const claims = claimsForServiceToken(bearer);
+  if (!claims || (await serviceTokenRevoked(claims))) return undefined;
+  const service: ServiceIdentity = {
+    id: claims.id,
+    operations: publicOperations(claims.operations),
+    maxCallsPerHour: serviceMaxCallsPerHour(),
+    ...(claims.owner && { owner: claims.owner }),
+  };
+  return {
+    token: bearer,
+    clientId: `service:${claims.id}`,
+    scopes: [],
+    expiresAt: Math.floor(claims.exp / 1000),
+    extra: { userId: `service:${claims.id}`, role: roles()[0], service },
+  };
+}
+
+function getService(req: Request): ServiceIdentity | undefined {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (req as any).auth?.extra?.service as ServiceIdentity | undefined;
 }
 
 // Correct wrapping order:
@@ -126,7 +162,9 @@ const lockedMcp = withSharedState(mcpHandler);
 async function gatedMcp(req: Request): Promise<Response> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const auth = (req as any).auth as AuthInfo | undefined;
-  const key = `a:${auth?.clientId ?? (auth?.extra?.userId as string | undefined) ?? "anonymous"}`;
+  // 3.11.0: a service shares its in-flight limit with /api/service/call (SERVICE_MAX_INFLIGHT).
+  const service = auth?.extra?.service as ServiceIdentity | undefined;
+  const key = service ? `s:${service.id}` : `a:${auth?.clientId ?? (auth?.extra?.userId as string | undefined) ?? "anonymous"}`;
   const first = await bodyMessages(req);
   if (first.some((m) => m.method === "events/stream")) return streamMcp(req, first, key, auth);
   // A 2025-era client cancels a push stream with notifications/cancelled, on a
@@ -139,7 +177,7 @@ async function gatedMcp(req: Request): Promise<Response> {
   }
   return withResponseGate(
     key,
-    "agent",
+    service ? "service" : "agent",
     async () => {
       // 3.4.0: every MCP request also retries a few webhook deliveries that are due,
       // after the response. On a host whose Cron runs once a day (Vercel Hobby),
@@ -156,7 +194,8 @@ async function gatedMcp(req: Request): Promise<Response> {
       // retryable refusal, never a guess (UNAUTHENTICATED, retryable).
       const unavailable = auth?.extra?.unavailable as string | undefined;
       if (unavailable) return refusal(messages, unavailable, 5000, formatFromRequest(req), "UNAUTHENTICATED");
-      if (messages.some((m) => m.method === "tools/call" || m.method === "events/poll")) {
+      // Services aren't metered (3.9.0).
+      if (!service && messages.some((m) => m.method === "tools/call" || m.method === "events/poll")) {
         const refused = await quickRefusal(key, "agent");
         if (refused) return refusal(messages, refused.hint ?? "Out of credits; retry later.", refused.retryAfterMs, formatFromRequest(req));
       }
@@ -232,7 +271,7 @@ function refusal(
   return Response.json(out.length === 1 ? out[0] : out, { status: 200, headers: { "Retry-After": retryS } });
 }
 
-const mcpHandlerWithRole = withMcpAuthRole(gatedMcp, getRole, getToken, getScope, getPrincipal);
+const mcpHandlerWithRole = withMcpAuthRole(gatedMcp, getRole, getToken, getScope, getPrincipal, getService);
 
 // No resourceUrl here: mcp-handler builds the metadata URL as `${resourceUrl}${path}`,
 // so passing the full MCP_RESOURCE (".../api/mcp") produces a malformed

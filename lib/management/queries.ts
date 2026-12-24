@@ -9,7 +9,7 @@ const Iso = () => z.string().max(40).refine((s) => !Number.isNaN(Date.parse(s)),
 export const AuditQueryShape = {
   userId: Str(64).optional().describe("Accountable user (for agents: who authorised it)"),
   actorType: z.enum(["human", "agent", "system"]).optional().describe("human = a person in the app; agent = an AI agent acting for a user; system = the platform"),
-  channel: z.enum(["ui", "webmcp", "mcp", "internal"]).optional().describe("Surface: ui (app), webmcp (in-page agent), mcp (external agent), internal"),
+  channel: z.enum(["ui", "webmcp", "mcp", "internal", "service"]).optional().describe("Surface: ui (app), webmcp (in-page agent), mcp (external agent), internal, service (another service, 3.9.0)"),
   category: z.enum(["operation", "auth", "admin"]).optional().describe("operation = a business call; auth = sign-in and credentials; admin = management actions"),
   action: Str(64).optional().describe("Operation name, or e.g. auth.login / admin.agent_client_revoked"),
   outcome: z.enum(["success", "failure", "denied"]).optional().describe("denied = stopped by an access control"),

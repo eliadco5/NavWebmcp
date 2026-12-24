@@ -2,7 +2,7 @@ import { readTextCapped } from "@/lib/http-limits";
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
-import "@/lib/operations"; // populates the registry
+import "@/lib/operations/server"; // populates the registry
 import { getOpByName, requestMeta } from "@navwebmcp/server";
 import { roleSatisfies } from "@/lib/auth";
 import { auditLog } from "@/lib/auditlog";
