@@ -51,6 +51,29 @@ export function errorResponse(status: number, code: string, message: string): Re
   return Response.json({ success: false, error: { code, message } }, { status });
 }
 
+/** Reads the body as bytes, stopping as soon as more than `limit` arrive (a 413
+ *  Response then), whatever length it declares. */
+export async function readBytesCapped(req: Request, limit: number, code = "PAYLOAD_TOO_LARGE", message = `Request body exceeds ${limit} bytes.`): Promise<Buffer | Response> {
+  const tooLarge = () => errorResponse(413, code, message);
+  const declared = Number(req.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) return tooLarge();
+  if (!req.body) return Buffer.alloc(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => undefined);
+      return tooLarge();
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
 /** Reads the body as text, stopping at `limit` bytes (a 413 Response then). */
 export async function readTextCapped(req: Request, limit: number): Promise<string | Response> {
   const tooLarge = () => errorResponse(413, "PAYLOAD_TOO_LARGE", `Request body exceeds ${limit} bytes.`);
@@ -120,10 +143,14 @@ export function createBugReportHandler(opts: BugReportHandlerOptions): BugReport
   };
 
   const upload = async (req: Request, id: string, kind: string) => {
-    const declared = Number(req.headers.get("content-length") ?? "0");
-    if (declared > maxUpload) return errorResponse(413, "TOO_LARGE", "Attachment too large.");
-    const data = Buffer.from(await req.arrayBuffer());
-    if (data.length > maxUpload) return errorResponse(413, "TOO_LARGE", "Attachment too large.");
+    // Who may upload, and what, is decided before any of the body is read:
+    // without a valid upload token nothing is buffered.
+    const token = req.headers.get("x-upload-token");
+    if (!token || !deps.tokens.verify(token, id)) return errorResponse(403, "FORBIDDEN", "Missing or expired upload token.");
+    if (!AttachmentKind.safeParse(kind).success) return errorResponse(400, "INVALID_INPUT", `Unknown attachment kind ${kind}.`);
+    // Then read it incrementally, stopping at the limit whatever it declares.
+    const data = await readBytesCapped(req, maxUpload, "TOO_LARGE", "Attachment too large.");
+    if (data instanceof Response) return data;
     const outcome = await addAttachment(deps, id, kind, req.headers.get("x-upload-token"), req.headers.get("content-type") ?? "", data);
     if (!outcome.ok) return errorResponse(outcome.status, outcome.code, outcome.message);
     return Response.json({ success: true, data: { kind, bytes: outcome.bytes } });

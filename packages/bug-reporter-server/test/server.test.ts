@@ -160,3 +160,42 @@ describe("jira", () => {
     expect(jiraSink({ baseUrl: "u", email: "e", apiToken: "t", projectKey: "P" }).enabled()).toBe(true);
   });
 });
+
+// 3.11.3 (security P3): an upload is authorised before its body is read, and
+// read incrementally up to the limit, whatever length it declares.
+describe("attachment upload bounds", () => {
+  /** A body that counts how much of it the server pulled, and never ends on its own. */
+  function endless(chunk = 1024) {
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({ pull(c) { pulled += chunk; c.enqueue(new Uint8Array(chunk)); } });
+    return { body, pulled: () => pulled };
+  }
+
+  it("refuses a missing or wrong upload token, or an unknown kind, before reading any of the body", async () => {
+    const { h } = setup();
+    const { id, uploadToken } = await submitted(h);
+    for (const [token, kind] of [[null, "after"], ["nope", "after"], [uploadToken, "nonsense"]] as const) {
+      const b = endless();
+      const res = await h.upload(new Request(`${BASE}/${id}/attachments/${kind}`, {
+        method: "PUT", body: b.body, duplex: "half", headers: { "content-type": "image/png", ...(token && { "x-upload-token": token }) },
+      } as RequestInit), id, kind);
+      expect([400, 403]).toContain(res.status);
+      expect(b.pulled()).toBeLessThanOrEqual(64 * 1024); // at most what the runtime prefetches
+    }
+  });
+
+  it("a chunked body with no length, over the limit, is 413 after reading about the limit", async () => {
+    const store = memoryReportStore({ max: 3 });
+    const h = createBugReportHandler({
+      authorize: { submit: () => ann, read: () => false },
+      store, attachments: memoryAttachmentStore({ capBytes: 1_000_000 }), secret: "test-secret-test-secret-test-secret", maxUploadBytes: 100_000,
+    });
+    const { id, uploadToken } = await submitted(h);
+    const b = endless(4096);
+    const res = await h.upload(new Request(`${BASE}/${id}/attachments/after`, {
+      method: "PUT", body: b.body, duplex: "half", headers: { "content-type": "image/png", "x-upload-token": uploadToken },
+    } as RequestInit), id, "after");
+    expect(res.status).toBe(413);
+    expect(b.pulled()).toBeLessThan(100_000 + 128 * 1024);
+  });
+});

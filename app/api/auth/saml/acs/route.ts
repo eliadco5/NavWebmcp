@@ -3,6 +3,7 @@
 // first-use assertion starts an app session, in the browser that started the
 // sign-in (3.11.2).
 import { NextRequest } from "next/server";
+import { readTextCapped } from "@/lib/http-limits";
 import { cookies } from "next/headers";
 import { verifyTransient } from "@/lib/auth-tokens";
 import { auditAuth } from "@/lib/audit";
@@ -17,13 +18,10 @@ const MAX_FORM_BYTES = 256 * 1024;
 
 export async function POST(req: NextRequest) {
   if (authMode() !== "idp") return loginError(req, "sso_not_configured");
-  if (Number(req.headers.get("content-length") ?? 0) > MAX_FORM_BYTES) return loginError(req, "sso_invalid");
-  let form: FormData;
-  try {
-    form = await req.formData();
-  } catch {
-    return loginError(req, "sso_invalid");
-  }
+  // 3.11.3: the bytes actually received are capped, before the form is parsed.
+  const raw = await readTextCapped(req, MAX_FORM_BYTES);
+  if (raw instanceof Response) return loginError(req, "sso_invalid");
+  const form = new URLSearchParams(raw);
   const relay = verifyTransient<{ r: string; n?: string }>("saml", String(form.get("RelayState") ?? ""));
   if (!relay) return loginError(req, "sso_expired");
   // 3.11.2: only the browser that started this sign-in may finish it (login

@@ -329,9 +329,10 @@ async function main() {
     const fanout = (JSON.stringify(b.msg ?? "").match(/FANOUT_LIMIT/g) ?? []).length;
     metric("inner calls refused with FANOUT_LIMIT", fanout);
     check("50×50 bomb (2,550 ops) is admitted, then capped at 200 operations", fanout > 0, `${fanout} inner calls refused`);
-    check("…and leaves its caller in debt (the extra ops were charged)", (b.credits?.balance ?? 1) < 0, JSON.stringify(b.credits));
-    const after = await mcp(fresh.token, "explore");
-    check("…so its next call is refused until the debt is paid", after.code === "INSUFFICIENT_CREDITS", after.code);
+    // 3.11.3: the nested calls are counted up front (as if sent flat), so the
+    // bomb pays its whole window before anything runs, instead of running up a
+    // debt afterwards.
+    check("…and pays at least its whole window up front", (b.credits?.charged ?? 0) >= (b.credits?.window ?? Infinity), JSON.stringify(b.credits));
     check("…and does not 5xx", !isFiveXX(b), b.status);
     check("…charged for what it asked to run (or refused up front)", b.code === "INSUFFICIENT_CREDITS" || (b.credits?.charged ?? 0) >= 16, JSON.stringify(b.credits ?? b.code));
     const oversized = { calls: Array.from({ length: 50 }, () => ({ name: "invoke", args: { calls: Array.from({ length: 50 }, () => ({ name: "explore", args: {} })) } })) };

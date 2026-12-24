@@ -14,7 +14,7 @@ without the fix.
 |---|---|---|---|
 | P1 | Deployment posture: demo mode opt-in, no repository keys in production | 6 | Fixed in 3.11.1 |
 | P2 | Identity, sign-in and CSRF | 8 | Fixed in 3.11.2 |
-| P3 | Request bounds and amplification | 11 | Open |
+| P3 | Request bounds and amplification | 11 | Fixed in 3.11.3 |
 | P4 | Shared state: quotas, growth, locking, merge | 19 | Open |
 | P5 | Object-level authorization and deny enforcement | 9 | Open |
 | P6 | Confirmations, approvals and the payment workflow | 5 | Open |
@@ -37,20 +37,20 @@ In the report's order (severity, then as found).
 | 6 | High | Support role can grow communications, shift notes, tasks and guests in shared state without limit | Uncontrolled resource consumption · CWE-770 | P4 | Open |  |
 | 7 | High | Forged same-site POST to admin routes registers an attacker-controlled service client | Cross-site request forgery · CWE-352 | P2 | Fixed | identity-csrf: "admin routes refuse forged same-site requests" |
 | 8 | High | Unlimited self-service agent clients multiply every per-client gate, credit and stream limit | Uncontrolled resource consumption · CWE-770 | P4 | Open |  |
-| 9 | High | Repeated wildcard paths in explore multiply one small request into a huge response | Resource amplification · CWE-405 | P3 | Open |  |
-| 10 | High | OAuth token, OAuth revoke and SAML ACS routes buffer request bodies of any size | Uncontrolled resource consumption · CWE-770 | P3 | Open |  |
-| 11 | High | Uncapped MCP client name is stamped into shared records and stalls every request | Uncontrolled resource consumption · CWE-770 | P3 | Open |  |
-| 12 | High | Uncapped JSON-RPC batches amplify unmetered resource reads on the MCP endpoint | Resource exhaustion · CWE-770 | P3 | Open |  |
+| 9 | High | Repeated wildcard paths in explore multiply one small request into a huge response | Resource amplification · CWE-405 | P3 | Fixed | request-bounds: "one request, one copy of the tree" |
+| 10 | High | OAuth token, OAuth revoke and SAML ACS routes buffer request bodies of any size | Uncontrolled resource consumption · CWE-770 | P3 | Fixed | request-bounds: "bodies are capped by the bytes actually received" |
+| 11 | High | Uncapped MCP client name is stamped into shared records and stalls every request | Uncontrolled resource consumption · CWE-770 | P3 | Fixed | request-bounds: "caller-supplied labels are capped where they are stored" |
+| 12 | High | Uncapped JSON-RPC batches amplify unmetered resource reads on the MCP endpoint | Resource exhaustion · CWE-770 | P3 | Fixed | request-bounds: "MCP: … a batch of 21 is refused" |
 | 13 | High | Unbounded load_tools state keyed by raw bearer token slows every request for all users | Uncontrolled resource consumption · CWE-770 | P4 | Open |  |
 | 14 | High | In-page agent self-approves site-approval writes such as refunds by replaying confirmation tokens | Client-side enforcement · CWE-602 | P6 | Open |  |
 | 15 | High | updateGuestPreferences stores records for nonexistent guests, growing shared state without limit | Uncontrolled resource allocation · CWE-770 | P4 | Open |  |
 | 16 | High | ID-JAG grant links a new IdP identity to another person's account by unverified email | Authentication bypass · CWE-290 | P2 | Fixed | ema: "account linking is earned" |
 | 17 | High | UI relay wait inside /api/call holds the instance-wide state lock for seconds | Denial of service · CWE-412 | P4 | Open |  |
 | 18 | High | ID-JAG groups are ignored for email-linked people, so revoked roles stay in force | Incorrect authorization · CWE-863 | P2 | Fixed | ema: "a linked account's token never exceeds the ID-JAG's groups" |
-| 19 | High | $ref expansion lets a small batch serialise gigabytes of repeated results | Resource amplification · CWE-405 | P3 | Open |  |
-| 20 | High | Attachment upload buffers an unbounded request body before checking the upload token | Uncontrolled Resource Consumption · CWE-770 | P3 | Open |  |
+| 19 | High | $ref expansion lets a small batch serialise gigabytes of repeated results | Resource amplification · CWE-405 | P3 | Fixed | request-bounds: "$ref expansion has a budget", "logging does bounded work" |
+| 20 | High | Attachment upload buffers an unbounded request body before checking the upload token | Uncontrolled Resource Consumption · CWE-770 | P3 | Fixed | bug-reporter-server: "attachment upload bounds" |
 | 21 | High | Bug reports capture live agent bearer tokens shown on the Agent tab | Sensitive Data Exposure · CWE-200 | P9 | Open |  |
-| 22 | High | search glob pattern compiles to a catastrophically backtracking regular expression | Regular expression DoS · CWE-1333 | P3 | Open |  |
+| 22 | High | search glob pattern compiles to a catastrophically backtracking regular expression | Regular expression DoS · CWE-1333 | P3 | Fixed | request-bounds: "search globs match in bounded time" |
 | 23 | High | Unauthenticated slow attachment upload holds the global shared-state lock | Improper Locking · CWE-667 | P4 | Open |  |
 | 24 | High | updateGuestPreferences lets a customer overwrite any guest's allergy and preference record | Missing object-level authorization · CWE-639 | P5 | Open |  |
 | 25 | High | Built-in demo accounts keep minting admin tokens by refresh after switching to SSO | Insufficient session expiration · CWE-613 | P1 | Fixed | oauth: "a built-in user's refresh and access token are refused once …" |
@@ -66,10 +66,10 @@ In the report's order (severity, then as found).
 | 35 | Medium | Anonymous dynamic client registrations accumulate in Redis without expiry or cap | Uncontrolled resource consumption · CWE-770 | P4 | Open |  |
 | 36 | Medium | One service can flood its owner's approvals queue until pending requests disappear | Uncontrolled resource consumption · CWE-770 | P6 | Open |  |
 | 37 | Medium | AgentBridge approves confirmed writes automatically when onConfirmation is not supplied | Insecure default · CWE-1188 | P1 | Fixed | agentbridge: "without onConfirmation a confirmed write is refused" |
-| 38 | Medium | Unregistered operation names with `\|` forge usage-metric dimensions and multiply metric fields | Improper input neutralization · CWE-140 | P3 | Open |  |
+| 38 | Medium | Unregistered operation names with `\|` forge usage-metric dimensions and multiply metric fields | Improper input neutralization · CWE-140 | P3 | Fixed | request-bounds: "a | in an unregistered name forges no metric dimension" |
 | 39 | Medium | MCP tool writes are lost when another request reloads shared state before their flush | Race condition · CWE-362 | P4 | Open |  |
 | 40 | Medium | Audit queries return attacker-supplied text to admin agents without the untrusted wrapper | Prompt injection · CWE-1427 | P9 | Open |  |
-| 41 | Medium | Unlimited operation name is broadcast to all users' activity feed and kept in audit and metrics | Uncontrolled resource consumption · CWE-770 | P3 | Open |  |
+| 41 | Medium | Unlimited operation name is broadcast to all users' activity feed and kept in audit and metrics | Uncontrolled resource consumption · CWE-770 | P3 | Fixed | request-bounds: "a 60 KB operation name" |
 | 42 | Medium | review_action and show_dashboard reveal hidden internal operations to public callers | Information disclosure · CWE-204 | P5 | Open |  |
 | 43 | Medium | getEntityHistory names whoever first touched a record id as its creator | Audit attribution spoofing · CWE-345 | P9 | Open |  |
 | 44 | Medium | /api/call accepts same-site cross-origin requests and treats them as a person's confirmed action | Cross-site request forgery · CWE-352 | P2 | Fixed | identity-csrf: "/api/call: only the site, and only its own UI is a person" |
@@ -93,7 +93,7 @@ In the report's order (severity, then as found).
 | 62 | Medium | Confirmation previews send guests' free text to agents without the untrusted wrapper | Prompt Injection · CWE-1427 | P9 | Open |  |
 | 63 | Medium | Event reads and refused subscriptions leave no audit record | Insufficient logging · CWE-778 | P10 | Open |  |
 | 64 | Medium | Unauthenticated open redirect through /oauth/authorize error responses | Open redirect · CWE-601 | P2 | Fixed | oauth: "a self-registered external redirect gets the error on our page" |
-| 65 | Medium | Unbounded client metadata cache lets anonymous callers exhaust server memory | Uncontrolled resource consumption · CWE-770 | P3 | Open |  |
+| 65 | Medium | Unbounded client metadata cache lets anonymous callers exhaust server memory | Uncontrolled resource consumption · CWE-770 | P3 | Fixed | request-bounds: "client metadata documents" |
 | 66 | Low | Event-log overflow is not reported as truncated, so flooding silently hides others' events | Silent event loss · CWE-223 | P4 | Open |  |
 | 67 | Low | Guests, tasks and shift notes created on two instances share ids and get overwritten | Identifier collision · CWE-694 | P4 | Open |  |
 | 68 | Low | Merging instances discards other staff's guest communications when both logged one | Race condition · CWE-362 | P4 | Open |  |
@@ -109,7 +109,7 @@ In the report's order (severity, then as found).
 | 78 | Low | Live bearer tokens are stored in clear text in shared Redis state | Cleartext credential storage · CWE-312 | P4 | Open |  |
 | 79 | Low | Audit events are silently dropped from the durable trail under append contention | Insufficient logging · CWE-778 | P10 | Open |  |
 | 80 | Low | Used confirmation token is accepted again when its Redis one-use check times out | Fail-open error handling · CWE-636 | P7 | Open |  |
-| 81 | Low | MCP endpoint buffers DELETE request bodies without the size limit | Uncontrolled resource consumption · CWE-770 | P3 | Open |  |
+| 81 | Low | MCP endpoint buffers DELETE request bodies without the size limit | Uncontrolled resource consumption · CWE-770 | P3 | Fixed | request-bounds: "MCP: a DELETE never has its body read" |
 | 82 | Low | WebMCP tools advertise no untrusted content while returning guest-written comments | Prompt injection · CWE-1427 | P9 | Open |  |
 | 83 | Low | Module-limited agent token can query task counts through the user's open Tasks table | Incorrect authorization · CWE-863 | P5 | Open |  |
 | 84 | Low | Captured network responses stay in the page after logout for the next user | Insufficient Session Cleanup · CWE-212 | P9 | Open |  |

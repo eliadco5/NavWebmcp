@@ -23,6 +23,54 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.11.3
+
+Security phase P3 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): what one small
+request can make the server do is bounded, 11 findings. PATCH: no meta-op input schema,
+manifest field, Result shape or error code changed.
+
+- **`search` globs can't pin the event loop.** They are matched segment by segment with a
+  linear wildcard matcher (`globMatcher`), never through a backtracking regular expression; a
+  short pattern of many wildcards that can't match used to block the instance. The documented
+  globs give the same results. `globToRegExp` is kept and returns the matcher.
+- **One request, one copy of the tree.** `explore` with an array answers a repeated path once,
+  and a path a wildcard in the same request covers gets `{ path, error: "Already in '*'…" }`
+  instead of being expanded again; `describe_tool` describes each name once.
+- **A request's results have a budget.** The calls under one top-level call may produce at most
+  4 MB of results together (`FANOUT.maxResultBytes`); past it, the rest get `FANOUT_LIMIT`,
+  including parallel calls that finish past it. A nested `invoke` is charged up front like the
+  same calls sent flat.
+- **`$ref` expansion has a budget.** A dependent call's arguments, every repeated reference
+  counted, may be at most 64 KB once filled in, measured before anything is built; over it,
+  `DEPENDENCY_FAILED`.
+- **Logging does bounded work.** The activity feed and error masking measure and preview a
+  call's input and output with `jsonSize` / `jsonPreview` (new in `@navwebmcp/server`), which
+  stop at their cap and keep a fresh copy: a value that would serialise to hundreds of megabytes
+  costs no more than a small one.
+- **Caller-supplied labels are capped where they are stored.** An operation name that is not an
+  identifier of at most 128 characters is handled, audited and counted as `invalid_operation_name`
+  (`UNKNOWN_TOOL`). The MCP client's self-declared name and version are cut to 100 and 50
+  characters before the actor, records, the software register or the audit trail see them; every
+  audit event caps its action, ids, agent name, user agent and target.
+- **Metric labels can't be forged.** Every unregistered name (and an internal one the caller
+  can't see) is counted as `unknown`, so a `|` in a name no longer sets the other dimensions,
+  and the number of metric fields is bounded by the registry. The memory fallback keeps a
+  bounded number of buckets.
+- **MCP transport.** A JSON-RPC batch holds at most 20 messages (`-32600` otherwise). No method
+  reads a body beyond the cap, and only a POST's is read at all (a DELETE's never). Every request
+  that asks for something, not only `tools/call`, meets the credits door; a read of an MCP Apps
+  view is charged like a read call (`registerAppsResources({ meter })`), and the view document is built
+  once per origin.
+- **Bodies are capped by the bytes received**, whatever length is declared: the OAuth token and
+  revoke endpoints (16 KB, 413 in OAuth's error shape) and the SAML ACS (256 KB, before the form
+  is parsed). An attachment upload checks its token and kind before reading any of the body, then
+  reads it incrementally up to the limit (`@navwebmcp/bug-reporter-server`).
+- **Client metadata documents (CIMD).** The cache keeps at most 1,000 clients, least recently
+  used evicted, expired ones dropped; redirect URIs and `client_uri` are at most 500 characters;
+  and one address may cause at most 20 uncached fetches per 5 minutes across `/oauth/authorize`,
+  the token and the revoke endpoints (429). A cached client is unaffected. The window is
+  counted with a new atomic, cross-instance limiter (`lib/rate-limit.ts`).
+
 ## 3.11.2
 
 Security phase P2 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): sign-in and

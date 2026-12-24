@@ -26,8 +26,41 @@ async function exportLater(event: AuditEvent) {
   }
 }
 
+/** 3.11.3: the longest each caller-supplied label of an event is kept, so a
+ *  stored event has a known maximum size whatever surface built it. */
+const LABEL_MAX = { short: 128, agent: 100, version: 50, userAgent: 300 } as const;
+const cut = (s: string | undefined, max: number) => (typeof s === "string" && s.length > max ? s.slice(0, max) : s);
+
+function bounded(body: AuditEventBody): AuditEventBody {
+  const agent = body.actor.agent;
+  return {
+    ...body,
+    action: cut(body.action, LABEL_MAX.short)!,
+    ...(body.errorCode !== undefined && { errorCode: cut(body.errorCode, LABEL_MAX.short) }),
+    ...(body.requestId !== undefined && { requestId: cut(body.requestId, LABEL_MAX.short) }),
+    ...(body.userAgent !== undefined && { userAgent: cut(body.userAgent, LABEL_MAX.userAgent) }),
+    ...(body.ip !== undefined && { ip: cut(body.ip, LABEL_MAX.short) }),
+    ...(body.reason !== undefined && { reason: cut(body.reason, 200) }),
+    ...(body.idempotencyKey !== undefined && { idempotencyKey: cut(body.idempotencyKey, LABEL_MAX.short) }),
+    ...(body.target && { target: { ...body.target, type: cut(body.target.type, LABEL_MAX.short)!, id: cut(body.target.id, LABEL_MAX.short)! } }),
+    actor: {
+      ...body.actor,
+      userId: cut(body.actor.userId, LABEL_MAX.short)!,
+      ...(body.actor.sessionId !== undefined && { sessionId: cut(body.actor.sessionId, LABEL_MAX.short) }),
+      ...(agent && {
+        agent: {
+          ...agent,
+          ...(agent.clientId !== undefined && { clientId: cut(agent.clientId, LABEL_MAX.short) }),
+          ...(agent.name !== undefined && { name: cut(agent.name, LABEL_MAX.agent) }),
+          ...(agent.version !== undefined && { version: cut(agent.version, LABEL_MAX.version) }),
+        },
+      }),
+    },
+  };
+}
+
 async function record(body: AuditEventBody): Promise<AuditEvent | null> {
-  const event = await appendAuditEvent(body);
+  const event = await appendAuditEvent(bounded(body));
   if (event) await exportLater(event);
   return event;
 }

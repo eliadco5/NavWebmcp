@@ -39,7 +39,7 @@ export function stamp(ctx: OperationContext, at = new Date().toISOString()): Pro
     role: actor?.role ?? ctx.role,
     channel: meta?.channel ?? "internal",
     ...(actor?.agent?.clientId && { agentClientId: actor.agent.clientId }),
-    ...(actor?.agent?.name && { agentName: actor.agent.name }),
+    ...(actor?.agent?.name && { agentName: actor.agent.name.slice(0, 100) }),
     ...(actor?.sessionId && { sessionId: actor.sessionId }),
     ...(meta?.callId && { auditId: meta.callId }),
     ...(meta?.requestId && { requestId: meta.requestId }),

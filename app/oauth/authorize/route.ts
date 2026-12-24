@@ -5,6 +5,7 @@
 // consent screen with the validated request sealed so it can't be altered.
 // Errors that can't safely go back to the client are shown on our own page.
 import { NextRequest } from "next/server";
+import { requestInfo } from "@/lib/management/auth";
 import { cookies } from "next/headers";
 import { SESSION_COOKIE } from "@/lib/constants";
 import { sessionForCookie } from "@/lib/auth-tokens";
@@ -24,7 +25,7 @@ function errorPage(description: string, status = 400): Response {
 
 export async function GET(req: NextRequest) {
   if (!oauthEnabled()) return errorPage("Sign-in for agents is turned off on this server.", 404);
-  const check = await checkAuthorizeRequest(req.nextUrl.searchParams, issuer());
+  const check = await checkAuthorizeRequest(req.nextUrl.searchParams, issuer(), requestInfo(req.headers).ip);
   if (!check.ok) return check.redirect ? Response.redirect(check.redirect, 302) : errorPage(check.description);
 
   const raw = (await cookies()).get(SESSION_COOKIE)?.value;

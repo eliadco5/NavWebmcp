@@ -96,12 +96,12 @@ export function mayRedirectErrors(client: OAuthClient, redirectUri: string): boo
 }
 
 /** Validate GET /oauth/authorize's parameters (OAuth 2.1 §4.1.1, RFC 8707). */
-export async function checkAuthorizeRequest(params: URLSearchParams, iss: string): Promise<AuthorizeCheck> {
+export async function checkAuthorizeRequest(params: URLSearchParams, iss: string, source?: string): Promise<AuthorizeCheck> {
   const clientId = params.get("client_id") ?? "";
   const redirectUri = params.get("redirect_uri") ?? "";
   let client: OAuthClient;
   try {
-    client = await getOAuthClient(clientId);
+    client = await getOAuthClient(clientId, source);
   } catch (err) {
     return { ok: false, error: "invalid_client", description: err instanceof ClientError ? err.message : "Unknown client." };
   }

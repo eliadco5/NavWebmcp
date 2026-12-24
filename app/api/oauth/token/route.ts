@@ -7,6 +7,8 @@
 // (private_key_jwt; lib/oauth/client-credentials.ts).
 // Form-encoded, RFC 6749 errors, never cached.
 import { NextRequest } from "next/server";
+import { requestInfo } from "@/lib/management/auth";
+import { readTextCapped } from "@/lib/http-limits";
 import { oauthEnabled } from "@/lib/oauth/config";
 import { ClientError, authenticateClient, getOAuthClient } from "@/lib/oauth/clients";
 import { OAuthError, redeemCode, refresh } from "@/lib/oauth/grants";
@@ -45,8 +47,10 @@ function clientCredentials(req: NextRequest, form: URLSearchParams): { id: strin
 
 export async function POST(req: NextRequest) {
   if (!oauthEnabled()) return oauthError("invalid_request", "OAuth is turned off.", 404);
-  if (Number(req.headers.get("content-length") ?? 0) > 16 * 1024) return oauthError("invalid_request", "Request too large.");
-  const form = new URLSearchParams(await req.text());
+  // 3.11.3: the bytes actually received are counted, not only the declared length.
+  const body = await readTextCapped(req, 16 * 1024);
+  if (body instanceof Response) return oauthError("invalid_request", "Request too large.", 413);
+  const form = new URLSearchParams(body);
   // 3.11.0: a JWT client assertion (RFC 7523 §2.2) names its client in sub.
   const assertion = form.get("client_assertion");
   const assertionType = form.get("client_assertion_type");
@@ -56,8 +60,9 @@ export async function POST(req: NextRequest) {
   const creds = assertion !== null ? { id: form.get("client_id") || assertionSubject(assertion) } : clientCredentials(req, form);
   let client;
   try {
-    client = await getOAuthClient(creds.id);
+    client = await getOAuthClient(creds.id, requestInfo(req.headers).ip);
   } catch (err) {
+    if (err instanceof ClientError && err.code === "too_many_requests") return oauthError("invalid_request", err.message, 429);
     return oauthError("invalid_client", err instanceof ClientError ? err.message : "Unknown client.", 401);
   }
 

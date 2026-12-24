@@ -78,7 +78,7 @@ export interface CallMeta {
   depth?: number;
   /** Shared by every call of one request (by reference): how many operations
    *  ran underneath the top-level one. Set by execute(); caps fan-out. */
-  fanout?: { count: number };
+  fanout?: { count: number; bytes?: number };
   /** The idempotency key this call runs under (its own idempotencyKey, or one
    *  derived from its parent's for a write inside a keyed composite). Set by
    *  execute(); never inherited as-is. */

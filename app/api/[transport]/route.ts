@@ -3,7 +3,7 @@ import type { AuthInfo } from "@modelcontextprotocol/server";
 import { formatFromRequest, formatText, getMcpContext, registerMcpTools, setAppsHost, setSiteOrigin, withMcpAuthRole } from "@/lib/adapters/mcp";
 import { appOrigin } from "@/lib/access/signin";
 import { registerAppsResources, appsDeclared, isAppsHost, noteInitialize, APPS_EXTENSION_ID } from "@navwebmcp/server/mcp";
-import { registerEvents } from "@/lib/adapters/mcp-events";
+import { meterResourceRead, registerEvents } from "@/lib/adapters/mcp-events";
 import { drainDue } from "@/lib/events/webhooks/deliver";
 import { inBackground } from "@/lib/events/webhooks/background";
 import { EMA_EXTENSION_ID, emaEnabled } from "@/lib/oauth/id-jag";
@@ -48,7 +48,7 @@ const mcpHandler = createMcpHandler(
     registerMcpTools(server);
     registerEvents(server);
     await attachSkills(server);
-    registerAppsResources(server, { origin: getMcpContext()?.siteOrigin });
+    registerAppsResources(server, { origin: getMcpContext()?.siteOrigin, meter: meterResourceRead });
     server.server.registerCapabilities({ extensions: { [APPS_EXTENSION_ID]: {} } });
     // 2.13.0: tokens can come from the organisation's IdP (an ID-JAG at /api/oauth/token).
     if (emaEnabled()) server.server.registerCapabilities({ extensions: { [EMA_EXTENSION_ID]: {} } });
@@ -195,7 +195,9 @@ async function gatedMcp(req: Request): Promise<Response> {
       const unavailable = auth?.extra?.unavailable as string | undefined;
       if (unavailable) return refusal(messages, unavailable, 5000, formatFromRequest(req), "UNAUTHENTICATED");
       // Services aren't metered (3.9.0).
-      if (!service && messages.some((m) => m.method === "tools/call" || m.method === "events/poll")) {
+      // 3.11.3: every request that asks for something (not only tools/call), so
+      // a frozen or out-of-credit caller can't keep reading resources either.
+      if (!service && messages.some((m) => m.id !== undefined && m.id !== null && typeof m.method === "string" && m.method !== "initialize")) {
         const refused = await quickRefusal(key, "agent");
         if (refused) return refusal(messages, refused.hint ?? "Out of credits; retry later.", refused.retryAfterMs, formatFromRequest(req));
       }
@@ -231,8 +233,12 @@ async function streamMcp(req: Request, messages: RpcMessage[], key: string, auth
 type RpcMessage = { id?: unknown; method?: unknown; params?: unknown };
 
 async function bodyMessages(req: Request): Promise<RpcMessage[]> {
+  // 3.11.3: only a POST has messages, and its body was already read under the cap.
+  if (req.method !== "POST") return [];
   try {
-    const parsed = JSON.parse(await req.clone().text());
+    const text = await readTextCapped(req.clone());
+    if (text instanceof Response) return [];
+    const parsed = JSON.parse(text);
     return (Array.isArray(parsed) ? parsed : [parsed]).filter((m) => m && typeof m === "object");
   } catch {
     return [];
@@ -299,14 +305,19 @@ function parseError(): Response {
 // dynamic route checks it: only /api/mcp is MCP. The 1.x HTTP+SSE endpoints
 // (/api/sse, /api/message) are gone in 2.x; they answer 404 instead.
 const MCP_TRANSPORT = "mcp";
+/** 3.11.3: the most JSON-RPC messages one POST may carry. */
+const MAX_BATCH = 20;
 
 async function handler(req: Request, route: { params: Promise<{ transport: string }> }): Promise<Response> {
   if ((await route.params).transport !== MCP_TRANSPORT) {
     return Response.json({ error: "Not found. The MCP endpoint is /api/mcp (Streamable HTTP)." }, { status: 404 });
   }
-  if (req.method === "POST") {
-    const declared = declaredTooLarge(req);
-    if (declared) return declared;
+  // 3.11.3: no method reads more than the cap. Only a POST carries an MCP
+  // message; any other method's body is never read at all.
+  const declared = declaredTooLarge(req);
+  if (declared) return declared;
+  if (req.method !== "POST") return authed(req);
+  {
     const probe = await readTextCapped(req.clone());
     if (probe instanceof Response) return probe;
     let parsed: unknown;
@@ -318,6 +329,11 @@ async function handler(req: Request, route: { params: Promise<{ transport: strin
     // A JSON-RPC message is an object, or a batch: a non-empty array of objects.
     const isMsg = (m: unknown) => !!m && typeof m === "object" && !Array.isArray(m);
     if (!(isMsg(parsed) || (Array.isArray(parsed) && parsed.length > 0 && parsed.every(isMsg)))) return parseError();
+    // 3.11.3: a batch is a handful of messages, not a way around every
+    // per-request limit in front of the transport.
+    if (Array.isArray(parsed) && parsed.length > MAX_BATCH) {
+      return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: `A batch may hold at most ${MAX_BATCH} messages; send the rest in another request.` } }, { status: 400 });
+    }
   }
   return authed(req);
 }
