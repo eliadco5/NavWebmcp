@@ -264,7 +264,9 @@ function oauthScopeString(scope: TokenScope | undefined): string {
 async function agentClientFor(client: OAuthClient, user: User, scope: TokenScope | undefined, capped: boolean): Promise<string> {
   const key = `${client.clientId}|${user.id}${capped ? "|cap" : ""}`;
   const known = await getRecord<{ agentClientId: string; scope?: TokenScope }>("emaClients", key);
-  if (known && !(await getEnd(known.agentClientId)) && JSON.stringify(known.scope ?? null) === JSON.stringify(scope ?? null)) return known.agentClientId;
+  // 3.12.2: when it can't be read whether it was revoked, a new client (never the old one unchecked).
+  const ended = known ? await getEnd(known.agentClientId).catch(() => "unknown" as const) : null;
+  if (known && !ended && JSON.stringify(known.scope ?? null) === JSON.stringify(scope ?? null)) return known.agentClientId;
   // 3.11.4: a new agent client: one person may hold only so many.
   const quota = await clientQuotaRefusal(user.id);
   if (quota) throw new OAuthError("access_denied", quota);

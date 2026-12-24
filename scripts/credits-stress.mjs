@@ -588,6 +588,9 @@ async function main() {
       return { rs, st };
     };
     await probe("baseline (Redis up)");
+    // 3.12.2 (security P7): an agent never checked before the outage can't be
+    // checked against revocations during it: refused for now, not let in.
+    const unseen = await newAgent(alice.cookie, "s12-unseen");
     docker("pause", REDIS_CONTAINER);
     try {
       const frozen = await probe("Redis PAUSED (connected, not answering)");
@@ -602,6 +605,9 @@ async function main() {
       check("Redis down: calls still answered, no 5xx", down.rs.every((r) => !isFiveXX(r)), JSON.stringify(down.st));
       check("Redis down: p95 bounded (< 3 s)", down.st.p95 < 3000, down.st.p95);
       check("Redis down: metering still on (per-instance)", down.rs.some((r) => r.credits), "");
+      const fresh = await mcp(unseen.token, "explore", {}, { timeoutMs: 20_000 });
+      check("Redis down: a credential not checked recently is refused, retryably (never let in unchecked, no 5xx)",
+        !fresh.ok && !isFiveXX(fresh), { status: fresh.status, code: fresh.code });
     } finally {
       docker("start", REDIS_CONTAINER);
     }

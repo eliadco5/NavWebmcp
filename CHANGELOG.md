@@ -23,6 +23,37 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.12.2
+
+Security phase P7 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): what happens when
+Redis fails, and secrets at rest, 5 findings. PATCH: no field, code or Result shape changed. With
+`REDIS_URL` set, a decision every instance must see now fails closed when Redis can't be read or
+written; without it, nothing changes.
+
+- **A revoked credential is never accepted because Redis can't be read.** Sessions, agent tokens,
+  OAuth codes and refreshes and service tokens are checked against Redis; when it doesn't answer,
+  only a credential this instance checked successfully within `REVOCATION_GRACE_SECONDS` (60) is
+  accepted, others are refused retryably (`UNAUTHENTICATED` with retry for MCP, as for an
+  unreachable permissions platform; `temporarily_unavailable` 503 for OAuth; a signed-out page for
+  a session, its cookie kept). A revocation this instance made is always refused here.
+- **A revocation Redis didn't take is never reported as done.** The admin routes and the
+  `revokeAgentClient`/`revokeSession` operations answer `503`/retryable `HANDLER_ERROR`, the audit
+  trail records a failure, and OAuth revocation answers 503 (RFC 7009 §2.2.1); this instance
+  refuses the credential meanwhile.
+- **A freeze an instance has seen stays in force while Redis is slow.** The last override read
+  from Redis is kept and used by the fallback ledger. A policy change Redis didn't take is
+  refused (`503`), audited as a failure; a lifted freeze is lifted here only once Redis has it.
+- **A used confirmation token is never accepted because Redis timed out.** A token's first use
+  needs Redis to confirm it (`SET NX`); a check that fails or is late runs nothing and answers a
+  retryable `HANDLER_ERROR`; a token this instance accepted stays refused here whatever Redis
+  does. Every approved site record, with a recorded call or not (a dry run's), runs at most once
+  through its own claim, which also refuses when the store doesn't answer.
+- **Service webhook signing secrets are sealed at rest**, as event-subscription secrets are
+  (AES-GCM, key derived from `AUTH_SECRET`); a record stored in clear before is sealed on first
+  use, with the same secret, so deliveries keep verifying.
+- `scripts/credits-stress.mjs` S12 checks that a credential never checked before an outage is
+  refused during it, retryably, without a 5xx.
+
 ## 3.12.1
 
 Security phase P6 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): confirmations,

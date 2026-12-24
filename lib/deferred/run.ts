@@ -87,7 +87,9 @@ export const runDeferred = withSharedState(async function runDeferred(kind: Acti
   if (kind === "approval" && !(await approvalsPort().claimRun(rec.id))) return (await approvalsPort().get(rec.id))?.outcome;
 
   const person = call.caller.service ? null : await personNow(rec.userId, call.caller.role);
-  const refused = await refusal(rec, person);
+  // 3.12.2 (security P7): whether the caller was revoked can't be read: nothing runs.
+  const refused = await refusal(rec, person).catch((err: unknown) =>
+    fail("HANDLER_ERROR", `Couldn't check that the caller may still act (${(err as Error)?.message ?? err}); nothing was done.`, { retryable: true }));
   if (refused) {
     const outcome: ActionOutcome = { status: "failed", at: new Date().toISOString(), result: refused };
     await settle(kind, rec, outcome);

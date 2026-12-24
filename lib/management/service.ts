@@ -6,9 +6,11 @@
 import { auditAdmin, queryAudit, verifyAuditChain } from "@/lib/audit";
 import { getUsageSummary } from "@/lib/telemetry";
 import type { Actor } from "@navwebmcp/server";
+import { StoreUnavailable } from "./records";
 import { revokeRecord, getClient, getEnd, getSession, listClients, listSessions } from "./sessions";
 import { installManagement, type ManagementPort, type RevokeInfo, type RevokeResult } from "./port";
 import { listCreditLedgers, principalFor, setCreditPolicy } from "@/lib/credits/admin";
+import { OverrideNotStored } from "@/lib/credits/ledger";
 
 
 async function revoke(
@@ -19,9 +21,28 @@ async function revoke(
   info: RevokeInfo = {}
 ): Promise<RevokeResult> {
   if (!exists) return { revoked: false, found: false };
-  const already = await getEnd(id);
+  const already = await getEnd(id).catch(() => null);
   // Upgrades a logout to a revocation; a no-op if already revoked.
-  const revoked = await revokeRecord(id, by.userId);
+  let revoked: boolean;
+  try {
+    revoked = await revokeRecord(id, by.userId);
+  } catch (err) {
+    if (!(err instanceof StoreUnavailable)) throw err;
+    // 3.12.2 (security P7): this instance refuses it, the others may not yet:
+    // the admin and the audit trail are told it didn't take effect.
+    await auditAdmin({
+      action: kind === "session" ? "admin.session_revoked" : "admin.agent_client_revoked",
+      outcome: "failure",
+      errorCode: "UNAVAILABLE",
+      actor: by,
+      channel: info.channel ?? "ui",
+      ip: info.ip,
+      userAgent: info.userAgent,
+      target: { type: kind, id },
+      detail: { stored: false },
+    });
+    return { revoked: false, found: true, unavailable: err.message };
+  }
   await auditAdmin({
     action: kind === "session" ? "admin.session_revoked" : "admin.agent_client_revoked",
     outcome: "success",
@@ -52,7 +73,20 @@ export const managementService: ManagementPort = {
   },
   async setCreditPolicy(target, change, by, info = {}) {
     const principal = principalFor(target.kind, target.id);
-    const override = await setCreditPolicy(principal, change, by.userId);
+    let override;
+    try {
+      override = await setCreditPolicy(principal, change, by.userId);
+    } catch (err) {
+      if (!(err instanceof OverrideNotStored)) throw err;
+      // 3.12.2 (security P7): told, and audited as not in force everywhere.
+      await auditAdmin({
+        action: "admin.credit_policy_set", outcome: "failure", errorCode: "UNAVAILABLE", actor: by,
+        channel: info.channel ?? "ui", ip: info.ip, userAgent: info.userAgent,
+        target: { type: target.kind === "agent" ? "agentClient" : "user", id: target.id },
+        detail: { ...change, stored: false },
+      });
+      throw err;
+    }
     await auditAdmin({
       action: "admin.credit_policy_set",
       outcome: "success",

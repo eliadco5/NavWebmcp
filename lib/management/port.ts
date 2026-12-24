@@ -23,6 +23,8 @@ export interface RevokeResult {
   /** False when it was already ended (still reported as success: idempotent). */
   revoked: boolean;
   found: boolean;
+  /** 3.12.2: the shared store didn't take it; it isn't in force everywhere. Retry. */
+  unavailable?: string;
 }
 
 export interface ManagementPort {

@@ -4,8 +4,9 @@
 // The key is CONFIRMATION_SECRET, else AUTH_SECRET, so every instance signs and
 // checks with the same one. "Used once" lives in Redis when configured (SET NX
 // with the token's remaining lifetime), so two instances can't both accept the
-// same token. Without Redis, or while it is down, the per-process map in
-// ./port.ts is used: the same fail-open trade-off as the rest of shared state.
+// same token. Without Redis, the per-process map in ./port.ts is used. With
+// REDIS_URL set and Redis down or late, a token is refused (3.12.2), not
+// accepted on this instance's word alone.
 import { getRedis } from "@/lib/shared-state/redis";
 import { requireSecret } from "@/lib/secrets";
 import { hmacSigner, importHmacKey, installApprovals, installConfirmation, installSecureInput, memoryConfirmationPort, type ConfirmationPort } from "@navwebmcp/server";
@@ -51,16 +52,27 @@ export const serverConfirmationPort: ConfirmationPort = {
     return signer(payload);
   },
   async consumeOnce(nonce, ttlMs) {
+    // 3.12.2 (security P7): this instance's own mark first, whatever Redis does,
+    // so a nonce it accepted (or tried to) is never accepted here again.
+    if (!(await memoryConfirmationPort.consumeOnce(nonce, ttlMs))) return false;
+    if (!process.env.REDIS_URL) return true;
+    // With REDIS_URL set, only Redis confirming the first use runs anything: a
+    // store that is down, late or failing refuses (retryable), never "unused".
+    // Not accepted: this instance's mark is given back, so a retry once Redis
+    // answers is decided there (a SET that did land makes it "used").
+    const unavailable = () => {
+      (globalThis as { __confirmationUsed?: Map<string, number> }).__confirmationUsed?.delete(nonce);
+      return "unavailable" as const;
+    };
     const r = await getRedis().catch(() => null);
-    if (r) {
-      try {
-        const set = await timed(r.set(redisKey(nonce), "1", { NX: true, PX: Math.max(1, Math.ceil(ttlMs)) }));
-        return set === "OK";
-      } catch (err) {
-        console.warn("[confirmation] redis failed, using in-process store:", (err as Error)?.message ?? err);
-      }
+    if (!r) return unavailable();
+    try {
+      const set = await timed(r.set(redisKey(nonce), "1", { NX: true, PX: Math.max(1, Math.ceil(ttlMs)) }));
+      return set === "OK";
+    } catch (err) {
+      console.warn("[confirmation] redis didn't confirm a first use: refusing", (err as Error)?.message ?? err);
+      return unavailable();
     }
-    return memoryConfirmationPort.consumeOnce(nonce, ttlMs);
   },
 };
 

@@ -179,8 +179,12 @@ export const serverApprovalsPort: ApprovalsPort = {
           return (await timed(r.set(runKey(id), new Date().toISOString(), { NX: true, PX: ttlOf(rec.expiresAt) }))) === "OK";
         }
       } catch (err) {
+        // 3.12.2 (security P7): a claim the store can't confirm runs nothing.
         warn("claim", err);
+        return false;
       }
+    } else if (process.env.REDIS_URL) {
+      return false;
     }
     return memoryApprovalsPort.claimRun(id);
   },

@@ -101,7 +101,8 @@ async function verifyToken(req: Request, bearer?: string): Promise<AuthInfo | un
 // public operations on its list; internal ones stay on /api/service/call.
 async function verifyServiceToken(bearer: string): Promise<AuthInfo | undefined> {
   const claims = claimsForServiceToken(bearer);
-  if (!claims || (await serviceTokenRevoked(claims))) return undefined;
+  // 3.12.2 (security P7): a revocation that can't be read refuses the token.
+  if (!claims || (await serviceTokenRevoked(claims).catch(() => true))) return undefined;
   const service: ServiceIdentity = {
     id: claims.id,
     operations: publicOperations(claims.operations),

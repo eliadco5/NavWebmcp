@@ -4,6 +4,7 @@
 import { fail } from "@navwebmcp/server";
 import { claimsForServiceToken, type ServiceClaims } from "@/lib/auth-tokens";
 import { serviceTokenRevoked } from "@/lib/management/service-tokens";
+import { StoreUnavailable } from "@/lib/management/records";
 
 export function unauthenticated(message: string): Response {
   return Response.json(fail("UNAUTHENTICATED", message), { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="service"' } });
@@ -16,7 +17,15 @@ export async function authenticateService(req: Request): Promise<{ claims: Servi
   if (!bearer) return unauthenticated("A service token is required.");
   const claims = claimsForServiceToken(bearer);
   if (!claims) return unauthenticated("This service token is not valid, or has expired.");
-  if (await serviceTokenRevoked(claims)) return unauthenticated("This service token was revoked.");
+  let revoked: boolean;
+  try {
+    revoked = await serviceTokenRevoked(claims);
+  } catch (err) {
+    // 3.12.2 (security P7): its revocation can't be read: refused for now, retryable.
+    if (err instanceof StoreUnavailable) return Response.json(fail("UNAUTHENTICATED", err.message, { retryable: true }), { status: 503, headers: { "Retry-After": "5" } });
+    throw err;
+  }
+  if (revoked) return unauthenticated("This service token was revoked.");
   return { claims, bearer };
 }
 

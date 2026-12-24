@@ -3,7 +3,7 @@ import { getRedis } from "@/lib/shared-state/redis";
 import { NextRequest } from "next/server";
 import { auditAdmin } from "@/lib/audit";
 import { requireAdmin, isResponse } from "@/lib/management/guard";
-import { listRecords } from "@/lib/management/records";
+import { listRecords, StoreUnavailable, unavailableResponse } from "@/lib/management/records";
 import { revokeService } from "@/lib/management/service-tokens";
 import { serviceGrantProblems } from "@/lib/services/grant";
 import { setServiceWebhook, webhookUrlProblem } from "@/lib/services/webhooks";
@@ -132,7 +132,18 @@ export async function DELETE(req: NextRequest) {
   if (!client || client.disabled) return notFound(id as string);
   await disableServiceClient(client);
   // Every service token issued for it so far is refused on its next call, everywhere.
-  const rec = await revokeService(id as string, admin.user.id);
+  let rec;
+  try {
+    rec = await revokeService(id as string, admin.user.id);
+  } catch (err) {
+    if (!(err instanceof StoreUnavailable)) throw err;
+    // 3.12.2 (security P7): not stored in the shared store: not in force everywhere.
+    await auditAdmin({
+      action: "admin.service_client_deleted", outcome: "failure", errorCode: "UNAVAILABLE", actor: admin.actor,
+      ip: admin.info.ip, userAgent: admin.info.userAgent, target: { type: "service", id: id as string }, detail: { stored: false },
+    });
+    return unavailableResponse("Not revoked", err);
+  }
   await auditAdmin({
     action: "admin.service_client_deleted", outcome: "success", actor: admin.actor,
     ip: admin.info.ip, userAgent: admin.info.userAgent, target: { type: "service", id: id as string },

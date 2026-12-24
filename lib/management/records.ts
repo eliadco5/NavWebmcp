@@ -60,6 +60,64 @@ function parse<T>(raw: string | null | undefined): T | null {
   }
 }
 
+/** 3.12.2 (security P7): is a shared store configured? Then a decision every
+ *  instance must see (a revocation, a freeze) fails closed when it can't be
+ *  read or written, instead of quietly using this instance's copy. */
+export const redisConfigured = (): boolean => Boolean(process.env.REDIS_URL);
+
+/** The shared store was needed and didn't answer. Retryable. */
+export class StoreUnavailable extends Error {
+  constructor(what: string, cause?: unknown) {
+    super(`The shared store couldn't be reached (${what}); try again shortly.`);
+    this.name = "StoreUnavailable";
+    if (cause !== undefined) (this as { cause?: unknown }).cause = cause;
+  }
+}
+
+/** The HTTP answer for a decision the shared store didn't take (3.12.2). */
+export function unavailableResponse(what: string, err: StoreUnavailable): Response {
+  return Response.json(
+    { success: false, error: { code: "UNAVAILABLE", message: `${what}: ${err.message}`, retryable: true } },
+    { status: 503, headers: { "Retry-After": "5" } },
+  );
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __mgmtStrictOk: Map<string, number> | undefined;
+}
+
+/**
+ * 3.12.2 (security P7): read a record that decides access. Without REDIS_URL,
+ * this instance's copy. With it: the shared record, else this instance's own
+ * (one it wrote, kept even when the write didn't reach Redis). When Redis
+ * can't be read: this instance's copy if it has one; else "nothing", only when
+ * this same id was read successfully within `graceMs`; else StoreUnavailable.
+ */
+export async function getRecordStrict<T>(kind: RecordKind, id: string, opts: { graceMs?: number } = {}): Promise<T | null> {
+  const local = parse<T>(memory(kind).get(id));
+  if (!redisConfigured()) return local;
+  const okKey = `${kind}:${id}`;
+  const oks = (globalThis.__mgmtStrictOk ??= new Map());
+  const redis = await getRedis().catch(() => null);
+  let failure: unknown = "not connected";
+  if (redis) {
+    try {
+      const shared = parse<T>(await redis.hGet(keyFor(kind), id));
+      if (oks.size > 10_000) oks.clear();
+      oks.set(okKey, Date.now());
+      return shared ?? local;
+    } catch (err) {
+      failure = err;
+    }
+  }
+  if (local) return local;
+  const at = oks.get(okKey);
+  if (at !== undefined && opts.graceMs && Date.now() - at <= opts.graceMs) return null;
+  console.warn(`[management] read ${kind} failed with Redis configured: refusing`, (failure as Error)?.message ?? failure);
+  throw new StoreUnavailable(`${kind} read`, failure);
+}
+
 export async function getRecord<T>(kind: RecordKind, id: string): Promise<T | null> {
   const redis = await getRedis().catch(() => null);
   if (redis) {
@@ -72,20 +130,27 @@ export async function getRecord<T>(kind: RecordKind, id: string): Promise<T | nu
   return parse<T>(memory(kind).get(id));
 }
 
-export async function putRecord<T extends object>(kind: RecordKind, id: string, value: T): Promise<void> {
+/** `durable` (3.12.2): with REDIS_URL set, throw StoreUnavailable when the
+ *  write didn't reach Redis (this instance still keeps it), so a decision every
+ *  instance must see is never reported as made when only one has it. */
+export async function putRecord<T extends object>(kind: RecordKind, id: string, value: T, opts: { durable?: boolean } = {}): Promise<void> {
   const json = JSON.stringify(value);
   memory(kind).set(id, json);
   const redis = await getRedis().catch(() => null);
-  if (!redis) return;
+  if (!redis) {
+    if (opts.durable && redisConfigured()) throw new StoreUnavailable(`${kind} write`);
+    return;
+  }
   try {
     await redis.multi().hSet(keyFor(kind), id, json).expire(keyFor(kind), TTL_SECONDS).exec();
   } catch (err) {
+    if (opts.durable) throw new StoreUnavailable(`${kind} write`, err);
     console.warn(`[management] write ${kind} failed, kept in-process only:`, err);
   }
 }
 
 /** Write only if no record with this id exists yet. Returns true if written. */
-export async function putRecordIfAbsent<T extends object>(kind: RecordKind, id: string, value: T): Promise<boolean> {
+export async function putRecordIfAbsent<T extends object>(kind: RecordKind, id: string, value: T, opts: { durable?: boolean } = {}): Promise<boolean> {
   const json = JSON.stringify(value);
   const redis = await getRedis().catch(() => null);
   if (redis) {
@@ -95,8 +160,15 @@ export async function putRecordIfAbsent<T extends object>(kind: RecordKind, id: 
       if (added) memory(kind).set(id, json);
       return Boolean(added);
     } catch (err) {
+      if (opts.durable) {
+        if (!memory(kind).has(id)) memory(kind).set(id, json);
+        throw new StoreUnavailable(`${kind} write`, err);
+      }
       console.warn(`[management] write ${kind} failed, kept in-process only:`, err);
     }
+  } else if (opts.durable && redisConfigured()) {
+    if (!memory(kind).has(id)) memory(kind).set(id, json);
+    throw new StoreUnavailable(`${kind} write`);
   }
   const mem = memory(kind);
   if (mem.has(id)) return false;
