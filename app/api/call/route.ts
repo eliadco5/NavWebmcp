@@ -29,7 +29,7 @@ import { AGENT_HEADER, CHANNEL_HEADER, CREDIT_HEADERS } from "@/lib/constants";
 import { readJsonCapped } from "@/lib/http-limits";
 import { cookieWriteRefusal } from "@/lib/http-origin";
 import { gateHint, withResponseGate } from "@/lib/credits/gate";
-import { quickRefusal } from "@/lib/credits";
+import { personFrozen, quickRefusal } from "@/lib/credits";
 import type { User } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -92,6 +92,10 @@ export async function POST(req: NextRequest) {
     isAgent ? "agent" : "human",
     async () => {
       // A caller already out of credits is answered before it queues for the lock.
+      // 3.11.4: an admin's freeze of the person stops their in-page agent too.
+      if (isAgent && (await personFrozen(user.id))) {
+        return Response.json(fail("INSUFFICIENT_CREDITS", "An admin has paused this account's access; nothing was run."), { status: 429 });
+      }
       const refused = await quickRefusal(key, isAgent ? "agent" : "human");
       if (refused) {
         return Response.json(
@@ -99,6 +103,10 @@ export async function POST(req: NextRequest) {
           { status: 429, headers: creditHeaders(refused) }
         );
       }
+      // 3.11.4: a ui_* call waits on a browser tab and touches no shared store,
+      // so it runs outside the state lock (a wait under it stalls the instance).
+      const opName = (body as { name?: unknown } | undefined)?.name;
+      if (typeof opName === "string" && opName.startsWith("ui_")) return runCall(req, user, sid, isAgent, body);
       return runLocked(req, user, sid, isAgent, body);
     },
     (limit) =>
@@ -109,7 +117,7 @@ export async function POST(req: NextRequest) {
   );
 }
 
-const runLocked = withSharedState(async function runLocked(
+async function runCall(
   req: NextRequest,
   user: User,
   sid: string,
@@ -152,4 +160,5 @@ const runLocked = withSharedState(async function runLocked(
   const status = stage === "idempotency" && !result.success ? 409 : STATUS[stage] ?? 200;
   const headers = { ...creditHeaders(credits), ...(result.success && result.idempotency && { "Idempotent-Replayed": "true" }) };
   return Response.json(result, { status, headers });
-});
+}
+const runLocked = withSharedState(runCall);

@@ -14,6 +14,7 @@
 //   token of the chain. Revoking the agent client, or the session it came from,
 //   ends refresh too.
 import crypto from "node:crypto";
+import { clientQuotaRefusal } from "@/lib/management/client-quota";
 import { MCP_RESOURCE, claimsForToken, issueToken, newClientId, signTransient, verifyTransient } from "@/lib/auth-tokens";
 import { getUserById, type Role, type User } from "@/lib/auth";
 import { auditAuth } from "@/lib/audit";
@@ -252,6 +253,9 @@ export async function redeemCode(
   if (body.s && (await getEnd(body.s))?.reason === "revoked") throw new OAuthError("invalid_grant", "The session that approved this was revoked.");
 
   const user = await currentUser(body.i, body.o);
+  // 3.11.4: each code makes a new agent client; one person may hold only so many.
+  const quota = await clientQuotaRefusal(user.id);
+  if (quota) throw new OAuthError("access_denied", quota);
   const agentClientId = newClientId();
   await recordClient({
     clientId: agentClientId,

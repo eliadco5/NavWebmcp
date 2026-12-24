@@ -8,7 +8,11 @@
 //     request), so that answer is remembered per bearer token, in shared state,
 //     for the tools/list that follows on a later request.
 import { getUiCapability } from "@modelcontextprotocol/ext-apps/server";
+import { tokenKey } from "../hash.js";
 import { APP_MIME_TYPE } from "./constants.js";
+
+/** 3.11.4: the most tokens whose Apps answer is remembered. */
+const MAX_ENTRIES = 5000;
 
 /** One JSON-RPC message, as far as detection reads it. */
 export interface RpcLike {
@@ -63,15 +67,19 @@ export function noteInitialize(token: string, apps: boolean): void {
   if (!token) return;
   const now = Date.now();
   gc(now);
-  if (apps) store.entries.set(token, { apps, touchedAt: now });
-  else store.entries.delete(token);
+  // 3.11.4: under the token's hash, never the token; at most MAX_ENTRIES.
+  const key = tokenKey(token);
+  if (!apps) { store.entries.delete(key); return; }
+  store.entries.delete(key);
+  while (store.entries.size >= MAX_ENTRIES) store.entries.delete(store.entries.keys().next().value!);
+  store.entries.set(key, { apps, touchedAt: now });
 }
 
 /** Whether this request's client renders Apps views: its own envelope when it
  *  has one (2026-07-28), else what the token's `initialize` said. */
 export function isAppsHost(token: string, request: boolean | undefined): boolean {
   if (request !== undefined) return request;
-  const e = token ? store.entries.get(token) : undefined;
+  const e = token ? store.entries.get(tokenKey(token)) : undefined;
   if (!e || Date.now() - e.touchedAt > TTL_MS) return false;
   return e.apps;
 }
@@ -86,5 +94,6 @@ export function snapshotAppsHosts(): AppsHostSnapshot {
 export function restoreAppsHosts(data: AppsHostSnapshot): void {
   store.entries.clear();
   const cutoff = Date.now() - TTL_MS;
-  for (const [token, e] of data ?? []) if (e.touchedAt > cutoff) store.entries.set(token, e);
+  // 3.11.4: an entry stored before keys were hashed is a raw token: dropped.
+  for (const [key, e] of data ?? []) if (e.touchedAt > cutoff && /^t1:[0-9a-f]{32}$/.test(key) && store.entries.size < MAX_ENTRIES) store.entries.set(key, e);
 }

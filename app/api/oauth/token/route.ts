@@ -10,7 +10,7 @@ import { NextRequest } from "next/server";
 import { requestInfo } from "@/lib/management/auth";
 import { readTextCapped } from "@/lib/http-limits";
 import { oauthEnabled } from "@/lib/oauth/config";
-import { ClientError, authenticateClient, getOAuthClient } from "@/lib/oauth/clients";
+import { ClientError, authenticateClient, getOAuthClient, noteClientUsed } from "@/lib/oauth/clients";
 import { OAuthError, redeemCode, refresh } from "@/lib/oauth/grants";
 import { JWT_BEARER_GRANT, redeemAssertion } from "@/lib/oauth/id-jag";
 import {
@@ -69,6 +69,8 @@ export async function POST(req: NextRequest) {
   try {
     if (assertion !== null) await verifyClientAssertion(client, assertion);
     else if (!authenticateClient(client, creds.secret)) return oauthError("invalid_client", "Client authentication failed.", 401);
+    // 3.11.4: a registered client in use is kept; an unused one expires.
+    await noteClientUsed(client);
     const grant = form.get("grant_type");
     // 3.11.0: a service client gets service tokens, and nothing else.
     if (client.kind === "service" && grant !== CLIENT_CREDENTIALS_GRANT) {

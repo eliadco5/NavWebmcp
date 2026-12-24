@@ -153,7 +153,7 @@ export function registerEvents(server: McpServer): void {
     if (!notify) throw new ProtocolError(EVENTS_ERRORS.Unsupported, "This transport can't stream.", { feature: "deliveryMode", value: "push" });
     let release: () => void;
     try {
-      release = acquireStreamSlot(viewer.clientId);
+      release = acquireStreamSlot(viewer.clientId, viewer.userId);
     } catch (err) {
       return asProtocolError(err);
     }

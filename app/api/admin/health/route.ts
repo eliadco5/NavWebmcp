@@ -5,6 +5,8 @@ import { otlpEnabled } from "@/lib/telemetry/otlp";
 import { getRedis, isRedisDown } from "@/lib/shared-state/redis";
 import { requireAdmin, isResponse } from "@/lib/management/guard";
 import { deploymentPosture, deploymentWarnings } from "@/lib/deployment";
+import { ALL_DESCRIPTORS } from "@/lib/shared-state/registry";
+import { jsonSize } from "@navwebmcp/server";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +37,8 @@ export async function GET(req: NextRequest) {
         sinks: AUDIT_SINKS.map((s) => ({ name: s.name, enabled: s.enabled() })),
       },
       deployment: posture,
+      // 3.11.4: how large each shared-state section is (every request loads them).
+      sharedState: Object.fromEntries(ALL_DESCRIPTORS.map((d) => [d.key, { bytes: jsonSize(d.snapshot()) }])),
       telemetry: { otlpTraces: otlpEnabled("traces"), otlpMetrics: otlpEnabled("metrics") },
       warnings,
     },

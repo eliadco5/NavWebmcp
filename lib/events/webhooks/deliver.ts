@@ -116,6 +116,12 @@ export async function drainSubscription(id: string, now = Date.now()): Promise<D
       rec.gapPending = true;
       if (posMs(rec.scanPos) < floor) rec.scanPos = `${floor}-0`;
     }
+    // 3.11.4: entries after scanPos removed by the count limit are a gap too.
+    const trimmed = (await eventLog().trimmedUpTo?.(rec.name)) ?? "0-0";
+    if (comparePos(rec.scanPos, trimmed) < 0) {
+      rec.gapPending = true;
+      rec.scanPos = trimmed;
+    }
     // Where the watermark starts: nothing before here is owed to this subscription.
     if (rec.ackPos === undefined) rec.ackPos = rec.scanPos;
     const batch = await eventLog().read(rec.name, rec.scanPos, rec.scanT < floor ? floor : 0, SCAN_BATCH);

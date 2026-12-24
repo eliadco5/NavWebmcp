@@ -5,6 +5,8 @@
 // REDIS_URL unset for a clean store) and Playwright's Chromium. Prints results,
 // never tokens; screenshots go to $APPS_SHOTS when it's set.
 import path from "node:path";
+// 3.11.4: bookable dates run from today on (no past slots).
+const inDays = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
 import { chromium } from "playwright";
 import { createServer } from "vite";
 
@@ -58,7 +60,7 @@ const noErrors = (errors) => check("no page errors", errors.length === 0, errors
 try {
   section("availability (searchAvailability)");
   {
-    const { page, frame, status, errors, events } = await open(alice, "searchAvailability", { date: "2026-12-18", partySize: 2 }, { shot: "availability" });
+    const { page, frame, status, errors, events } = await open(alice, "searchAvailability", { date: inDays(3), partySize: 2 }, { shot: "availability" });
     check("the view initialised and got the result (2026-07-28 client)", status === "ready", status);
     const tools = await page.evaluate(() => window.__tools);
     check("tools/list: book is app-only; show_dashboard and review_action listed", tools.find((t) => t.name === "book")?.ui?.visibility?.[0] === "app" && tools.some((t) => t.name === "show_dashboard") && tools.some((t) => t.name === "review_action"));
@@ -85,7 +87,7 @@ try {
     await page.close();
   }
   {
-    const { status, errors, page } = await open(alice, "searchAvailability", { date: "2026-12-19", partySize: 4 }, { era: "legacy" });
+    const { status, errors, page } = await open(alice, "searchAvailability", { date: inDays(4), partySize: 4 }, { era: "legacy" });
     check("2025 initialize client: the view is listed and renders", status === "ready", status);
     noErrors(errors);
     await page.close();
@@ -111,7 +113,7 @@ try {
   section("confirm (review_action)");
   {
     // A reservation to cancel, booked through the server first.
-    const setup = await open(alice, "searchAvailability", { date: "2026-12-21", partySize: 2 });
+    const setup = await open(alice, "searchAvailability", { date: inDays(5), partySize: 2 });
     await setup.frame.getByRole("button", { name: "Book", exact: true }).first().click();
     await setup.frame.getByRole("button", { name: "Confirm booking" }).click();
     await setup.frame.getByRole("heading", { name: "Booked" }).waitFor({ timeout: 10000 });

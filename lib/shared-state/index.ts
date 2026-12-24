@@ -134,7 +134,13 @@ async function hydrate(): Promise<HydrationBaseline | null> {
     } catch (err) {
       console.warn(`[shared-state] restore failed for "${d.key}", using in-process state:`, err);
     }
-    snapshots.set(d.key, JSON.stringify(d.snapshot()));
+    // 3.11.4: a section that can't be serialised affects only itself: it is
+    // left out of this request's save instead of failing every request.
+    try {
+      snapshots.set(d.key, JSON.stringify(d.snapshot()));
+    } catch (err) {
+      console.error(`[shared-state] section "${d.key}" can't be serialised; it isn't saved:`, err);
+    }
   });
 
   return { descriptors: ALL_DESCRIPTORS, snapshots, versions, stored: new Map() };
@@ -159,7 +165,14 @@ async function flushOnce(baseline: HydrationBaseline, last: boolean): Promise<bo
   try {
     await flushFeed(redis);
     for (const d of baseline.descriptors) {
-      const next = JSON.stringify(d.snapshot());
+      // 3.11.4: one section that can't be serialised doesn't stop the others' save.
+      let next: string;
+      try {
+        next = JSON.stringify(d.snapshot());
+      } catch (err) {
+        console.error(`[shared-state] section "${d.key}" can't be serialised; it isn't saved:`, err);
+        continue;
+      }
       if (next === baseline.snapshots.get(d.key)) continue; // untouched since last flush
       await casSave(redis, baseline, d.key, next);
     }

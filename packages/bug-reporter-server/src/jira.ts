@@ -1,6 +1,9 @@
 import { CATEGORY_LABELS, type BugReport } from "@navwebmcp/bug-reporter/schema";
 import type { BugReportSink } from "./sinks.js";
 
+/** Each Jira request gives up after this long (a sink failure is then recorded). */
+const JIRA_TIMEOUT_MS = 10_000;
+
 // Jira Cloud REST v3: creates an issue, then attaches the report JSON, the
 // Playwright draft and every uploaded attachment.
 
@@ -108,6 +111,8 @@ export function jiraSink(config: JiraConfig | (() => JiraConfig | null) = () => 
       const res = await fetch(`${cfg.baseUrl}/rest/api/3/issue`, {
         method: "POST",
         headers: { Authorization: cfg.auth, "Content-Type": "application/json", Accept: "application/json" },
+        // A Jira that never answers mustn't hold the finalize (or anything) open.
+        signal: AbortSignal.timeout(JIRA_TIMEOUT_MS),
         body: JSON.stringify({
           fields: {
             project: { key: cfg.project },
@@ -133,6 +138,7 @@ export function jiraSink(config: JiraConfig | (() => JiraConfig | null) = () => 
       const att = await fetch(`${cfg.baseUrl}/rest/api/3/issue/${key}/attachments`, {
         method: "POST",
         headers: { Authorization: cfg.auth, "X-Atlassian-Token": "no-check" },
+        signal: AbortSignal.timeout(JIRA_TIMEOUT_MS),
         body: form,
       });
       // The issue exists either way; a failed attachment shouldn't hide its key.

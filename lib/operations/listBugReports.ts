@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
 import { ok } from "@navwebmcp/server";
-import { bugReports } from "@/lib/bugreports";
+import { listStoredBugReports } from "@/lib/bugreports";
 import { BugCategory, BugStatus } from "@navwebmcp/bug-reporter/schema";
 
 export const listBugReports = defineOperation({
@@ -34,7 +34,7 @@ export const listBugReports = defineOperation({
   },
   untrustedOutput: true,
   async handler({ status }, _ctx) {
-    const reports = bugReports()
+    const reports = (await listStoredBugReports())
       .filter((r) => !status || r.status === status)
       .map((r) => ({
         id: r.id,

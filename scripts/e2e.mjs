@@ -766,7 +766,7 @@ console.log("3.1.0: MCP Apps (io.modelcontextprotocol/ui)");
   // A new Apps connection: on the 2025 handshake the token's Apps answer comes from
   // its latest initialize, and plainClient's (without the extension) replaced it.
   const host2 = await appsClient(alice.token);
-  const slots = (await host2.callTool({ name: "searchAvailability", arguments: { date: "2026-12-22", partySize: 2 } })).structuredContent.slots;
+  const slots = (await host2.callTool({ name: "searchAvailability", arguments: { date: new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10), partySize: 2 } })).structuredContent.slots;
   const slot = slots.find((s) => s.available);
   const booked = (await host2.callTool({ name: "book", arguments: { date: slot.date, time: slot.time, partySize: 2, name: "E2E review", offersShown: true } })).structuredContent.reservation;
   const review = await host2.callTool({ name: "review_action", arguments: { name: "cancelReservation", args: { reservationId: booked.id } } });

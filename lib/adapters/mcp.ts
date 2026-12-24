@@ -4,7 +4,8 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { registerMcpTools as registerPackageTools } from "@navwebmcp/server/mcp";
 // Fills the registry (lib/operations/index.ts runs registerOperations).
 import "@/lib/operations/server";
-import { flushCurrentSharedState } from "@/lib/shared-state";
+import { flushCurrentSharedState, withSharedState } from "@/lib/shared-state";
+import { isStateLockHeld } from "@/lib/shared-state/mutex";
 import { noteAgentSoftware } from "@/lib/management/sessions";
 // Installs the UI relay the ui_* ops reach through the ui-relay port.
 import "@/lib/ui-relay/store";
@@ -34,6 +35,13 @@ export function registerMcpTools(server: McpServer): void {
     // The transport can answer before the tool call finishes; flush at the
     // moment the call is actually done (see withSharedState in the route).
     afterCall: flushCurrentSharedState,
+    // 3.11.4: the route's lock ends when it returns its Response, which can be
+    // before the tool runs. So a call that isn't already inside a held lock
+    // takes it again, with its own reload and save: no other request on this
+    // instance can replace the stores between its reads, its writes and their
+    // save. A ui_* call waits on a browser tab and touches no shared store, so
+    // it runs without the lock (a wait under it would stall the instance).
+    runCall: (name, run) => (name.startsWith("ui_") || isStateLockHeld() ? run() : withSharedState(run)()),
     onClient: noteAgentSoftware,
   });
 }

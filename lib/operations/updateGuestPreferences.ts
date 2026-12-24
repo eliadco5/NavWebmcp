@@ -1,8 +1,8 @@
 import { stamp } from "@/lib/provenance";
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
-import { ok } from "@navwebmcp/server";
-import { crmPreferences, type GuestPreferences } from "@/lib/seed";
+import { fail, ok } from "@navwebmcp/server";
+import { crmGuests, crmPreferences, type GuestPreferences } from "@/lib/seed";
 import { Id, ShortText, LongText, PreferencesSchema } from "./schemas";
 
 const preferencesMap = crmPreferences();
@@ -23,6 +23,9 @@ export const updateGuestPreferences = defineOperation({
   },
   outputSchema: { preferences: PreferencesSchema },
   async handler({ guestId, dietaryRestrictions, seatingPreference, specialNotes }, ctx) {
+    // 3.11.4: only for a guest that exists, so there are never more preference
+    // records than guests.
+    if (!crmGuests().has(guestId)) return fail("NOT_FOUND", `Guest ${guestId} not found`);
     const existing: GuestPreferences = preferencesMap.get(guestId) ?? {
       guestId,
       dietaryRestrictions: [],

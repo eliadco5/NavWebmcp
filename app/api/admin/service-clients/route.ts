@@ -1,4 +1,5 @@
 import { readJsonOrEmpty } from "@/lib/http-limits";
+import { getRedis } from "@/lib/shared-state/redis";
 import { NextRequest } from "next/server";
 import { auditAdmin } from "@/lib/audit";
 import { requireAdmin, isResponse } from "@/lib/management/guard";
@@ -46,6 +47,10 @@ const tokenEndpoint = () => `${issuer()}${ENDPOINTS.token}`;
 export async function GET(req: NextRequest) {
   const admin = await requireAdmin(req, "admin.service_clients_listed");
   if (isResponse(admin)) return admin;
+  // 3.11.4: a store that can't be read is an error, not a partial list.
+  if (process.env.REDIS_URL && !(await getRedis().catch(() => null))) {
+    return Response.json({ success: false, error: { code: "UNAVAILABLE", message: "The client store can't be read right now; retry shortly.", retryable: true } }, { status: 503 });
+  }
   const all = await listRecords<OAuthClient>("oauthClients");
   return Response.json({ success: true, data: { tokenEndpoint: tokenEndpoint(), clients: all.filter((c) => c.kind === "service").map(publicServiceClient) } });
 }
