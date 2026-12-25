@@ -13,6 +13,8 @@ import { auditAuth } from "./index";
 const WINDOW_S = 60;
 const PER_SOURCE = 5;
 const TOTAL = 300;
+/** Other sources' summaries one allowed request may write besides its own. */
+const MAX_OTHER_SUMMARIES = 3;
 
 declare global {
   // eslint-disable-next-line no-var
@@ -47,9 +49,18 @@ export async function auditBounded(source: string, action: string, event: () => 
     ]);
     if (mine.allowed && all.allowed) {
       await writeSummary(source);
-      // Others' counts too, once older than a window, so none waits forever.
+      // Others' counts too, once older than a window, so none waits forever: a few
+      // per request, each one counted against the same total budget, so a flood
+      // from many sources can't turn one request into thousands of writes.
       const cutoff = Date.now() - WINDOW_S * 1000;
-      for (const [k, v] of [...suppressed()]) if (Date.parse(v.since) < cutoff) await writeSummary(k);
+      let others = 0;
+      for (const [k, v] of [...suppressed()]) {
+        if (others >= MAX_OTHER_SUMMARIES) break;
+        if (Date.parse(v.since) >= cutoff) continue;
+        if (!(await consumeRateLimit("audit-src:*", TOTAL, WINDOW_S)).allowed) break;
+        await writeSummary(k);
+        others++;
+      }
       await event();
       return;
     }

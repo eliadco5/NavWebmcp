@@ -7,6 +7,9 @@ import crypto from "node:crypto";
 import { backend, VERIFIED_MS, type SubscriptionKey, type WebhookFailure } from "./store";
 import { newWebhookId, postSigned } from "./sign";
 
+/** postSigned's timeout (5 s) + time to record the result. */
+const VERIFY_LEASE_MS = 10_000;
+
 export type VerifyResult = { verified: true } | { verified: false; reason: WebhookFailure };
 
 function sameString(a: string, b: string): boolean {
@@ -19,7 +22,8 @@ export async function verifyEndpoint(target: SubscriptionKey & { secret: string 
   if (await b.verified(target.principal, target.url)) return { verified: true };
   // At most one verification in flight per (principal, url), a little rate limit too.
   const leaseKey = `verify:${crypto.createHash("sha256").update(`${target.principal}\n${target.url}`).digest("hex").slice(0, 24)}`;
-  const lease = await b.lease(leaseKey, 3000);
+  // Outlasts the POST (postSigned's 5 s timeout) plus the cleanup after it.
+  const lease = await b.lease(leaseKey, VERIFY_LEASE_MS);
   if (!lease) return { verified: false, reason: "challenge_failed" };
   try {
     const challenge = crypto.randomBytes(24).toString("base64url");

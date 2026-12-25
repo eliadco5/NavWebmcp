@@ -121,9 +121,15 @@ export async function addAttachment(
   if (problem) return fail(problem.startsWith("Unsupported") ? 415 : 413, "INVALID_ATTACHMENT", problem);
 
   await deps.attachments.put(reportId, kind.data, { mime: cleanMime, data });
-  report.attachments = [...report.attachments.filter((a) => a.kind !== kind.data), { kind: kind.data, mime: cleanMime, bytes: data.length }];
-  await deps.store.update(report);
-  return { ok: true, bytes: data.length };
+  const record = async (): Promise<AttachOutcome> => {
+    // Re-read under the lock: parallel uploads each add their own entry to the latest list.
+    const current = (await deps.store.get(reportId)) ?? report;
+    if (current.finalized) return fail(409, "FINALIZED", "Report is already finalized.");
+    current.attachments = [...current.attachments.filter((a) => a.kind !== kind.data), { kind: kind.data, mime: cleanMime, bytes: data.length }];
+    await deps.store.update(current);
+    return { ok: true, bytes: data.length };
+  };
+  return deps.store.withLock ? deps.store.withLock(reportId, record) : record();
 }
 
 export type FinalizeOutcome = { ok: true; report: BugReport } | Fail;

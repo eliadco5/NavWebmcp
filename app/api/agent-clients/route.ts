@@ -1,6 +1,6 @@
 import { StoreUnavailable, unavailableResponse } from "@/lib/management/records";
 import { readJsonOrEmpty } from "@/lib/http-limits";
-import { clientQuotaRefusal } from "@/lib/management/client-quota";
+import { clientQuotaRefusal, recordClientWithinQuota } from "@/lib/management/client-quota";
 import { cookieWriteRefusal } from "@/lib/http-origin";
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
@@ -70,7 +70,8 @@ export async function POST(req: NextRequest) {
   const clientId = newClientId();
   const agentToken = issueToken(user, { clientId, sid, scope, expiresInS: expiresIn });
   const expiresAt = new Date(claimsForToken(agentToken)!.exp).toISOString();
-  await recordClient({
+  // The live-client cap again, inside the person's lock, around the creation.
+  const raced = await recordClientWithinQuota(user.id, () => recordClient({
     clientId,
     userId: user.id,
     role: user.role,
@@ -80,7 +81,8 @@ export async function POST(req: NextRequest) {
     createdAt: new Date().toISOString(),
     ...(scope && { scope }),
     expiresAt,
-  });
+  }));
+  if (raced) return Response.json({ success: false, error: { code: "RATE_LIMITED", message: raced, retryable: true } }, { status: 429, headers: { "Retry-After": "60" } });
   await auditAuth({
     action: "auth.agent_client_created",
     outcome: "success",

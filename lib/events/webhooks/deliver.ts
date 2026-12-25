@@ -33,6 +33,9 @@ const LEASE_MS = 30_000;
 /** Bounds per drain, so one request's background work stays small. */
 const SCAN_BATCH = 200;
 const MAX_POSTS_PER_DRAIN = 25;
+/** Longest one POST can take (sign.ts's default timeout), so no POST starts
+ *  unless it can finish before a drain's deadline. */
+const POST_TIMEOUT_MS = 5_000;
 /** More waiting than this and the oldest are dropped, with a gap envelope. */
 const MAX_PENDING = 500;
 
@@ -83,7 +86,7 @@ export interface DrainResult {
 }
 
 /** One pass over one subscription. Safe to call from any instance at any time. */
-export async function drainSubscription(id: string, now = Date.now()): Promise<DrainResult | null> {
+export async function drainSubscription(id: string, now = Date.now(), deadline = Infinity): Promise<DrainResult | null> {
   const b = await backend();
   const lease = await b.lease(`sub:${id}`, LEASE_MS);
   if (!lease) return null;
@@ -142,7 +145,7 @@ export async function drainSubscription(id: string, now = Date.now()): Promise<D
 
     const secrets = secretsOf(rec, now);
     // 2. A gap the client doesn't know about yet.
-    if (rec.gapPending) {
+    if (rec.gapPending && Date.now() + POST_TIMEOUT_MS <= deadline) {
       const out = await postSigned({ url: rec.url, secrets, webhookId: newWebhookId("gap"), subscriptionId: rec.id, body: JSON.stringify({ type: "gap", cursor: await watermarkCursor(rec) }) });
       if (out.ok) rec.gapPending = false;
     }
@@ -152,6 +155,8 @@ export async function drainSubscription(id: string, now = Date.now()): Promise<D
     for (const p of rec.pending) {
       if (p.done || p.nextAt > now) continue;
       if (posts >= MAX_POSTS_PER_DRAIN) break;
+      // Out of time: leave the rest due, so the next drain takes them.
+      if (Date.now() + POST_TIMEOUT_MS > deadline) break;
       posts++;
       const body = JSON.stringify({ ...p.event, cursor: await watermarkCursor(rec) });
       const out = body.length > MAX_BODY_BYTES
@@ -203,13 +208,16 @@ export async function drainForTypes(names: string[], now = Date.now()): Promise<
 }
 
 /** Subscriptions whose next attempt is due, earliest first, at most `limit`. */
-export async function drainDue(limit = 5, now = Date.now()): Promise<number> {
+export async function drainDue(limit = 5, now = Date.now(), deadline = Infinity): Promise<number> {
   const b = await backend();
   const ids = await b.due(now, limit);
+  let n = 0;
   for (const id of ids) {
-    await drainSubscription(id, now).catch((err) => console.warn("[webhooks] drain failed:", (err as Error)?.message ?? err));
+    if (Date.now() + POST_TIMEOUT_MS > deadline) break;
+    n++;
+    await drainSubscription(id, now, deadline).catch((err) => console.warn("[webhooks] drain failed:", (err as Error)?.message ?? err));
   }
-  return ids.length;
+  return n;
 }
 
 /** Positions compare as the log does. Exported for tests. */

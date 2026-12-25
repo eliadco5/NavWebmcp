@@ -26,6 +26,9 @@ interface CaptureState {
   lastData: Map<string, unknown>;
   /** Total network entries ever pushed — a cursor that survives ring-buffer trimming. */
   networkTotal: number;
+  /** Bumped by resetCapture: a request that started in an earlier generation
+   *  (before a sign-out) must not record its response into the next one. */
+  generation: number;
   installed: boolean;
   ignore: readonly RegExp[];
   operationUrl: RegExp | null;
@@ -33,7 +36,7 @@ interface CaptureState {
 
 function state(): CaptureState {
   const g = globalThis as unknown as { __bugCapture?: CaptureState };
-  return (g.__bugCapture ??= { console: [], network: [], lastData: new Map(), networkTotal: 0, installed: false, ignore: DEFAULT_IGNORED_URLS, operationUrl: DEFAULT_OPERATION_URL });
+  return (g.__bugCapture ??= { console: [], network: [], lastData: new Map(), networkTotal: 0, generation: 0, installed: false, ignore: DEFAULT_IGNORED_URLS, operationUrl: DEFAULT_OPERATION_URL });
 }
 
 function push<T>(arr: T[], item: T, max: number) {
@@ -165,10 +168,12 @@ export function installCapture(opts: CaptureOptions = {}): void {
     const reqBody = typeof init?.body === "string" ? clip(redactJson(init.body), MAX_BODY_CHARS) : undefined;
     const started = performance.now();
     const ts = new Date().toISOString();
+    const generation = s.generation;
     try {
       const res = await originalFetch(input, init);
       // Read a clone so the caller still gets an unconsumed body.
       res.clone().text().then((text) => {
+        if (s.generation !== generation) return;
         const op = parseOp(url, method, init?.body as string | undefined, text);
         if (op?.success) {
           try { s.lastData.set(op.name, (JSON.parse(text) as { data?: unknown }).data); } catch { /* non-JSON */ }
@@ -182,6 +187,7 @@ export function installCapture(opts: CaptureOptions = {}): void {
       }).catch(() => {});
       return res;
     } catch (err) {
+      if (s.generation !== generation) throw err;
       pushNetwork({
         method, url, status: null, durationMs: Math.round(performance.now() - started), ts,
         ...(reqBody !== undefined ? { requestBody: reqBody } : {}),
@@ -240,4 +246,5 @@ export function resetCapture(): void {
   s.network.length = 0;
   s.networkTotal = 0;
   s.lastData.clear();
+  s.generation++;
 }

@@ -26,6 +26,12 @@ function timed<T>(p: Promise<T>): Promise<T> {
     .finally(() => clearTimeout(t));
 }
 
+const INCR_SCRIPT = `
+local c = redis.call('INCR', KEYS[1])
+if c == 1 or redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+return c
+`;
+
 export interface RateLimitResult {
   allowed: boolean;
   /** How many hits this window has counted, this one included. */
@@ -42,8 +48,10 @@ export async function consumeRateLimit(key: string, max: number, windowS: number
   const r = await getRedis().catch(() => null);
   if (r) {
     try {
-      const count = await timed(r.incr(full));
-      if (count === 1) await timed(r.pExpire(full, windowS * 1000 + 1000)).catch(() => undefined);
+      // INCR and expiry in one script: a key can't outlive its window because
+      // a PEXPIRE failed or the process stopped between the two. A key with no
+      // expiry (an earlier version's) gets one on its next hit.
+      const count = Number(await timed(r.eval(INCR_SCRIPT, { keys: [full], arguments: [String(windowS * 1000 + 1000)] })));
       return { allowed: count <= max, count, retryAfterMs };
     } catch (err) {
       console.warn("[rate-limit] redis failed, counting on this instance:", (err as Error)?.message ?? err);

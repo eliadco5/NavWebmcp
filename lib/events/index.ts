@@ -80,18 +80,12 @@ async function appendToLog(event: StoredEvent): Promise<void> {
         // 3.11.4: the count limit, trimmed exactly, remembering the newest
         // position it removed, so a cursor before it is told it may have missed
         // events (a count trim used to go unreported).
-        const over = (await timed(r.xLen(key))) - eventsMaxPerType();
-        if (over > 0) {
-          const dropped = await timed(r.xRange(key, "-", "+", { COUNT: over }));
-          const last = dropped[dropped.length - 1]?.id;
-          if (last) {
-            const [ms, seq] = last.split("-");
-            await timed(r.multi()
-              .xTrim(key, "MINID", `${ms}-${Number(seq) + 1}`)
-              .set(trimmedKey(event.name), last, { PX: eventsRetentionMs() })
-              .exec());
-          }
-        }
+        // One atomic script: the count trim and the watermark, which only moves
+        // forward, so a slow writer can't set it back past a newer trim.
+        await timed(r.eval(TRIM_SCRIPT, {
+          keys: [key, trimmedKey(event.name)],
+          arguments: [String(eventsMaxPerType()), String(eventsRetentionMs())],
+        }));
         return;
       } catch (err) {
         warn("append", err);
@@ -102,6 +96,24 @@ async function appendToLog(event: StoredEvent): Promise<void> {
 }
 
 const trimmedKey = (name: string) => `${streamKey(name)}:trimmed`;
+
+// KEYS: stream, trimmed marker. ARGV: max entries, marker TTL (ms).
+const TRIM_SCRIPT = `
+local over = redis.call('XLEN', KEYS[1]) - tonumber(ARGV[1])
+if over <= 0 then return 0 end
+local dropped = redis.call('XRANGE', KEYS[1], '-', '+', 'COUNT', over)
+local last = dropped[#dropped][1]
+local ms, seq = string.match(last, '^(%d+)-(%d+)$')
+redis.call('XTRIM', KEYS[1], 'MINID', ms .. '-' .. string.format('%d', tonumber(seq) + 1))
+local cur = redis.call('GET', KEYS[2])
+local advance = true
+if cur then
+  local cms, cseq = string.match(cur, '^(%d+)-(%d+)$')
+  if cms and (tonumber(cms) > tonumber(ms) or (tonumber(cms) == tonumber(ms) and tonumber(cseq) >= tonumber(seq))) then advance = false end
+end
+if advance then redis.call('SET', KEYS[2], last, 'PX', ARGV[2]) end
+return over
+`;
 
 const readers: Pick<EventLog, "head" | "read" | "trimmedUpTo"> = {
   async trimmedUpTo(name) {

@@ -8,6 +8,11 @@ export const SECRET_KEYS: ReadonlySet<string> = new Set([
   "secret", "webhookSecret", "clientSecret", "authorization", "cookie", "confirmationToken",
 ]);
 
+// Header and field names vary in case (`Authorization`, `Cookie`, `Set-Cookie`).
+const SECRET_KEYS_LOWER: ReadonlySet<string> = new Set([...SECRET_KEYS].map((k) => k.toLowerCase()));
+/** Whether `key` names a secret, whatever its case. */
+export const isSecretKey = (key: string): boolean => SECRET_KEYS_LOWER.has(key.toLowerCase());
+
 /** Text shaped like a credential: a bearer header, a JWT, a webhook secret.
  *  An app adds its own token formats with setSecretPatterns (browser) or the
  *  server's `secretPatterns` option. */
@@ -46,9 +51,11 @@ export function scrubSecretText(s: string, extra: readonly RegExp[] = []): strin
 /** `v` with secret keys redacted and credential-shaped text scrubbed, at any depth. */
 export function scrubSecretValue<T>(v: T, extra: readonly RegExp[] = [], depth = 0): T {
   if (typeof v === "string") return scrubSecretText(v, extra) as T;
-  if (v === null || typeof v !== "object" || depth > 40) return v;
+  if (v === null || typeof v !== "object") return v;
+  // Too deep to walk: drop the subtree rather than return it unscrubbed.
+  if (depth > 40) return REDACTED as unknown as T;
   if (Array.isArray(v)) return v.map((x) => scrubSecretValue(x, extra, depth + 1)) as T;
   return Object.fromEntries(
-    Object.entries(v as Record<string, unknown>).map(([k, val]) => [k, SECRET_KEYS.has(k) ? REDACTED : scrubSecretValue(val, extra, depth + 1)]),
+    Object.entries(v as Record<string, unknown>).map(([k, val]) => [k, isSecretKey(k) ? REDACTED : scrubSecretValue(val, extra, depth + 1)]),
   ) as T;
 }

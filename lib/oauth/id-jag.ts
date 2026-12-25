@@ -27,7 +27,7 @@
 // - Each (client, person) pair is one agent client of kind "oauth", listed and
 //   revocable on the Agent tab; the ID-JAG's scope narrows the token.
 import { createRemoteJWKSet, customFetch, decodeProtectedHeader, errors as joseErrors, jwtVerify, type JWTPayload } from "jose";
-import { clientQuotaRefusal } from "@/lib/management/client-quota";
+import { clientQuotaRefusal, recordClientWithinQuota } from "@/lib/management/client-quota";
 import { MCP_RESOURCE, issueToken, newClientId } from "@/lib/auth-tokens";
 import type { User } from "@/lib/auth";
 import { auditAuth } from "@/lib/audit";
@@ -271,7 +271,7 @@ async function agentClientFor(client: OAuthClient, user: User, scope: TokenScope
   const quota = await clientQuotaRefusal(user.id);
   if (quota) throw new OAuthError("access_denied", quota);
   const agentClientId = capped ? `${ACCESS_CAP_PREFIX}${newClientId().slice(2)}` : newClientId();
-  await recordClient({
+  const raced = await recordClientWithinQuota(user.id, () => recordClient({
     clientId: agentClientId,
     userId: user.id,
     role: user.role,
@@ -281,7 +281,8 @@ async function agentClientFor(client: OAuthClient, user: User, scope: TokenScope
     grant: "id-jag",
     createdAt: new Date().toISOString(),
     ...(scope && { scope }),
-  });
+  }));
+  if (raced) throw new OAuthError("access_denied", raced);
   await putRecord("emaClients", key, { agentClientId, ...(scope && { scope }) });
   return agentClientId;
 }

@@ -4,6 +4,7 @@ import { markOnce, releaseOnce } from "@/lib/one-use";
 import { installPaymentClaims } from "./claim";
 
 installPaymentClaims({
-  claim: (id, ttlMs) => markOnce("payBill", id, ttlMs),
+  // Strict: with REDIS_URL set, no confirmed shared SET NX means no payment.
+  claim: (id, ttlMs) => markOnce("payBill", id, ttlMs, Date.now(), { strict: true }),
   release: (id) => releaseOnce("payBill", id),
 });

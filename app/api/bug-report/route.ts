@@ -23,19 +23,24 @@ export async function POST(req: NextRequest) {
   const refused = cookieWriteRefusal(req);
   if (refused) return refused;
   const { user } = await authenticateSession(await cookies());
+  let request = req;
   if (user) {
     const limit = await submitRefusal(user.id, "submit");
     if (limit) return limit;
     // Depth and size of the data, before it is stored (a deeply nested value
     // could not be serialised again on the way out).
-    const raw = await readTextCapped(req.clone(), MAX_BODY_BYTES);
+    // Read the original once (a clone's tee can't be cancelled until the other
+    // branch is read, so an oversized chunked body would hang) and hand the
+    // handler a request holding the text.
+    const raw = await readTextCapped(req, MAX_BODY_BYTES);
     if (raw instanceof Response) return raw;
+    request = new NextRequest(req.url, { method: req.method, headers: req.headers, body: raw });
     let parsed: unknown;
     try { parsed = JSON.parse(raw); } catch { parsed = undefined; }
     const shape = parsed === undefined ? null : reportShapeRefusal(parsed);
     if (shape) return shape;
   }
-  return bugReportHandler.submit(req);
+  return bugReportHandler.submit(request);
 }
 
 /** Legacy alias for GET /api/bug-report/<id>/attachments/screenshot — admin only. */

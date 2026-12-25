@@ -10,6 +10,11 @@ export interface ReportStore {
   get(id: string): Promise<BugReport | undefined> | BugReport | undefined;
   /** Saves changes to a stored report: its attachments, sinks and finalized flag. */
   update(report: BugReport): Promise<void> | void;
+  /** Optional: run `fn` with exclusive access to report `id` (across instances,
+   *  if the store is shared), so a read-modify-write of the report (parallel
+   *  attachment uploads) can't lose another's change. Hold it only for the
+   *  get/update, never while reading a request body. */
+  withLock?<T>(id: string, fn: () => Promise<T>): Promise<T>;
 }
 
 /** The in-memory store: synchronous, plus list(). */

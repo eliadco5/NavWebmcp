@@ -50,16 +50,33 @@ function isReporterUi(el: Element | null): boolean {
   return Boolean(el?.closest("[data-bug-reporter-ui]"));
 }
 
+/** Text of `el` with every secret-marked element inside it (or `el` itself, or
+ *  an ancestor of it) replaced by [redacted], before anything is truncated. */
+function maskedText(el: Element, raw: (e: Element) => string): string {
+  if (el.closest(`[${SECRET_ATTR}]`)) return REDACTED;
+  if (!el.querySelector(`[${SECRET_ATTR}]`)) return raw(el);
+  const copy = el.cloneNode(true) as Element;
+  for (const s of Array.from(copy.querySelectorAll(`[${SECRET_ATTR}]`))) s.textContent = REDACTED;
+  return raw(copy);
+}
+
 function labelOf(el: Element): string | undefined {
   if (!(el instanceof HTMLElement)) return undefined;
+  const secret = Boolean(el.closest(`[${SECRET_ATTR}]`));
+  const fromLabel = (lab: Element): string | undefined => {
+    const t = maskedText(lab, (e) => e.textContent ?? "").trim();
+    return t ? scrubSecretText(t).slice(0, 300) : undefined;
+  };
   if (el.id) {
     const lab = el.ownerDocument.querySelector(`label[for="${cssEscape(el.id)}"]`);
-    if (lab?.textContent?.trim()) return lab.textContent.trim().slice(0, 300);
+    const t = lab && fromLabel(lab);
+    if (t) return t;
   }
   const wrap = el.closest("label");
-  if (wrap?.textContent?.trim()) return wrap.textContent.trim().slice(0, 300);
+  const t = wrap && fromLabel(wrap);
+  if (t) return t;
   const aria = el.getAttribute("aria-label") ?? el.getAttribute("placeholder");
-  return aria ? aria.slice(0, 300) : undefined;
+  return aria ? (secret ? REDACTED : scrubSecretText(aria)).slice(0, 300) : undefined;
 }
 
 /** The element a click "means": the nearest button/link/tab/input, else the element itself. */
@@ -67,7 +84,8 @@ function actionable(el: Element): Element {
   return el.closest("button, a, [role=button], [role=tab], input, select, textarea, label, summary") ?? el;
 }
 
-const textOf = (el: Element) => (((el as HTMLElement).innerText ?? el.textContent ?? "")).replace(/\s+/g, " ").trim();
+const textOf = (el: Element) =>
+  maskedText(el, (e) => (e as HTMLElement).innerText ?? e.textContent ?? "").replace(/\s+/g, " ").trim();
 
 /** Index of `el` among elements the repro's locator would also match
  *  (same label, or same role + name) — only when there's more than one, so
@@ -97,7 +115,7 @@ function targetOf(el: Element): NonNullable<ScenarioStep["target"]> {
     selector: clip(selectorFor(el), 1_900),
     tag: el.tagName.toLowerCase(),
     // 3.13.0: nothing from an element that shows a credential.
-    text: (el.closest(`[${SECRET_ATTR}]`) ? REDACTED : scrubSecretText(text)).slice(0, 300),
+    text: scrubSecretText(text).slice(0, 300),
     ...(label ? { label } : {}),
     ...(el.getAttribute("role") ? { role: el.getAttribute("role")!.slice(0, 50) } : {}),
     ...(el instanceof HTMLInputElement ? { inputType: el.type } : {}),

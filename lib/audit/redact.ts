@@ -51,10 +51,23 @@ export function scrubCards<T>(v: T, depth = 0): T {
 
 /** Card numbers, emails and phone numbers masked in free text, whatever its key. */
 export function scrubText(s: string): string {
-  return s
-    .replace(PAN_RUN, (m) => (luhn(m.replace(/[ -]/g, "")) ? "[CARD]" : m))
-    .replace(EMAIL, "[EMAIL]")
-    .replace(PHONE, (m) => (m.replace(/\D/g, "").length >= 9 && !/^\d{4}-\d{2}-\d{2}/.test(m) ? "[PHONE]" : m));
+  return scrubPhones(
+    s
+      .replace(PAN_RUN, (m) => (luhn(m.replace(/[ -]/g, "")) ? "[CARD]" : m))
+      .replace(EMAIL, "[EMAIL]"),
+  );
+}
+
+/** A match that starts with an ISO date keeps only the date; the rest of it
+ *  (a phone number after the date) is scrubbed again on its own. */
+function maskPhone(m: string): string {
+  const date = /^\d{4}-\d{2}-\d{2}/.exec(m);
+  if (date) return date[0] + scrubPhones(m.slice(date[0].length));
+  return m.replace(/\D/g, "").length >= 9 ? "[PHONE]" : m;
+}
+
+function scrubPhones(s: string): string {
+  return s.replace(PHONE, maskPhone);
 }
 
 function walk(value: unknown, extra: Set<string>, depth: number): unknown {

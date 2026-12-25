@@ -14,7 +14,7 @@
 //   token of the chain. Revoking the agent client, or the session it came from,
 //   ends refresh too.
 import crypto from "node:crypto";
-import { clientQuotaRefusal } from "@/lib/management/client-quota";
+import { clientQuotaRefusal, recordClientWithinQuota } from "@/lib/management/client-quota";
 import { MCP_RESOURCE, claimsForToken, issueToken, newClientId, signTransient, verifyTransient } from "@/lib/auth-tokens";
 import { getUserById, type Role, type User } from "@/lib/auth";
 import { auditAuth } from "@/lib/audit";
@@ -268,7 +268,7 @@ export async function redeemCode(
   const quota = await clientQuotaRefusal(user.id);
   if (quota) throw new OAuthError("access_denied", quota);
   const agentClientId = newClientId();
-  await recordClient({
+  const raced = await recordClientWithinQuota(user.id, () => recordClient({
     clientId: agentClientId,
     userId: user.id,
     role: user.role,
@@ -278,7 +278,8 @@ export async function redeemCode(
     ...(body.s && { sid: body.s }),
     createdAt: new Date().toISOString(),
     ...(body.x && { scope: body.x }),
-  });
+  }));
+  if (raced) throw new OAuthError("access_denied", raced);
   await auditAuth({
     action: "auth.oauth_token_issued",
     outcome: "success",

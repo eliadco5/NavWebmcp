@@ -28,7 +28,8 @@ function memory(): BugReport[] {
 // must not pull in a Redis client.
 interface BugReportRedis {
   get(key: string): Promise<string | null>;
-  set(key: string, value: string, opts: { EX: number }): Promise<unknown>;
+  set(key: string, value: string, opts: { EX?: number; PX?: number; NX?: boolean }): Promise<unknown>;
+  eval(script: string, opts: { keys: string[]; arguments: string[] }): Promise<unknown>;
   mGet(keys: string[]): Promise<(string | null)[]>;
   lRange(key: string, from: number, to: number): Promise<string[]>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -108,6 +109,51 @@ export async function updateBugReport(report: BugReport): Promise<void> {
     await r.set(reportKey(report.id), JSON.stringify(report), { EX: TTL_S });
   } catch (err) {
     console.warn("[bugreports] write failed, kept in-process:", err);
+  }
+}
+
+// 3.13.1: a per-report lock for read-modify-write updates (parallel attachment
+// uploads each add their entry to the report). In-process queue first, then a
+// Redis SET NX lease across instances. Held only for the get/update, never while
+// a request body is read. If Redis is down it degrades to the in-process queue.
+const LOCK_TTL_MS = 10_000;
+const LOCK_WAIT_MS = 8_000;
+const UNLOCK = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`;
+declare global {
+  // eslint-disable-next-line no-var
+  var __bugReportLocks: Map<string, Promise<unknown>> | undefined;
+}
+
+export async function withBugReportLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const locks = (globalThis.__bugReportLocks ??= new Map());
+  const prev = locks.get(id) ?? Promise.resolve();
+  const run = prev.then(() => withRedisLease(id, fn), () => withRedisLease(id, fn));
+  const tail = run.then(() => undefined, () => undefined);
+  locks.set(id, tail);
+  void tail.then(() => { if (locks.get(id) === tail) locks.delete(id); });
+  return run;
+}
+
+async function withRedisLease<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const r = await redis();
+  if (!r) return fn();
+  const key = backend()!.key(`bugreport-lock:${id}`);
+  const owner = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  let held = false;
+  try {
+    for (let delay = 20; ; delay = Math.min(delay * 2, 250)) {
+      held = (await r.set(key, owner, { NX: true, PX: LOCK_TTL_MS })) === "OK";
+      if (held || Date.now() >= deadline) break;
+      await new Promise((res) => setTimeout(res, delay));
+    }
+  } catch (err) {
+    console.warn("[bugreports] lock unavailable, using in-process order:", err);
+  }
+  try {
+    return await fn();
+  } finally {
+    if (held) await r.eval(UNLOCK, { keys: [key], arguments: [owner] }).catch(() => undefined);
   }
 }
 
