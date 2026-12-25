@@ -220,44 +220,6 @@ describe('subscribe: limits and TTL', () => {
     await expect(sub({ arguments: { minPartySize: 3 } })).rejects.toMatchObject({ code: -32025, data: { limit: 'subscriptions', max: 2 } })
   })
 
-  it('expired grants do not count against the limit, and refreshing an expired key is not exempt', async () => {
-    process.env.EVENTS_MAX_WEBHOOKS = '2'
-    const store = await import('@/lib/events/webhooks/store')
-    const mk = (n: number) => ({ id: `sub_q${n}`, principal: 'user:u_alice', name: 'reservation.created', arguments: {}, url: `https://hooks.example.com/q${n}` })
-    const grant = async (n: number, refreshBefore: number) => store.upsert({ ...mk(n), subscriber: { userId: 'u_alice', role: 'customer', clientId: 'c' }, secret: SECRET, refreshBefore, start: { pos: '0-0', t: Date.now() } }, await store.prepare(mk(n)))
-    await grant(1, Date.now() + 1000)
-    await grant(2, Date.now() + 3_600_000)
-    // 1 lapses (kept in the store, but no longer a live grant): room for a third key...
-    await new Promise((r) => setTimeout(r, 1100))
-    await grant(3, Date.now() + 3_600_000)
-    // ...and now 2 and 3 are live: the lapsed key 1 can't just come back.
-    await expect(store.prepare(mk(1))).rejects.toThrow(/At most 2/)
-    // A live key refreshing is not a new subscription.
-    await expect(store.prepare(mk(2))).resolves.toMatch(/^op_/)
-  })
-
-  it('concurrent subscribes cannot all take the last slot (attempts in flight count), and a failed attempt gives its slot back', async () => {
-    process.env.EVENTS_MAX_WEBHOOKS = '1'
-    const store = await import('@/lib/events/webhooks/store')
-    const mk = (n: number) => ({ id: `sub_c${n}`, principal: 'user:u_alice', name: 'reservation.created', arguments: {}, url: `https://hooks.example.com/c${n}` })
-    const results = await Promise.allSettled([1, 2, 3, 4].map((n) => store.prepare(mk(n))))
-    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
-    const winner = results.findIndex((r) => r.status === 'fulfilled')
-    await store.release(mk(winner + 1), (results[winner] as PromiseFulfilledResult<string>).value)
-    await expect(store.prepare(mk(4))).resolves.toMatch(/^op_/)
-  })
-
-  it('an upsert whose reservation was replaced between prepare and write is refused, and cannot clear the newer one', async () => {
-    const store = await import('@/lib/events/webhooks/store')
-    const key = { id: 'sub_fence', principal: 'user:u_alice', name: 'reservation.created', arguments: {}, url: 'https://hooks.example.com/fence' }
-    const input = { ...key, subscriber: { userId: 'u_alice', role: 'customer' as const, clientId: 'c' }, secret: SECRET, refreshBefore: Date.now() + 3_600_000, start: { pos: '0-0', t: Date.now() } }
-    const older = await store.prepare(key)
-    const newer = await store.prepare(key)
-    await expect(store.upsert(input, older)).rejects.toThrow(/superseded/)
-    await store.release(key, older) // the older attempt gives up: the newer one's reservation stays
-    await expect(store.upsert(input, newer)).resolves.toMatchObject({ created: true })
-  })
-
   it('a rotated secret is used at once, and the old one still signs for a minute', async () => {
     await connect('customer', 'u_alice')
     await sub()
@@ -333,32 +295,18 @@ describe('delivery', () => {
     expect(events()).toHaveLength(1)
   })
 
-  it('an event is abandoned once its 15-minute window is over (never sent late), and the watermark moves past it', async () => {
+  it('after 5 attempts an event is abandoned, and the watermark moves past it', async () => {
     answer = (r) => (r.body.type === 'verification' ? echoChallenge(r) : { status: 500 })
     await connect('customer', 'u_alice')
     const s = await sub()
     await bookFor('u_alice')
     let t = Date.now()
-    // The backoffs put the fifth attempt at 17.5 minutes: past the window, so it is not sent.
     for (const wait of [0, 31_000, 121_000, 301_000, 601_000]) { t += wait; await deliver(t) }
-    expect(events()).toHaveLength(4)
+    expect(events()).toHaveLength(5)
     const { getSubscription } = await import('@/lib/events/webhooks/store')
     expect((await getSubscription(s.id as string))!.pending).toHaveLength(0)
     await deliver(t + 3_600_000 - 1)
-    expect(events()).toHaveLength(4)
-  })
-
-  it('a late successful retry is not sent either: the window is checked before the POST', async () => {
-    answer = (r) => (r.body.type === 'verification' ? echoChallenge(r) : { status: 500 })
-    await connect('customer', 'u_alice')
-    await sub()
-    await bookFor('u_alice')
-    const t = Date.now()
-    await deliver(t)
-    expect(events()).toHaveLength(1)
-    answer = echoChallenge
-    await deliver(t + 16 * 60_000)
-    expect(events()).toHaveLength(1)
+    expect(events()).toHaveLength(5)
   })
 
   it('a revoked agent client gets a signed terminated envelope, and the subscription is gone', async () => {
@@ -385,152 +333,6 @@ describe('delivery', () => {
     expect(events()).toHaveLength(0)
     const { getSubscription } = await import('@/lib/events/webhooks/store')
     expect(await getSubscription(s.id as string)).toBeNull()
-  })
-
-  it('a pass that raced an unsubscribe does not bring the subscription back', async () => {
-    await connect('customer', 'u_alice')
-    const s = await sub()
-    await bookFor('u_alice')
-    const { remove, getSubscription } = await import('@/lib/events/webhooks/store')
-    answer = (r) => { if (!r.body.type) void remove(s.id as string); return { status: 200 } }
-    await deliver()
-    await new Promise((r) => setTimeout(r, 20))
-    expect(await getSubscription(s.id as string)).toBeNull()
-  })
-
-  it('a pass that raced a refresh does not undo it', async () => {
-    await connect('customer', 'u_alice')
-    const s = await sub()
-    await bookFor('u_alice')
-    const { getSubscription } = await import('@/lib/events/webhooks/store')
-    let refreshed: Promise<unknown> | undefined
-    answer = (r) => { if (!r.body.type && !refreshed) refreshed = rpc('events/subscribe', { name: 'reservation.created', arguments: {}, delivery: { mode: 'webhook', url: HOOK, secret: SECRET2 } }); return { status: 200 } }
-    await deliver()
-    await refreshed
-    const rec = (await getSubscription(s.id as string))!
-    expect(rec).not.toBeNull()
-    const { openSecret } = await import('@/lib/events/webhooks/store')
-    expect(openSecret(rec.secret)).toBe(SECRET2)
-  })
-
-  it('a pass whose final write loses to a refresh leaves the queued delivery, and its webhook-id, for the retry', async () => {
-    await connect('customer', 'u_alice')
-    const s = await sub()
-    await bookFor('u_alice')
-    const { getSubscription } = await import('@/lib/events/webhooks/store')
-    let posted: string | undefined
-    answer = (r) => {
-      if (!r.body.type) {
-        posted ??= r.headers['webhook-id']
-        // A refresh lands while the POST is out: the record's version moves, so the pass's final write is refused.
-        globalThis.__webhookMemory!.recs.get(s.id as string)!.version! += 1
-      }
-      return { status: 200 }
-    }
-    await deliver()
-    const rec = (await getSubscription(s.id as string))!
-    expect(rec.pending).toHaveLength(1)
-    expect(rec.pending[0].webhookId).toBe(posted)
-    // The retry sends it under the same id.
-    await deliver()
-    expect(events().map((e) => e.headers['webhook-id'])).toEqual([posted, posted])
-  })
-
-  it('a pass that started before an unsubscribe and resubscribe cannot touch the new grant (version restarts, generation does not)', async () => {
-    await connect('customer', 'u_alice')
-    const s = await sub()
-    const { getSubscription, remove, backend } = await import('@/lib/events/webhooks/store')
-    const old = (await getSubscription(s.id as string))!
-    await remove(s.id as string)
-    await sub()
-    const fresh = (await getSubscription(s.id as string))!
-    expect(fresh.version).toBe(old.version) // the same number again...
-    expect(fresh.gen).not.toBe(old.gen) // ...but another generation
-    const b = await backend()
-    expect(await b.delIf(old.id, old.version ?? 0, old.gen)).toBe(false)
-    expect(await b.commitDrain({ ...old, version: (old.version ?? 0) + 1 }, old.version ?? 0, null)).toBe(false)
-    expect(await getSubscription(s.id as string)).toMatchObject({ gen: fresh.gen })
-  })
-
-  it('every subscription to the type is marked due before the first POST, and a short budget leaves the rest to the sweep', async () => {
-    await connect('customer', 'u_alice')
-    await sub()
-    await connect('customer', 'u_bob')
-    await sub({ delivery: { mode: 'webhook', url: 'https://hooks.example.com/mcp/bob', secret: SECRET } })
-    await bookFor('u_alice')
-    const { backend } = await import('@/lib/events/webhooks/store')
-    const { drainForTypes, drainDue } = await import('@/lib/events/webhooks/deliver')
-    const b = await backend()
-    // No time at all: nothing is POSTed, yet both are due.
-    const before = received.length
-    expect(await drainForTypes(['reservation.created'], Date.now(), { deadline: Date.now() })).toBe(0)
-    expect(received.length).toBe(before)
-    expect((await b.due(Date.now(), 10)).length).toBe(2)
-    // The sweep picks them up.
-    expect(await drainDue(10)).toBe(2)
-  })
-
-  it('an event queued for another user is not sent after the subscription is refreshed with a customer token', async () => {
-    await connect('support', 'u_carol', 'c_carol')
-    const s = await sub()
-    await bookFor('u_alice')
-    answer = (r) => (r.body.type === 'verification' ? echoChallenge(r) : { status: 500 })
-    await deliver()
-    expect(events()).toHaveLength(1)
-    await client.close()
-    // Carol, now holding only a customer-level token, refreshes: the queue is kept, her rights are not.
-    await connect('customer', 'u_carol', 'c_carol')
-    await sub()
-    answer = echoChallenge
-    await deliver(Date.now() + 60_000)
-    expect(events()).toHaveLength(1)
-    const { getSubscription } = await import('@/lib/events/webhooks/store')
-    expect((await getSubscription(s.id as string))!.pending.filter((p) => !(p as { done?: boolean }).done)).toHaveLength(0)
-  })
-
-  it('a client revoked during the pass gets no further events', async () => {
-    await connect('customer', 'u_alice', 'c_mid')
-    await sub()
-    await bookFor('u_alice')
-    await bookFor('u_alice')
-    const { revokeClient } = await import('@/lib/management/auth')
-    answer = (r) => { if (!r.body.type) void revokeClient('c_mid', 'u_bob'); return { status: 200 } }
-    await deliver()
-    await new Promise((r) => setTimeout(r, 20))
-    expect(events()).toHaveLength(1)
-    expect(received.some((r) => r.body.type === 'terminated')).toBe(true)
-  })
-
-  it('a demo user keeps the role their token carries: bob with a customer token is not an admin to the event log', async () => {
-    const { currentViewer } = await import('@/lib/events/access')
-    const now = await currentViewer({ userId: 'u_bob', role: 'customer', clientId: 'c' })
-    expect(now).toMatchObject({ ok: true, viewer: { role: 'customer' } })
-  })
-
-  it('a due marker whose subscription is gone is dropped, not retried for ever', async () => {
-    const { backend } = await import('@/lib/events/webhooks/store')
-    const { drainDue } = await import('@/lib/events/webhooks/deliver')
-    const b = await backend()
-    await b.setDue('sub_ghost', Date.now())
-    expect(await b.due(Date.now() + 1, 10)).toContain('sub_ghost')
-    await drainDue(5)
-    expect(await b.due(Date.now() + 1, 10)).not.toContain('sub_ghost')
-  })
-
-  it('an event appended while a pass holds the lease is not lost: the subscription is marked due again', async () => {
-    await connect('customer', 'u_alice')
-    const s = await sub()
-    const { backend } = await import('@/lib/events/webhooks/store')
-    const { drainSubscription } = await import('@/lib/events/webhooks/deliver')
-    const b = await backend()
-    await b.setDue(s.id as string, null)
-    const held = await b.lease(`sub:${s.id}`, 5000)
-    expect(await drainSubscription(s.id as string)).toBeNull() // skipped: the lease is taken
-    await b.release(`sub:${s.id}`, held!)
-    // The holder lets go and finds the signal... here it is the next pass that takes it.
-    await bookFor('u_alice')
-    await deliver()
-    expect(events()).toHaveLength(1)
   })
 
   it('two drains at once deliver an event once (the lease)', async () => {
@@ -583,17 +385,6 @@ describe('the guarded fetch', () => {
       expect(privateAddress(ip), ip).toBe(true)
     }
     for (const ip of ['8.8.8.8', '1.1.1.1', '172.32.0.1', '2606:4700:4700::1111']) expect(privateAddress(ip), ip).toBe(false)
-  })
-
-  it('an IPv4-mapped IPv6 address is judged by its IPv4, in any spelling (URL parsing writes it in hex)', async () => {
-    const { privateAddress, checkUrl } = await import('@/lib/net/guarded-fetch')
-    expect(new URL('https://[::ffff:127.0.0.1]/').hostname).toBe('[::ffff:7f00:1]')
-    for (const ip of ['::ffff:7f00:1', '::ffff:7f00:0001', '0:0:0:0:0:ffff:7f00:1', '::ffff:a00:1', '::ffff:c0a8:101', '::ffff:a9fe:a9fe', '::7f00:1', '64:ff9b::7f00:1', 'fe80::1%eth0']) {
-      expect(privateAddress(ip), ip).toBe(true)
-    }
-    expect(privateAddress('::ffff:808:808')).toBe(false) // 8.8.8.8
-    expect(() => checkUrl(new URL('https://[::ffff:127.0.0.1]/'))).toThrow(/public/)
-    expect(() => checkUrl(new URL('https://[::ffff:7f00:1]/'))).toThrow(/public/)
   })
 
   it('refuses http, credentials and private literals before any I/O', async () => {

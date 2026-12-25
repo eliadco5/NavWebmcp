@@ -11,7 +11,7 @@ import { z } from "zod";
 import { eventLog, eventsRetentionMs, issueDetails } from "@navwebmcp/server";
 import { checkUrl, GuardedFetchError } from "@/lib/net/guarded-fetch";
 import { argsHash, checkSubscription, EventsError, EVENTS_ERRORS, openCursor, type Viewer } from "../poll";
-import { prepare, release, remove, StaleOperationError, SubscriptionLimitError, subscriptionId, upsert, getSubscription, type SubscriberInfo } from "./store";
+import { prepare, remove, StaleOperationError, SubscriptionLimitError, subscriptionId, upsert, getSubscription, type SubscriberInfo } from "./store";
 import { secretBytes } from "./sign";
 import { verifyEndpoint } from "./verify";
 import { WEBHOOK_CURSOR_CLIENT, drainSubscription, watermarkCursor } from "./deliver";
@@ -110,14 +110,7 @@ export async function subscribe(raw: unknown, viewer: Viewer, subscriber: Omit<S
   // refreshing with a newer token extends it.
   const refreshBefore = Math.min(now + grantTtl(params.ttlMs), viewer.tokenExp ?? Infinity);
   let out;
-  let start;
   try {
-    const verified = await verifyEndpoint({ ...key, secret: secret! });
-    if (!verified.verified) {
-      throw new EventsError(EVENTS_ERRORS.CallbackEndpointError, "The callback endpoint failed verification.", { reason: verified.reason });
-    }
-    start = await startOf(params.name, args, viewer, params.cursor, params.maxAgeMs, now);
-    const refreshBefore = now + grantTtl(params.ttlMs);
     out = await upsert({
       ...key,
       subscriber: {
@@ -127,8 +120,6 @@ export async function subscribe(raw: unknown, viewer: Viewer, subscriber: Omit<S
       secret: secret!, refreshBefore, start,
     }, op);
   } catch (err) {
-    // The attempt is over: give back its slot in the limit (only this attempt's reservation).
-    await release(key, op).catch(() => undefined);
     if (err instanceof StaleOperationError) throw new EventsError(EVENTS_ERRORS.InvalidParams, "Another subscribe for this subscription superseded this one; retry.", { reason: "superseded" });
     throw err;
   }

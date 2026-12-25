@@ -37,9 +37,6 @@ export type PostOutcome =
 /** Bodies are kept at or under 256 KiB (the spec's delivery profile). */
 export const MAX_BODY_BYTES = 256 * 1024;
 
-/** How long one POST may take at most, unless the caller says less. */
-export const POST_TIMEOUT_MS = 5000;
-
 /** POST one signed body. Every secret signs (rotation); a fresh timestamp each time. */
 export async function postSigned(opts: {
   url: string;
@@ -62,7 +59,7 @@ export async function postSigned(opts: {
         "x-mcp-subscription-id": opts.subscriptionId,
       },
       body: opts.body,
-      timeoutMs: opts.timeoutMs ?? POST_TIMEOUT_MS,
+      timeoutMs: opts.timeoutMs ?? 5000,
       maxBytes: 16 * 1024,
     });
     if (res.status >= 200 && res.status < 300) return { ok: true, body: res.body };

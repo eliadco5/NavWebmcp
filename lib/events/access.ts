@@ -15,9 +15,6 @@ export interface Revocation {
   code: number;
   message: string;
   reason: string;
-  /** Access couldn't be established right now (the permissions service is down),
-   *  not withdrawn: nothing is delivered, but the subscription is kept to try again. */
-  transient?: boolean;
 }
 
 /** The viewer with the user's role as it is now, where the user still exists
