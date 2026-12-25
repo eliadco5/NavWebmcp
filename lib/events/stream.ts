@@ -73,26 +73,39 @@ function slots() {
   return (globalThis.__eventStreams ??= { total: 0, byClient: new Map() });
 }
 
-/** Take a stream slot for `clientKey`, or throw ResourceExhausted. Returns the release. */
-export function acquireStreamSlot(clientKey: string): () => void {
+/** 3.11.4: open streams one person may hold across all their agent clients. */
+export const maxStreamsPerUser = () => envMs("EVENTS_MAX_STREAMS_USER", 10, 1);
+
+/** Take a stream slot for `clientKey` (and its person, `userKey`), or throw ResourceExhausted. Returns the release. */
+export function acquireStreamSlot(clientKey: string, userKey?: string): () => void {
   const s = slots();
   const mine = s.byClient.get(clientKey) ?? 0;
   if (mine >= maxStreamsPerClient()) {
     throw new EventsError(EVENTS_ERRORS.ResourceExhausted, `This agent client already holds ${mine} open event streams; close one or poll instead.`, { limit: "streams", max: maxStreamsPerClient() });
   }
+  const personKey = userKey ? `user:${userKey}` : undefined;
+  const theirs = personKey ? s.byClient.get(personKey) ?? 0 : 0;
+  if (personKey && theirs >= maxStreamsPerUser()) {
+    throw new EventsError(EVENTS_ERRORS.ResourceExhausted, `This account's agents already hold ${theirs} open event streams; close one or poll instead.`, { limit: "streams", max: maxStreamsPerUser() });
+  }
   if (s.total >= maxStreamsPerInstance()) {
     throw new EventsError(EVENTS_ERRORS.ResourceExhausted, "Too many open event streams on this server; retry shortly.", { limit: "streams", retryAfterMs: 5000 });
   }
   s.byClient.set(clientKey, mine + 1);
+  if (personKey) s.byClient.set(personKey, theirs + 1);
   s.total++;
   let released = false;
+  const drop = (k: string) => {
+    const n = (s.byClient.get(k) ?? 1) - 1;
+    if (n <= 0) s.byClient.delete(k);
+    else s.byClient.set(k, n);
+  };
   return () => {
     if (released) return;
     released = true;
     s.total--;
-    const n = (s.byClient.get(clientKey) ?? 1) - 1;
-    if (n <= 0) s.byClient.delete(clientKey);
-    else s.byClient.set(clientKey, n);
+    drop(clientKey);
+    if (personKey) drop(personKey);
   };
 }
 

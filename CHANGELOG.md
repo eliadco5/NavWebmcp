@@ -23,6 +23,69 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.11.4
+
+Security phase P4 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): what callers
+can add to the shared stores is bounded, ids are unique across instances, merges keep both
+sides, and nothing waits on a person, a tab or a slow body while holding the instance's state
+lock. 19 findings. PATCH: no meta-op, manifest field, Result shape or error code changed;
+two admin operations are added (`releaseUserReservations`, `deleteBugReport`: `capabilityHash`
+moves).
+
+- **Booking.** A customer holds at most `MAX_ACTIVE_RESERVATIONS` (default 10) active
+  reservations, counted per user across all their agents and batches (`RESERVATION_LIMIT`).
+  A slot exists only for a real calendar date from today (`BOOKING_PAST_DAYS`, default 0) to
+  `BOOKING_HORIZON_DAYS` (default 180) ahead, so slot ids can't grow the store; `IsoDate`
+  refuses impossible dates. Reservations older than `RESERVATION_RETENTION_DAYS` (30) leave the
+  shared section; it holds at most `MAX_RESERVATIONS` (5,000). New admin op
+  `releaseUserReservations` cancels one user's pending reservations in one confirmed, audited
+  step.
+- **Staff collections** (guests, tasks, shift notes, communications, inspections, adjustments)
+  each have a maximum (`MAX_*`); past it a write is refused with `LIMIT_REACHED` naming it.
+  `logCommunication` and `updateGuestPreferences` refuse a guest that doesn't exist.
+  `GET /api/admin/health` shows each shared-state section's size.
+- **Ids.** Guests, tasks, shift notes, communications, inspections and adjustments get random
+  ids (`g_<12 hex>`…) instead of a count of the collection, which two instances (or a deletion)
+  turned into the same id. `createTask` never replaces a task.
+- **Merging.** Two instances that both added a different record under one key keep both (the
+  other under a new key), instead of mixing them. Arrays of records keyed by another field
+  (`crmCommunications` by `commId`) merge record by record, and an array with no key is never
+  replaced wholesale.
+- **Agent clients.** A person may hold at most `MAX_AGENT_CLIENTS_PER_USER` (20) live agents and
+  create `MAX_AGENT_CLIENTS_PER_HOUR` (30), on every path (the Agent tab, an OAuth code, an
+  ID-JAG). On MCP, their agents together have one in-flight bound
+  (`CREDITS_MAX_INFLIGHT_PERSON`, 24; each agent client keeps its own 8) and at most
+  `EVENTS_MAX_STREAMS_USER` (10) open streams, and an admin's freeze of the person (`h:<userId>`)
+  stops every one of them.
+- **Per-token state** (`load_tools`, which clients are Apps hosts) is stored under a one-way hash
+  of the token, never the token, at most 5,000 entries; sections saved before this, which hold
+  raw tokens, are not read back. A signed value verifies only in the exact form the server
+  issued (base64url decoding was lenient, so one token could be many strings).
+- **The state lock.** An MCP tool call runs under its own state lock, reload and save (the
+  route's lock could end before the tool ran, and another request's reload then lost its
+  write). A `ui_*` call waits on a tab outside the lock, on `/api/call` too; under a held lock a
+  relay wait doesn't wait at all; a person waits on at most `UI_RELAY_MAX_WAITS` (3) tabs at once.
+  The bug-report routes take no state lock (reports have their own keys now), and Jira requests
+  have a 10 s deadline. A section that can't be serialised no longer fails every request.
+- **UI snapshots.** At most 16 tabs per person; expired snapshots, queues and results are
+  removed from memory and Redis, not just skipped; the snapshot and relay routes are rate
+  limited per person.
+- **Bug reports** live in their own Redis keys, not in the shared state every request loads. At
+  most 50, each at most 512 kB as stored; a new report displaces only its own reporter's oldest,
+  and a reporter with none is refused (no one can push out everyone else's). Submitting (10 an
+  hour) and finalising (20) are limited per person, a report's data may nest at most 32 levels,
+  and each report is finalised (sent to Jira) once. New admin op `deleteBugReport`.
+- **Dynamic client registration.** Each registration is its own record: unused, it expires after
+  an hour; used, it is kept 30 days more each time. Registrations are counted atomically, per
+  address (10 an hour) and overall (500). Service clients are listed apart, and a store that
+  can't be read is an error, not a partial list.
+- **Events.** The count limit (`EVENTS_MAX_PER_TYPE`) trims exactly and remembers the newest
+  position it removed (`EventLog.trimmedUpTo`); a cursor before it gets `truncated: true`, and a
+  webhook its gap notice, whatever its age.
+- **Running locally:** `npm run start:demo` raises `MAX_ACTIVE_RESERVATIONS` and the agent-client
+  limits for the e2e and stress scripts, which book and connect far more as alice than one
+  person may; set them to test the limits.
+
 ## 3.11.3
 
 Security phase P3 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): what one small

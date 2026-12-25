@@ -244,7 +244,9 @@ export async function startPoint(
   const opened = await openCursor(cursor, bind);
   // Replay starts at the later of the retention floor and the client's own maxAgeMs.
   if (maxAgeMs !== undefined) floor = Math.max(floor, now - maxAgeMs);
-  const truncated = opened.t < floor;
+  // 3.11.4: or entries after the cursor were removed by the count limit.
+  const trimmed = (await eventLog().trimmedUpTo?.(type.name)) ?? "0-0";
+  const truncated = opened.t < floor || comparePos(opened.p, trimmed) < 0;
   return { bind, pos: opened.p, fromMs: truncated ? floor : 0, truncated, fresh: false, given: opened.p, t: truncated ? floor : opened.t, floor };
 }
 

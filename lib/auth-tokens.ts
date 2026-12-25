@@ -121,6 +121,10 @@ function verifySigned(domain: string, value: string): string | null {
   } catch {
     return null;
   }
+  // 3.11.4: only the exact form this server issues. Base64url decoding is
+  // lenient (stray characters, changed trailing bits), so one token could be
+  // presented as many different strings, each keying its own state.
+  if (Buffer.from(payload, "utf8").toString("base64url") !== payloadB64) return null;
 
   const expected = sign(domain, payload, secret);
   const a = Buffer.from(sig);

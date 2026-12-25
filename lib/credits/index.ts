@@ -11,7 +11,7 @@ import { isStateLockHeld } from "@/lib/shared-state/mutex";
 import type { Actor } from "@navwebmcp/server";
 import { installCredits, type Admission, type AdmitRequest, type CreditInfo, type CreditSnapshot, type CreditsPort } from "@navwebmcp/server";
 import { chargeFor, creditsEnabled, extraFor, principalOf, profile, REQUEST_COST, type Profile } from "./policy";
-import { effectiveProfile, freshLedger, getLedger, noteRefusal, refill, reserve, settle, updateLedger, type Ledger } from "./ledger";
+import { effectiveProfile, freshLedger, getLedger, noteRefusal, refill, reserve, settle, updateLedger, type Ledger, getOverride } from "./ledger";
 import { hintFor, needsHint } from "./hint";
 import { enter, leave, noteCall, pressureFor, startLagMonitor } from "./pressure";
 
@@ -203,6 +203,17 @@ export async function quickRefusal(principalKey: string, profileName: "agent" | 
   } catch (err) {
     console.error("[credits] quick check failed, letting the request in:", err);
     return null;
+  }
+}
+
+/** 3.11.4: an admin froze the person (`h:<userId>`): every agent of theirs is
+ *  refused too, however many agent clients they have. Fails open, like the rest. */
+export async function personFrozen(userId: string): Promise<boolean> {
+  if (!creditsEnabled() || !userId) return false;
+  try {
+    return Boolean((await getOverride(`h:${userId}`))?.frozen);
+  } catch {
+    return false;
   }
 }
 

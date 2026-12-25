@@ -31,7 +31,7 @@ export const getBugReport = defineOperation({
   outputSchema: { report: ReportOut },
   untrustedOutput: true,
   async handler({ id }, _ctx) {
-    const found = findBugReport(id);
+    const found = await findBugReport(id);
     if (!found) return fail("NOT_FOUND", `Bug report ${id} not found`);
     const { screenshot, ...rest } = found;
     return ok({ report: { ...rest, hasScreenshot: Boolean(screenshot) || rest.attachments.some((a) => a.kind === "screenshot") } });

@@ -1,4 +1,5 @@
 import { readJsonOrEmpty } from "@/lib/http-limits";
+import { clientQuotaRefusal } from "@/lib/management/client-quota";
 import { cookieWriteRefusal } from "@/lib/http-origin";
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
@@ -51,6 +52,9 @@ export async function POST(req: NextRequest) {
   if (refused) return refused;
   const { user, sid } = await authenticateSession(await cookies(), requestInfo(req.headers));
   if (!user) return unauthenticated();
+  // 3.11.4: a bounded number of agents per person, created at a bounded rate.
+  const quota = await clientQuotaRefusal(user.id);
+  if (quota) return Response.json({ success: false, error: { code: "RATE_LIMITED", message: quota, retryable: true } }, { status: 429, headers: { "Retry-After": "60" } });
   const parsed = CreateBody.safeParse((await readJsonOrEmpty(req)) as unknown);
   if (!parsed.success) {
     const details = parsed.error.issues.map((i) => ({ path: i.path.map(String).join("."), message: i.message }));

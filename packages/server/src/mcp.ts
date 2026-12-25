@@ -35,6 +35,10 @@ import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 export interface McpToolsOptions {
   /** Runs after every tool call, whatever happened: persist state, say. */
   afterCall?: () => Promise<void> | void;
+  /** 3.11.4: wraps each tool call (`name` is the operation): run it under the
+   *  host's state lock, say, so its reads and writes can't interleave with
+   *  another request's reload. */
+  runCall?: <T>(name: string, run: () => Promise<T>) => Promise<T>;
   /** The agent software behind a call, once per call: its OAuth client id and
    *  the name and version it gave (unknown when it gave none). */
   onClient?: (clientId: string, name: string | undefined, version: string | undefined) => Promise<void> | void;
@@ -709,7 +713,11 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
 
   // One tool call: the caller, then execute(), then the MCP result. Shared by
   // every registered tool and by the Apps dashboard (lib/apps/register.ts).
-  const callTool = (op: AnyOp) => async (input: Record<string, unknown>, sdkCtx: ToolCallContext) => {
+  // 3.11.4: the host may run each call inside its own state lock (and reload
+  // and save around it), so no other request replaces its stores mid-call.
+  const callTool = (op: AnyOp) => (input: Record<string, unknown>, sdkCtx: ToolCallContext) =>
+    options.runCall ? options.runCall(op.name, () => callToolNow(op)(input, sdkCtx)) : callToolNow(op)(input, sdkCtx);
+  const callToolNow = (op: AnyOp) => async (input: Record<string, unknown>, sdkCtx: ToolCallContext) => {
     // A Streamable HTTP transport may resolve the route's own Response
     // before this callback finishes (the body is a stream, and the tool
     // call runs as part of writing it), so a route-level "after the

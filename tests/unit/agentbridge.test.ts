@@ -462,6 +462,7 @@ describe("call — confirmation", () => {
       revokeAgentClient: { clientId: "c_test" },
       revokeSession: { sessionId: "s_test" },
       setClientCreditPolicy: { kind: "agent", id: "c_test", frozen: true },
+      releaseUserReservations: { userId: "u_test" },
     };
 
     it("ops with their own confirm field: skip the dialog when confirm:true is passed", async () => {
@@ -481,6 +482,7 @@ describe("call — confirmation", () => {
         "checkOutGuest",
         "deleteTask",
         "issueRefund",
+        "releaseUserReservations",
         "revokeAgentClient",
         "revokeSession",
         "setClientCreditPolicy",

@@ -11,7 +11,13 @@ import { UntrustedText } from "@navwebmcp/server";
 // Factories, so every field gets its own instance (a shared instance would be
 // emitted as a $ref by the MCP SDK's converter).
 
-export const IsoDate = () => z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Must be YYYY-MM-DD");
+/** 3.11.4: a real calendar date (no 2026-02-30), not just the shape. */
+export const IsoDate = () => z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Must be YYYY-MM-DD").refine((s) => !/^\d{4}-\d{2}-\d{2}$/.test(s) || isCalendarDate(s), "Must be a real calendar date");
+
+export function isCalendarDate(s: string): boolean {
+  const t = Date.parse(`${s}T00:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s;
+}
 export const TimeHHMM = () => z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Must be HH:MM (24-hour)");
 /** No prefix pattern: callers rely on NOT_FOUND (not INVALID_INPUT) for unknown ids. */
 export const Id = () => z.string().min(1).max(64);

@@ -24,7 +24,7 @@ import { AGENT_INSTRUCTIONS } from "@/lib/agent-instructions";
 import { withSharedState } from "@/lib/shared-state";
 import { declaredTooLarge, readTextCapped } from "@/lib/http-limits";
 import { gateHint, withResponseGate } from "@/lib/credits/gate";
-import { quickRefusal } from "@/lib/credits";
+import { personFrozen, quickRefusal } from "@/lib/credits";
 import { fail } from "@navwebmcp/server";
 import { cancelStream } from "@/lib/events/stream";
 
@@ -175,7 +175,16 @@ async function gatedMcp(req: Request): Promise<Response> {
       cancelStream(auth?.clientId ?? (auth?.extra?.userId as string | undefined) ?? "", requestId);
     }
   }
-  return withResponseGate(
+  // 3.11.4: a person's agents share one bound too, however many agent clients
+  // they made: in-flight requests per person, and an admin's freeze of the person.
+  const personKey = !service && auth?.extra?.userId ? `u:${auth.extra.userId as string}` : undefined;
+  const run = (fn: () => Promise<Response>) => personKey
+    ? withResponseGate(personKey, "person", fn, async (limit) => refusal(await bodyMessages(req), gateHint(limit), 1000, formatFromRequest(req)))
+    : fn();
+  if (personKey && (await personFrozen(auth!.extra!.userId as string))) {
+    return refusal(first, "An admin has paused this account's access; nothing was run.", undefined, formatFromRequest(req));
+  }
+  return run(() => withResponseGate(
     key,
     service ? "service" : "agent",
     async () => {
@@ -204,7 +213,7 @@ async function gatedMcp(req: Request): Promise<Response> {
       return lockedMcp(req);
     },
     async (limit) => refusal(await bodyMessages(req), gateHint(limit), 1000, formatFromRequest(req))
-  );
+  ));
 }
 
 // 3.5.0: events/stream holds its request open for up to ~50 s. The spec exempts

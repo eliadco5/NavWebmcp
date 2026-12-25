@@ -1,4 +1,5 @@
 import { stamp } from "@/lib/provenance";
+import { LIMITS, atCapacity } from "./limits";
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
 import { store } from "@/lib/store";
@@ -36,6 +37,18 @@ export const createReservation = defineOperation({
         `Slot capacity is ${slot.capacity}, requested ${partySize}`
       );
 
+    // 3.11.4: a date the store doesn't book (past, beyond the horizon) is no slot.
+    if (!store.isBookable(slot)) return fail("NOT_FOUND", `Slot ${slotId} not found`);
+    // 3.11.4: one customer can't take every table, and the shared list is
+    // bounded. Checked with no await before the write, so a batch can't race it.
+    if (ctx.role === "customer" && store.activeReservationCount(ctx.userId) >= LIMITS.activePerCustomer) {
+      return fail("RESERVATION_LIMIT", `You already hold ${LIMITS.activePerCustomer} active reservations, the most one guest may hold; cancel one first.`, {
+        hint: "Tell the user they've reached the limit of active reservations; listReservations shows theirs.",
+        retryable: false,
+      });
+    }
+    const full = atCapacity(store.reservationCount, LIMITS.reservations, "reservations");
+    if (full) return full;
     const reservation = store.createReservation(slotId, name, partySize, ctx.userId, stamp(ctx), comment || undefined);
     if (!reservation) return fail("CREATE_FAILED", "Failed to create reservation");
 

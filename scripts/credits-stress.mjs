@@ -482,7 +482,10 @@ async function main() {
     const n = cap + 4;
     await publishSilentTab(alice.cookie);
     const par = await Promise.all(Array.from({ length: n }, () => mcp(a.token, "ui_action", { componentId: "stress.table", action: "refresh" }, { timeoutMs: 40_000 })));
-    const admitted = par.filter((r) => r.code !== "INSUFFICIENT_CREDITS").length;
+    // 3.11.4: a person waits on at most a few tabs at once (UI_RELAY_MAX_WAITS):
+    // past that a ui_* call answers at once instead of waiting. What the window
+    // must cap is the calls that actually waited.
+    const admitted = par.filter((r) => r.code !== "INSUFFICIENT_CREDITS" && r.ms > 4000).length;
     metric(`${n} parallel long calls`, { window, cap, admitted, refused: n - admitted });
     check(`the shrunk window caps long calls at once (window ${window} → ≤ ${cap} of ${n})`, admitted <= cap, `${admitted} admitted`);
     const victim = await newAgent(carol.cookie, "s7-victim");

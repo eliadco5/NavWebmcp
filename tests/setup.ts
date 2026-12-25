@@ -53,7 +53,16 @@ const SINGLETON_KEYS = [
   "__cimdCache",
   "__emaJwks",
   "__emaJwksUri",
+  "__rateLimits",
 ] as const;
+
+// 3.11.4: most tests book fixed dates (some now in the past) and many tables
+// for one user. The booking window and the per-customer limit are tested on
+// their own (tests/unit/shared-state-bounds.test.ts), which set these back.
+process.env.BOOKING_PAST_DAYS ??= "36500";
+process.env.BOOKING_HORIZON_DAYS ??= "36500";
+process.env.RESERVATION_RETENTION_DAYS ??= "36500";
+process.env.MAX_ACTIVE_RESERVATIONS ??= "100000";
 
 beforeEach(() => {
   for (const key of SINGLETON_KEYS) {
