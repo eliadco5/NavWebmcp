@@ -29,11 +29,14 @@ interface CaptureState {
   installed: boolean;
   ignore: readonly RegExp[];
   operationUrl: RegExp | null;
+  /** 3.13.2 (Copilot review): bumped by resetCapture. A capture that started
+   *  before a reset (a response still arriving) is dropped when it finishes. */
+  generation: number;
 }
 
 function state(): CaptureState {
   const g = globalThis as unknown as { __bugCapture?: CaptureState };
-  return (g.__bugCapture ??= { console: [], network: [], lastData: new Map(), networkTotal: 0, installed: false, ignore: DEFAULT_IGNORED_URLS, operationUrl: DEFAULT_OPERATION_URL });
+  return (g.__bugCapture ??= { console: [], network: [], lastData: new Map(), networkTotal: 0, installed: false, ignore: DEFAULT_IGNORED_URLS, operationUrl: DEFAULT_OPERATION_URL, generation: 0 });
 }
 
 function push<T>(arr: T[], item: T, max: number) {
@@ -165,10 +168,14 @@ export function installCapture(opts: CaptureOptions = {}): void {
     const reqBody = typeof init?.body === "string" ? clip(redactJson(init.body), MAX_BODY_CHARS) : undefined;
     const started = performance.now();
     const ts = new Date().toISOString();
+    const generation = s.generation;
+    const current = () => state().generation === generation;
     try {
       const res = await originalFetch(input, init);
       // Read a clone so the caller still gets an unconsumed body.
       res.clone().text().then((text) => {
+        // 3.13.2: started before a reset (sign-out, another user): not theirs to keep.
+        if (!current()) return;
         const op = parseOp(url, method, init?.body as string | undefined, text);
         if (op?.success) {
           try { s.lastData.set(op.name, (JSON.parse(text) as { data?: unknown }).data); } catch { /* non-JSON */ }
@@ -182,6 +189,7 @@ export function installCapture(opts: CaptureOptions = {}): void {
       }).catch(() => {});
       return res;
     } catch (err) {
+      if (!current()) throw err;
       pushNetwork({
         method, url, status: null, durationMs: Math.round(performance.now() - started), ts,
         ...(reqBody !== undefined ? { requestBody: reqBody } : {}),
@@ -240,4 +248,5 @@ export function resetCapture(): void {
   s.network.length = 0;
   s.networkTotal = 0;
   s.lastData.clear();
+  s.generation = (s.generation ?? 0) + 1;
 }

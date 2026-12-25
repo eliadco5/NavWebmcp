@@ -121,9 +121,28 @@ export async function addAttachment(
   if (problem) return fail(problem.startsWith("Unsupported") ? 415 : 413, "INVALID_ATTACHMENT", problem);
 
   await deps.attachments.put(reportId, kind.data, { mime: cleanMime, data });
-  report.attachments = [...report.attachments.filter((a) => a.kind !== kind.data), { kind: kind.data, mime: cleanMime, bytes: data.length }];
-  await deps.store.update(report);
+  const meta = { kind: kind.data, mime: cleanMime, bytes: data.length };
+  // 3.13.2: the reporter uploads in parallel; each upload's entry must survive.
+  if (deps.store.addAttachment) {
+    await deps.store.addAttachment(reportId, meta);
+  } else {
+    await perReport(reportId, async () => {
+      const fresh = (await deps.store.get(reportId)) ?? report;
+      fresh.attachments = [...fresh.attachments.filter((a) => a.kind !== meta.kind), meta];
+      await deps.store.update(fresh);
+    });
+  }
   return { ok: true, bytes: data.length };
+}
+
+/** One metadata update at a time per report, on this instance. */
+const chains = new Map<string, Promise<unknown>>();
+function perReport<T>(id: string, fn: () => Promise<T>): Promise<T> {
+  const run = (chains.get(id) ?? Promise.resolve()).then(fn, fn);
+  const tail = run.then(() => undefined, () => undefined);
+  chains.set(id, tail);
+  tail.then(() => { if (chains.get(id) === tail) chains.delete(id); });
+  return run;
 }
 
 export type FinalizeOutcome = { ok: true; report: BugReport } | Fail;

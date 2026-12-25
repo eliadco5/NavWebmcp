@@ -15,6 +15,7 @@ import type { TokenScope } from "../scope.js";
 import type { Actor, Channel } from "../types.js";
 import type { Role } from "../roles.js";
 import { eventLog } from "./events.js";
+import { waitOutsideLock } from "./waits.js";
 
 /** The call to run once the user has finished on the page. */
 export interface DeferredCall {
@@ -116,7 +117,12 @@ export function deferredWaitMs(): number {
 }
 
 /** Wait, bounded, for an outcome another request is producing. */
-export async function waitForOutcome(read: () => Promise<ActionOutcome | undefined>): Promise<ActionOutcome | undefined> {
+export function waitForOutcome(read: () => Promise<ActionOutcome | undefined>): Promise<ActionOutcome | undefined> {
+  // 3.13.2: the run being waited for may need the host's lock: never hold it meanwhile.
+  return waitOutsideLock(() => pollOutcome(read));
+}
+
+async function pollOutcome(read: () => Promise<ActionOutcome | undefined>): Promise<ActionOutcome | undefined> {
   const until = Date.now() + deferredWaitMs();
   for (;;) {
     const o = await read();

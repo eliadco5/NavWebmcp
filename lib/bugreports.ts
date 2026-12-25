@@ -50,6 +50,19 @@ const backend = (): BugReportBackend | undefined => globalThis.__bugReportBacken
 
 const indexKey = () => backend()!.key("bugreports:index");
 const reportKey = (id: string) => backend()!.key(`bugreport:${id}`);
+/** 3.13.2: each report's uploaded attachments, one hash field per kind, so
+ *  parallel uploads (even on different instances) never overwrite each other. */
+const attKey = (id: string) => backend()!.key(`bugreport:${id}:att`);
+
+type AttachmentMeta = BugReport["attachments"][number];
+
+/** The report as stored, with its uploaded attachments' entries merged in. */
+function withAttachments(report: BugReport, fields: Record<string, string> | null | undefined): BugReport {
+  const metas = Object.values(fields ?? {}).flatMap((v) => { try { return [JSON.parse(v) as AttachmentMeta]; } catch { return []; } });
+  if (!metas.length) return report;
+  const kinds = new Set(metas.map((m) => m.kind));
+  return { ...report, attachments: [...report.attachments.filter((a) => !kinds.has(a.kind)), ...metas] };
+}
 
 async function redis(): Promise<BugReportRedis | null> {
   return (await backend()?.redis().catch(() => null)) ?? null;
@@ -74,7 +87,10 @@ export async function listStoredBugReports(): Promise<BugReport[]> {
       const ids = await r.lRange(indexKey(), 0, MAX_BUG_REPORTS - 1);
       if (!ids.length) return [];
       const raw = await r.mGet(ids.map(reportKey));
-      return raw.flatMap((v) => (v ? [JSON.parse(v) as BugReport] : []));
+      const m = r.multi();
+      for (const id of ids) m.hGetAll(attKey(id));
+      const atts = (await m.exec()) as unknown as (Record<string, string> | null)[];
+      return raw.flatMap((v, i) => (v ? [withAttachments(JSON.parse(v) as BugReport, atts[i])] : []));
     } catch (err) {
       console.warn("[bugreports] read failed, using in-process state:", err);
     }
@@ -86,8 +102,8 @@ export async function findBugReport(id: string): Promise<BugReport | undefined> 
   const r = await redis();
   if (r) {
     try {
-      const raw = await r.get(reportKey(id));
-      if (raw) return JSON.parse(raw) as BugReport;
+      const [raw, atts] = (await r.multi().get(reportKey(id)).hGetAll(attKey(id)).exec()) as unknown as [string | null, Record<string, string> | null];
+      if (raw) return withAttachments(JSON.parse(raw) as BugReport, atts);
     } catch (err) {
       console.warn("[bugreports] read failed, using in-process state:", err);
     }
@@ -111,6 +127,20 @@ export async function updateBugReport(report: BugReport): Promise<void> {
   }
 }
 
+/** 3.13.2: record one uploaded attachment, atomically: a hash field per kind
+ *  on Redis, the in-process copy otherwise. */
+export async function addBugAttachment(reportId: string, meta: AttachmentMeta): Promise<void> {
+  const own = memory().find((x) => x.id === reportId);
+  if (own) own.attachments = [...own.attachments.filter((a) => a.kind !== meta.kind), meta];
+  const r = await redis();
+  if (!r) return;
+  try {
+    await r.multi().hSet(attKey(reportId), meta.kind, JSON.stringify(meta)).expire(attKey(reportId), TTL_S).exec();
+  } catch (err) {
+    console.warn("[bugreports] attachment entry write failed, kept in-process:", err);
+  }
+}
+
 /** Remove one report (an admin). Returns whether it was there. */
 export async function deleteBugReport(id: string): Promise<boolean> {
   const mem = memory();
@@ -119,7 +149,7 @@ export async function deleteBugReport(id: string): Promise<boolean> {
   const r = await redis();
   if (!r) return i >= 0;
   try {
-    const [removed] = (await r.multi().lRem(indexKey(), 0, id).del(reportKey(id)).exec()) as unknown as [number, number];
+    const [removed] = (await r.multi().lRem(indexKey(), 0, id).del(reportKey(id)).del(attKey(id)).exec()) as unknown as [number, number];
     return removed > 0 || i >= 0;
   } catch (err) {
     console.warn("[bugreports] delete failed:", err);

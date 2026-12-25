@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "async_hooks";
 import { getRedis } from "./redis";
-import { withStateLock } from "./mutex";
-import { installDegradedProbe } from "@navwebmcp/server";
+import { isStateLockHeld, releaseStateLockDuring, withStateLock } from "./mutex";
+import { installDegradedProbe, installWaitOutsideLock } from "@navwebmcp/server";
 export { sharedStateDegraded } from "@navwebmcp/server";
 import { ALL_DESCRIPTORS, type StoreDescriptor } from "./registry";
 import { merge3 } from "./merge";
@@ -270,6 +270,32 @@ export function withSharedState<A extends unknown[], R>(
       }));
     });
 }
+
+/**
+ * 3.13.2 (scan 2026-12-25): run `wait` without holding this instance's state
+ * lock: a wait on a person (an approval page, a secure page) must never stall
+ * every other request here. What this request changed so far is saved first;
+ * the lock is then given up, and once taken again the stores are reloaded, so
+ * the rest of the request works on what others saved meanwhile. Outside a
+ * held lock it just runs `wait`.
+ */
+export async function outsideStateLock<T>(wait: () => Promise<T>): Promise<T> {
+  if (!isStateLockHeld()) return wait();
+  const baseline = baselineContext.getStore();
+  if (baseline) await flush(baseline);
+  try {
+    return await releaseStateLockDuring(wait);
+  } finally {
+    if (baseline) {
+      const fresh = await hydrate();
+      if (fresh) Object.assign(baseline, fresh);
+    }
+  }
+}
+
+// Every bounded wait in @navwebmcp/server (a person's decision, another
+// request's run) gives this instance's lock up meanwhile.
+installWaitOutsideLock(outsideStateLock);
 
 /** Flush the current request's shared state immediately, using the baseline
  *  hydrate() captured for it. Callable from anywhere within the same request's

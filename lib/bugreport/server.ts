@@ -7,7 +7,7 @@ import {
 import { ATTACHMENT_KINDS, type AttachmentKind } from "@navwebmcp/bug-reporter/schema";
 import { getRedis } from "@/lib/shared-state/redis";
 import { keyFor } from "@/lib/shared-state";
-import { addBugReport, findBugReport, installBugReportBackend, updateBugReport } from "@/lib/bugreports";
+import { addBugAttachment, addBugReport, findBugReport, installBugReportBackend, updateBugReport } from "@/lib/bugreports";
 import { signUploadToken, verifyUploadToken } from "@/lib/auth-tokens";
 import { chatSink } from "./sinks/chat";
 
@@ -36,7 +36,7 @@ export const attachments: AttachmentStore = redisAttachmentStore({
 });
 
 /** 3.11.4: each report in its own key (lib/bugreports.ts), not in shared state. */
-const store: ReportStore = { add: addBugReport, get: findBugReport, update: updateBugReport };
+const store: ReportStore = { add: addBugReport, get: findBugReport, update: updateBugReport, addAttachment: addBugAttachment };
 
 export const storeSink: BugReportSink = makeStoreSink(store, attachments);
 export const jiraSink: BugReportSink = makeJiraSink();

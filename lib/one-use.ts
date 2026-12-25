@@ -30,13 +30,24 @@ export async function markOnce(space: string, id: string, ttlMs: number, now = D
   for (const [k, exp] of m) if (exp <= now) m.delete(k);
   if (m.has(key)) return false;
   m.set(key, now + ttlMs);
+  // 3.13.2 (scan 2026-12-25): with REDIS_URL set, only a confirmed shared SET
+  // NX counts. If Redis can't be reached or the SET fails, the mark is refused
+  // (and this instance's copy dropped, so a retry once Redis is back can
+  // succeed): another instance may have accepted the same thing meanwhile.
+  const shared = Boolean(process.env.REDIS_URL);
   const r = await getRedis().catch(() => null);
-  if (!r) return true;
+  if (!r) {
+    if (!shared) return true;
+    m.delete(key);
+    console.warn(`[one-use] ${space}: Redis unavailable; refused rather than accepted on this instance alone`);
+    return false;
+  }
   try {
     const ok = await r.set(`webmcp:once:${process.env.VERCEL_ENV ?? "dev"}:${key}`, "1", { NX: true, PX: ttlMs });
     return ok === "OK";
   } catch (err) {
-    console.warn(`[one-use] ${space}: fell back to this instance:`, (err as Error)?.message ?? err);
-    return true;
+    m.delete(key);
+    console.warn(`[one-use] ${space}: Redis failed; refused rather than accepted on this instance alone:`, (err as Error)?.message ?? err);
+    return false;
   }
 }
