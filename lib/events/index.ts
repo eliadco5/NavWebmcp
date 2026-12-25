@@ -80,18 +80,10 @@ async function appendToLog(event: StoredEvent): Promise<void> {
         // 3.11.4: the count limit, trimmed exactly, remembering the newest
         // position it removed, so a cursor before it is told it may have missed
         // events (a count trim used to go unreported).
-        const over = (await timed(r.xLen(key))) - eventsMaxPerType();
-        if (over > 0) {
-          const dropped = await timed(r.xRange(key, "-", "+", { COUNT: over }));
-          const last = dropped[dropped.length - 1]?.id;
-          if (last) {
-            const [ms, seq] = last.split("-");
-            await timed(r.multi()
-              .xTrim(key, "MINID", `${ms}-${Number(seq) + 1}`)
-              .set(trimmedKey(event.name), last, { PX: eventsRetentionMs() })
-              .exec());
-          }
-        }
+        // 3.13.2 (Copilot review): in one script, and the watermark only ever
+        // moves forward: a writer that read an older position can't overwrite
+        // a newer one another instance already set.
+        await timed(r.eval(TRIM_SCRIPT, { keys: [key, trimmedKey(event.name)], arguments: [String(eventsMaxPerType()), String(eventsRetentionMs())] }));
         return;
       } catch (err) {
         warn("append", err);
@@ -102,6 +94,29 @@ async function appendToLog(event: StoredEvent): Promise<void> {
 }
 
 const trimmedKey = (name: string) => `${streamKey(name)}:trimmed`;
+
+/** Trim the stream to ARGV[1] entries and raise the watermark (KEYS[2]) to the
+ *  newest id removed, never lowering it. Ids compare as <ms>-<seq>. */
+export const TRIM_SCRIPT = `
+local over = redis.call('XLEN', KEYS[1]) - tonumber(ARGV[1])
+if over <= 0 then return false end
+local rows = redis.call('XRANGE', KEYS[1], '-', '+', 'COUNT', over)
+if #rows == 0 then return false end
+local last = rows[#rows][1]
+local ms, seq = string.match(last, '^(%d+)-(%d+)$')
+redis.call('XTRIM', KEYS[1], 'MINID', ms .. '-' .. (tonumber(seq) + 1))
+local cur = redis.call('GET', KEYS[2])
+local newer = true
+if cur then
+  local cms, cseq = string.match(cur, '^(%d+)-(%d+)$')
+  if cms then
+    local a, b = tonumber(ms), tonumber(cms)
+    newer = a > b or (a == b and tonumber(seq) > tonumber(cseq))
+  end
+end
+if newer then redis.call('SET', KEYS[2], last, 'PX', tonumber(ARGV[2])) end
+return last
+`;
 
 const readers: Pick<EventLog, "head" | "read" | "trimmedUpTo"> = {
   async trimmedUpTo(name) {

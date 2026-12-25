@@ -193,7 +193,16 @@ async function gatedMcp(req: Request): Promise<Response> {
     operation: first.find((m) => m.method === "tools/call") ? String((first.find((m) => m.method === "tools/call")!.params as { name?: unknown } | undefined)?.name ?? "tools/call") : String(first[0]?.method ?? "mcp"),
     ...requestInfo(req.headers),
   });
-  if (first.some((m) => m.method === "events/stream")) return streamMcp(req, first, key, auth);
+  // 3.13.2 (scan 2026-12-25): a person's freeze holds for every method of
+  // every one of their agent clients, events/stream included (checked first).
+  const frozenPerson = !service && auth?.extra?.userId ? await personFrozen(auth.extra.userId as string) : false;
+  if (first.some((m) => m.method === "events/stream")) {
+    if (frozenPerson) {
+      await door();
+      return refusal(first, "An admin has paused this account's access; nothing was run.", undefined, formatFromRequest(req));
+    }
+    return streamMcp(req, first, key, auth, door);
+  }
   // A 2025-era client cancels a push stream with notifications/cancelled, on a
   // request of its own: stop that stream if it is open on this instance.
   for (const m of first) {
@@ -208,7 +217,7 @@ async function gatedMcp(req: Request): Promise<Response> {
   const run = (fn: () => Promise<Response>) => personKey
     ? withResponseGate(personKey, "person", fn, async (limit) => { await door(); return refusal(await bodyMessages(req), gateHint(limit), 1000, formatFromRequest(req)); })
     : fn();
-  if (personKey && (await personFrozen(auth!.extra!.userId as string))) {
+  if (personKey && frozenPerson) {
     await door();
     return refusal(first, "An admin has paused this account's access; nothing was run.", undefined, formatFromRequest(req));
   }
@@ -252,7 +261,7 @@ async function gatedMcp(req: Request): Promise<Response> {
 // has its own stream slots, lib/events/stream.ts), and it skips the shared-state
 // lock and hydrate: it reads only the event log, and must not hold this
 // instance's state lock for its lifetime. Credits still refuse it at the door.
-async function streamMcp(req: Request, messages: RpcMessage[], key: string, auth: AuthInfo | undefined): Promise<Response> {
+async function streamMcp(req: Request, messages: RpcMessage[], key: string, auth: AuthInfo | undefined, door: () => Promise<void>): Promise<Response> {
   const format = formatFromRequest(req);
   if (messages.length !== 1) {
     return Response.json(messages.filter((m) => m.id !== undefined && m.id !== null).map((m) => ({
@@ -265,7 +274,11 @@ async function streamMcp(req: Request, messages: RpcMessage[], key: string, auth
   const unavailable = auth?.extra?.unavailable as string | undefined;
   if (unavailable) return refusal(messages, unavailable, 5000, format, "UNAUTHENTICATED");
   const refused = await quickRefusal(key, "agent");
-  if (refused) return refusal(messages, refused.hint ?? "Out of credits; retry later.", refused.retryAfterMs, format);
+  if (refused) {
+    // 3.13.2: on the record, like every other refusal at the door.
+    await door();
+    return refusal(messages, refused.hint ?? "Out of credits; retry later.", refused.retryAfterMs, format);
+  }
   setSiteOrigin(appOrigin(req));
   return mcpHandler(req);
 }

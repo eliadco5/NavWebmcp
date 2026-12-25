@@ -10,6 +10,9 @@ import { getUserById, type User } from "@/lib/auth";
 import { resolveUser } from "@/lib/access/resolve";
 import { getEnd } from "@/lib/management/sessions";
 import { checkSubscription, EventsError, EVENTS_ERRORS, type Viewer } from "./poll";
+import { getOverride } from "@/lib/credits/ledger";
+import { creditsEnabled } from "@/lib/credits/policy";
+import { ACCESS_CAP_PREFIX, capForClient } from "@/lib/oauth/access-cap";
 
 export interface Revocation {
   code: number;
@@ -34,15 +37,30 @@ export async function viewerNow(v: Viewer): Promise<Viewer | null> {
     if (resolved.reason === "UNAVAILABLE") throw new Error(resolved.message);
     return null;
   }
-  const p = resolved.user.principal;
+  // 3.13.2 (scan 2026-12-25): an ID-JAG client capped at its groups stays capped.
+  const user = v.clientId?.startsWith(ACCESS_CAP_PREFIX) ? await capForClient(v.clientId, resolved.user) : resolved.user;
+  if (!user) return null;
+  const p = user.principal;
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { grants: _g, denies: _d, ...rest } = v;
   return {
     ...rest,
-    role: resolved.user.role,
+    role: user.role,
     ...(p?.grants?.length && { grants: p.grants }),
     ...(p?.denies?.length && { denies: p.denies }),
   };
+}
+
+/** 3.13.2 (scan 2026-12-25): an admin paused this person, or this agent
+ *  client: an open stream ends at its next re-check. Never throws. */
+export async function frozenNow(v: Pick<Viewer, "userId" | "clientId">): Promise<boolean> {
+  if (!creditsEnabled()) return false;
+  try {
+    const [person, client] = await Promise.all([getOverride(`h:${v.userId}`), v.clientId ? getOverride(`a:${v.clientId}`) : Promise.resolve(null)]);
+    return Boolean(person?.frozen || client?.frozen);
+  } catch {
+    return false;
+  }
 }
 
 const revoked = (reason = "Access revoked"): Revocation => ({ code: EVENTS_ERRORS.Forbidden, message: "Forbidden", reason });

@@ -15,6 +15,7 @@ import {
 } from "@navwebmcp/server";
 import { getUserById, type User } from "@/lib/auth";
 import { resolveUser } from "@/lib/access/resolve";
+import { capForClient } from "@/lib/oauth/access-cap";
 import { getEnd } from "@/lib/management/sessions";
 import { serviceTokenRevoked } from "@/lib/management/service-tokens";
 import { withSharedState } from "@/lib/shared-state";
@@ -48,10 +49,13 @@ export async function settleRefusal(kind: ActionKind, rec: Rec): Promise<void> {
 
 /** 3.12.1 (security P6): the person as they are now (demo mode, SSO groups,
  *  the organisation's platform), as every other entry point resolves them. */
-async function personNow(userId: string, role: User["role"]): Promise<{ ok: true; user: User } | { ok: false; message: string }> {
+async function personNow(userId: string, role: User["role"], clientId?: string): Promise<{ ok: true; user: User } | { ok: false; message: string }> {
   const builtIn = getUserById(userId);
   const resolved = await resolveUser(builtIn ?? { id: userId, username: userId, displayName: "SSO user", role });
-  return resolved.ok ? resolved : { ok: false, message: resolved.message };
+  if (!resolved.ok) return { ok: false, message: resolved.message };
+  // 3.13.2 (scan 2026-12-25): an ID-JAG client capped at its groups stays capped.
+  const user = clientId ? await capForClient(clientId, resolved.user) : resolved.user;
+  return user ? { ok: true, user } : { ok: false, message: "The agent's access cap can't be read, or gives no access." };
 }
 
 /** Why the recorded caller may no longer act, or null. */
@@ -86,7 +90,7 @@ export const runDeferred = withSharedState(async function runDeferred(kind: Acti
   // (A payment's claim is redeeming its session, inside execute().)
   if (kind === "approval" && !(await approvalsPort().claimRun(rec.id))) return (await approvalsPort().get(rec.id))?.outcome;
 
-  const person = call.caller.service ? null : await personNow(rec.userId, call.caller.role);
+  const person = call.caller.service ? null : await personNow(rec.userId, call.caller.role, call.caller.actor?.agent?.clientId);
   // 3.12.2 (security P7): whether the caller was revoked can't be read: nothing runs.
   const refused = await refusal(rec, person).catch((err: unknown) =>
     fail("HANDLER_ERROR", `Couldn't check that the caller may still act (${(err as Error)?.message ?? err}); nothing was done.`, { retryable: true }));

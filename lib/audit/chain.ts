@@ -63,8 +63,9 @@ export interface ChainVerification {
   brokenAt?: { seq: number; id: string; reason: "hash_mismatch" | "link_mismatch" | "seq_gap" };
   /** 3.13.1: the trail itself is incomplete: the head's signature, a rolled-back
    *  head, events missing below the authorised retention floor, or none at all. */
-  problem?: "head_unsigned" | "head_mismatch" | "head_rolled_back" | "prefix_missing" | "events_missing";
-  /** 3.13.1: verification stopped at its time budget; continue from here. */
+  problem?: "head_unsigned" | "head_mismatch" | "head_rolled_back" | "prefix_missing" | "events_missing" | "incomplete";
+  /** 3.13.1: verification stopped at its time budget; continue from here.
+   *  3.13.2: such a step answers ok: false, problem "incomplete". */
   resumeFrom?: number;
   /** 3.13.1: events kept in memory that the durable trail doesn't have yet. */
   undelivered?: number;

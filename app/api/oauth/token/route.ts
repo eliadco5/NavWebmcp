@@ -84,7 +84,9 @@ async function handle(req: NextRequest, seen: { ip?: string; userAgent?: string 
     if (assertion !== null) await verifyClientAssertion(client, assertion);
     else if (!authenticateClient(client, creds.secret)) return refused("invalid_client", "Client authentication failed.", 401);
     // 3.11.4: a registered client in use is kept; an unused one expires.
-    await noteClientUsed(client);
+    // 3.13.2 (scan 2026-12-25): "in use" means a grant that succeeded (a code
+    // redeemed, a refresh), never just naming the client here.
+    const used = async <T>(tokens: T): Promise<T> => { await noteClientUsed(client); return tokens; };
     if (client.kind === "service") serviceName = client.service?.id;
     const grant = form.get("grant_type");
     // 3.11.0: a service client gets service tokens, and nothing else.
@@ -98,14 +100,14 @@ async function handle(req: NextRequest, seen: { ip?: string; userAgent?: string 
       return Response.json(tokens, { headers: HEADERS });
     }
     if (grant === "authorization_code") {
-      const tokens = await redeemCode(form.get("code") ?? "", client, form.get("redirect_uri") ?? "", form.get("code_verifier") ?? "", form.get("resource") ?? undefined);
+      const tokens = await used(await redeemCode(form.get("code") ?? "", client, form.get("redirect_uri") ?? "", form.get("code_verifier") ?? "", form.get("resource") ?? undefined));
       return Response.json(tokens, { headers: HEADERS });
     }
     if (grant === "refresh_token") {
-      return Response.json(await refresh(form.get("refresh_token") ?? "", client), { headers: HEADERS });
+      return Response.json(await used(await refresh(form.get("refresh_token") ?? "", client)), { headers: HEADERS });
     }
     if (grant === JWT_BEARER_GRANT) {
-      const tokens = await redeemAssertion(form.get("assertion") ?? "", client, form.get("scope") ?? undefined, form.get("resource") ?? undefined);
+      const tokens = await used(await redeemAssertion(form.get("assertion") ?? "", client, form.get("scope") ?? undefined, form.get("resource") ?? undefined));
       return Response.json(tokens, { headers: HEADERS });
     }
     return refused("unsupported_grant_type", "Use authorization_code, refresh_token, the JWT bearer grant with an ID-JAG, or client_credentials (service clients).");

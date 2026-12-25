@@ -7,7 +7,7 @@ import type { Actor, Channel, CallMeta, Operation } from "@navwebmcp/server";
 import { redact } from "./redact";
 import { appendAuditEvent } from "./store";
 import { runAuditSinks } from "./sinks";
-import { idpOf, installAuditRecorder, type OperationAudit } from "@navwebmcp/server";
+import { getOpByName, idpOf, installAuditRecorder, type OperationAudit } from "@navwebmcp/server";
 import {
   AUDIT_EVENT_VERSION, outcomeFor,
   type AuditCategory, type AuditEvent, type AuditEventBody, type AuditOutcome, type AuditTarget,
@@ -195,6 +195,21 @@ export function withRequestSeen<T>(seen: { ip?: string; userAgent?: string }, fn
   return seenStore.run(seen, fn);
 }
 
+const SERVICE_ACTION = /^(admin|auth)\.service[_.]|\.service_/;
+const SERVICE_TARGETS = new Set(["service", "serviceToken", "serviceClient"]);
+function concernsService(a: ControlAudit): boolean {
+  return Boolean(a.actor.service) || a.channel === "service" || SERVICE_ACTION.test(a.action) || (a.target !== undefined && SERVICE_TARGETS.has(a.target.type));
+}
+/** Whether `detail` names an operation that is internal (from the registry). */
+function namesInternal(detail: unknown): boolean {
+  if (detail === undefined) return false;
+  const internal = [...getOpByName().values()].filter((o) => o.visibility === "internal").map((o) => o.name);
+  if (!internal.length) return false;
+  let text = "";
+  try { text = JSON.stringify(detail) ?? ""; } catch { return true; }
+  return new RegExp(`\\b(?:${internal.join("|")})\\b`).test(text);
+}
+
 function control(category: AuditCategory, a: ControlAudit): Promise<AuditEvent | null> {
   const seen = seenStore.getStore();
   return record({
@@ -212,7 +227,11 @@ function control(category: AuditCategory, a: ControlAudit): Promise<AuditEvent |
     target: a.target,
     output: a.detail ? safeRedact(a.detail) : undefined,
     // 3.13.0: service management is marked by the server (its target is the route's own).
-    ...((a.target?.type === "service" || a.actor.service) && { service: true as const }),
+    // 3.13.2 (scan 2026-12-25): every event about a service, service management
+    // or the service channel, with or without a target; and an event whose
+    // detail names an internal operation has it masked for agents.
+    ...(concernsService(a) && { service: true as const }),
+    ...(namesInternal(a.detail) && { internalOutput: true as const }),
     marked: true as const,
   });
 }

@@ -34,6 +34,14 @@ export function checkAttachment(kind: AttachmentKind, mime: string, bytes: numbe
 
 export const DEFAULT_MEMORY_CAP_BYTES = 50_000_000;
 
+/** 3.13.2: the attachment store has no room; nothing was evicted for it. */
+export class AttachmentStoreFull extends Error {
+  constructor(public capBytes: number) {
+    super(`The attachment store is full (${capBytes} bytes); nothing was evicted for this one.`);
+    this.name = "AttachmentStoreFull";
+  }
+}
+
 /** The in-memory store: synchronous, plus bytes() in use. */
 export interface MemoryAttachmentStore extends AttachmentStore {
   put(reportId: string, kind: AttachmentKind, att: Attachment): void;
@@ -42,7 +50,8 @@ export interface MemoryAttachmentStore extends AttachmentStore {
   bytes(): number;
 }
 
-/** In-process store with a total-size cap; the oldest attachments go first.
+/** In-process store with a total-size cap; when full, new attachments are
+ *  refused (AttachmentStoreFull), never others evicted (3.13.2).
  *  Fine for one instance and for tests. Lost on restart. */
 export function memoryAttachmentStore(opts: { capBytes?: number } = {}): MemoryAttachmentStore {
   const cap = opts.capBytes ?? DEFAULT_MEMORY_CAP_BYTES;
@@ -56,14 +65,14 @@ export function memoryAttachmentStore(opts: { capBytes?: number } = {}): MemoryA
   return {
     put(id, kind, att) {
       const k = key(id, kind);
+      // 3.13.2 (scan 2026-12-25): a full store refuses the new attachment; it
+      // never evicts another report's (one reporter could push out everyone's).
+      // Replacing this report's own attachment of the same kind is fine.
+      const replaced = map.get(k)?.data.length ?? 0;
+      if (bytes - replaced + att.data.length > cap) throw new AttachmentStoreFull(cap);
       drop(k);
       map.set(k, att);
       bytes += att.data.length;
-      // Map iterates in insertion order: evict oldest first.
-      for (const [old] of map) {
-        if (bytes <= cap) break;
-        drop(old);
-      }
     },
     get: (id, kind) => map.get(key(id, kind)) ?? null,
     delete(id, kinds) {

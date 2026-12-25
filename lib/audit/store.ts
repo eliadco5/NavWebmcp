@@ -403,16 +403,29 @@ export async function queryAudit(q: AuditQuery = {}): Promise<{ events: AuditEve
  * `budgetMs` with `resumeFrom` to continue; and the trail as a whole: a signed
  * head that matches the newest event and was never rolled back, no events
  * missing above the authorised retention floor, none missing at all.
+ *
+ * 3.13.2 (scan 2026-12-25): a step that stops early is never a verdict of
+ * "intact": it answers ok: false, problem "incomplete", with resumeFrom. A
+ * continuation (fromSeq > 0, to the end) proves continuity: its first event is
+ * the one asked for and links to the event before it (the previous step's
+ * last), and the trail-level checks (the head) run at the end of it too.
  */
-export async function verifyAuditChain(fromSeq = 0, toSeq?: number, opts: { budgetMs?: number } = {}): Promise<ChainVerification & { durable: boolean }> {
+export async function verifyAuditChain(
+  fromSeq = 0,
+  toSeq?: number,
+  opts: { budgetMs?: number; maxEvents?: number } = {},
+): Promise<ChainVerification & { durable: boolean }> {
   const b = await backend();
   const head = await b.head();
   const durable = b.durable;
   const undelivered = undeliveredAuditEvents();
   const base = { durable, ...(undelivered && { undelivered }) };
-  const full = fromSeq === 0 && toSeq === undefined;
+  const toEnd = toSeq === undefined;
+  const fromStart = fromSeq === 0;
+  const full = fromStart && toEnd;
   const fail = (problem: NonNullable<ChainVerification["problem"]>, checked = 0) => ({ ok: false, checked, problem, ...base });
-  if (full && head.seq > 0) {
+  // The head: checked by every step that runs to the end of the trail.
+  if (toEnd && head.seq > 0) {
     const hwm = await b.highWater();
     if (head.signed && !head.valid) return fail("head_mismatch");
     // Once a signed mark exists, an unsigned head is a replacement.
@@ -421,24 +434,32 @@ export async function verifyAuditChain(fromSeq = 0, toSeq?: number, opts: { budg
     if ((hwm !== null && head.seq < hwm) || head.seq < (globalThis.__auditSeen ?? 0)) return fail("head_rolled_back");
   }
   const end = Math.min(toSeq ?? head.seq, head.seq);
-  const floor = full ? await b.floor() : null;
+  const floor = fromStart ? await b.floor() : null;
   if (floor === -1) return fail("prefix_missing");
-  const deadline = opts.budgetMs ? Date.now() + opts.budgetMs : Infinity;
+  // A continuation starts from the event before it: the previous step's last.
   let prev: AuditEvent | undefined;
+  if (!fromStart) {
+    if (fromSeq > head.seq + 1) return fail("events_missing");
+    [prev] = await b.range(fromSeq - 1, fromSeq - 1, 1, false);
+    if (!prev || prev.seq !== fromSeq - 1) return fail("events_missing");
+  }
+  const deadline = opts.budgetMs ? Date.now() + opts.budgetMs : Infinity;
+  const maxEvents = opts.maxEvents ?? Infinity;
   let first: AuditEvent | undefined;
   let checked = 0;
   let from = fromSeq;
+  const unfinished = () => ({ ok: false, checked, problem: "incomplete" as const, ...(first && { firstSeq: first.seq }), ...(prev && { lastSeq: prev.seq }), resumeFrom: from, ...base });
   while (from <= end) {
-    if (Date.now() > deadline) {
-      return { ok: true, checked, ...(first && { firstSeq: first.seq }), ...(prev && { lastSeq: prev.seq }), resumeFrom: from, ...base };
-    }
-    const page = await b.range(from, end, SCAN_PAGE, false);
+    if (Date.now() > deadline || checked >= maxEvents) return unfinished();
+    const page = await b.range(from, end, Math.min(SCAN_PAGE, maxEvents - checked), false);
     if (page.length === 0) break;
     for (const e of page) {
       if (!first) {
         first = e;
         // Everything below the oldest retained event must have been trimmed with authority.
         if (full && e.seq > (floor ?? 1)) return fail("prefix_missing");
+        // A continuation's first event is the one asked for.
+        if (!fromStart && e.seq !== fromSeq) return { ok: false, checked, brokenAt: { seq: e.seq, id: e.id, reason: "seq_gap" as const }, ...base };
       }
       if (prev && e.seq !== prev.seq + 1) return { ok: false, checked, brokenAt: { seq: e.seq, id: e.id, reason: "seq_gap" }, ...base };
       if (prev && e.prevHash !== prev.hash) return { ok: false, checked, brokenAt: { seq: e.seq, id: e.id, reason: "link_mismatch" }, ...base };
@@ -450,8 +471,10 @@ export async function verifyAuditChain(fromSeq = 0, toSeq?: number, opts: { budg
   }
   // A head above zero with nothing stored: the trail was deleted.
   if (full && head.seq > 0 && checked === 0) return fail("events_missing");
+  // A continuation that finds nothing where events should be: deleted.
+  if (!fromStart && toEnd && fromSeq <= head.seq && checked === 0) return fail("events_missing");
   // The newest stored event must be the head, or something was cut off the end.
-  if (toSeq === undefined && prev && prev.hash !== head.hash) {
+  if (toEnd && prev && prev.hash !== head.hash) {
     return { ok: false, checked, brokenAt: { seq: prev.seq, id: prev.id, reason: "link_mismatch" }, ...base };
   }
   return { ok: true, checked, ...(first && { firstSeq: first.seq }), ...(prev && { lastSeq: prev.seq }), ...base };

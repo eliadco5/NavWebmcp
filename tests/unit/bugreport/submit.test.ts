@@ -131,12 +131,14 @@ describe("attachments + finalize", () => {
     expect(await finalizeBugReport(r.report.id, "bogus", [sink])).toMatchObject({ ok: false, status: 403 });
   });
 
-  it("in-memory store evicts oldest past the total cap", async () => {
+  it("in-memory store refuses past the total cap, keeping what it holds (3.13.2)", async () => {
     const { putAttachment, getAttachment, MEMORY_CAP_BYTES } = await import("@/lib/bugreport/server");
     const big = Math.ceil(MEMORY_CAP_BYTES / 3) + 1;
-    for (const id of ["a", "b", "c"]) await putAttachment(id, "video", { mime: "video/webm", data: Buffer.alloc(big) });
-    expect(await getAttachment("a", "video")).toBeNull();
-    expect(await getAttachment("c", "video")).not.toBeNull();
+    await putAttachment("a", "video", { mime: "video/webm", data: Buffer.alloc(big) });
+    await putAttachment("b", "video", { mime: "video/webm", data: Buffer.alloc(big) });
+    await expect(putAttachment("c", "video", { mime: "video/webm", data: Buffer.alloc(big) })).rejects.toThrow(/full/);
+    expect(await getAttachment("a", "video")).not.toBeNull();
+    expect(await getAttachment("c", "video")).toBeNull();
   });
 });
 

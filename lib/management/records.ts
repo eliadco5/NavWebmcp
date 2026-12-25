@@ -85,6 +85,8 @@ export function unavailableResponse(what: string, err: StoreUnavailable): Respon
 declare global {
   // eslint-disable-next-line no-var
   var __mgmtStrictOk: Map<string, number> | undefined;
+  // eslint-disable-next-line no-var
+  var __mgmtStrictSeen: Map<string, string> | undefined;
 }
 
 /**
@@ -101,21 +103,45 @@ export async function getRecordStrict<T>(kind: RecordKind, id: string, opts: { g
   const oks = (globalThis.__mgmtStrictOk ??= new Map());
   const redis = await getRedis().catch(() => null);
   let failure: unknown = "not connected";
+  const seen = (globalThis.__mgmtStrictSeen ??= new Map());
   if (redis) {
     try {
-      const shared = parse<T>(await redis.hGet(keyFor(kind), id));
+      const raw = await redis.hGet(keyFor(kind), id);
+      const shared = parse<T>(raw);
       if (oks.size > 10_000) oks.clear();
-      oks.set(okKey, Date.now());
+      if (seen.size > 10_000) seen.clear();
+      // 3.13.2 (scan 2026-12-25): the grace window is for a record found
+      // absent (a credential read as valid). One that was found (a revocation)
+      // is remembered, and honoured while Redis is unavailable.
+      if (shared) { seen.set(okKey, raw!); oks.delete(okKey); }
+      else { oks.set(okKey, Date.now()); seen.delete(okKey); }
       return shared ?? local;
     } catch (err) {
       failure = err;
     }
   }
   if (local) return local;
+  const remembered = parse<T>(seen.get(okKey));
+  if (remembered) return remembered;
   const at = oks.get(okKey);
   if (at !== undefined && opts.graceMs && Date.now() - at <= opts.graceMs) return null;
   console.warn(`[management] read ${kind} failed with Redis configured: refusing`, (failure as Error)?.message ?? failure);
   throw new StoreUnavailable(`${kind} read`, failure);
+}
+
+/** 3.13.2 (scan 2026-12-25): the shared store's record only, never this
+ *  instance's copy: with REDIS_URL set, StoreUnavailable when Redis can't be
+ *  read. For decisions like "already revoked?", which only the shared store
+ *  can answer. Without REDIS_URL, this instance's copy. */
+export async function getRecordShared<T>(kind: RecordKind, id: string): Promise<T | null> {
+  if (!redisConfigured()) return parse<T>(memory(kind).get(id));
+  const redis = await getRedis().catch(() => null);
+  if (!redis) throw new StoreUnavailable(`${kind} read`);
+  try {
+    return parse<T>(await redis.hGet(keyFor(kind), id));
+  } catch (err) {
+    throw new StoreUnavailable(`${kind} read`, err);
+  }
 }
 
 export async function getRecord<T>(kind: RecordKind, id: string): Promise<T | null> {

@@ -7,7 +7,7 @@
 // enforced on the next request by lib/management/auth.ts.
 import type { Role } from "@/lib/auth";
 import type { TokenScope } from "@navwebmcp/server";
-import { getRecord, getRecordStrict, listEntries, listRecords, putRecord, putRecordIfAbsent } from "./records";
+import { getRecord, getRecordShared, getRecordStrict, listEntries, listRecords, putRecord, putRecordIfAbsent } from "./records";
 
 /** 3.12.2 (security P7): how long a credential checked moments ago stays
  *  accepted while Redis can't be read (REVOCATION_GRACE_SECONDS, default 60;
@@ -113,10 +113,21 @@ export async function endRecord(id: string, reason: EndRecord["reason"], by?: st
  * Returns false only if it was already revoked.
  */
 export async function revokeRecord(id: string, by?: string): Promise<boolean> {
-  const current = await getRecord<EndRecord>("ended", id);
+  // 3.13.2 (scan 2026-12-25): "already revoked" only when the shared store says
+  // so (a copy kept here from a failed attempt proves nothing); StoreUnavailable
+  // when it can't be read, so a retry during an outage is never a success.
+  const end: EndRecord = { at: new Date().toISOString(), reason: "revoked", by };
+  let current: EndRecord | null;
+  try {
+    current = await getRecordShared<EndRecord>("ended", id);
+  } catch (err) {
+    // This instance refuses it at once either way (3.12.2); reported as not done.
+    touched().delete(id);
+    await putRecord("ended", id, end).catch(() => undefined);
+    throw err;
+  }
   if (current?.reason === "revoked") return false;
   touched().delete(id);
-  const end: EndRecord = { at: new Date().toISOString(), reason: "revoked", by };
   // 3.12.2 (security P7): with Redis configured, stored there or StoreUnavailable
   // (this instance refuses it either way); never reported as done when not.
   if (!current) return putRecordIfAbsent("ended", id, end, { durable: true });

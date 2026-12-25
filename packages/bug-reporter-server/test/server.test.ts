@@ -122,13 +122,15 @@ describe("hmacUploadTokens", () => {
 });
 
 describe("attachment stores", () => {
-  it("memory store evicts the oldest past its cap", () => {
+  it("memory store refuses past its cap and never evicts another report's (3.13.2)", () => {
     const s = memoryAttachmentStore({ capBytes: 10 });
     s.put("a", "video", { mime: "video/webm", data: Buffer.alloc(6) });
-    s.put("b", "video", { mime: "video/webm", data: Buffer.alloc(6) });
-    expect(s.get("a", "video")).toBeNull();
-    expect(s.get("b", "video")).not.toBeNull();
-    expect(s.bytes()).toBe(6);
+    expect(() => s.put("b", "video", { mime: "video/webm", data: Buffer.alloc(6) })).toThrow(/full/);
+    expect(s.get("a", "video")).not.toBeNull();
+    expect(s.get("b", "video")).toBeNull();
+    // Replacing a report's own attachment of the same kind is fine.
+    s.put("a", "video", { mime: "video/webm", data: Buffer.alloc(8) });
+    expect(s.bytes()).toBe(8);
   });
 
   it("redis store keeps mime and bytes in one key with a TTL, and falls back without a client", async () => {

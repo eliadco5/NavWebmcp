@@ -44,6 +44,10 @@ const fitsBefore = (deadline: number | undefined) => deadline === undefined || D
 interface PendingEvent extends PendingDelivery {
   event: { eventId: string; name: string; timestamp: string; data: Record<string, unknown> };
   done?: boolean;
+  /** 3.13.2 (scan 2026-12-25): who the event is for, so it is checked again
+   *  against the subscriber as they are when it is sent. */
+  owner?: string;
+  audience?: string;
 }
 type Record_ = Omit<WebhookRecord, "pending"> & { pending: PendingEvent[]; ackPos?: LogPosition };
 
@@ -76,7 +80,29 @@ async function terminate(rec: WebhookRecord, why: Revocation, now: number): Prom
     url: rec.url, secrets: secretsOf(rec, now), webhookId: newWebhookId("terminated"), subscriptionId: rec.id,
     body: JSON.stringify({ type: "terminated", error: terminationError(why) }),
   }).catch(() => undefined);
-  await (await backend()).del(rec.id);
+  // 3.13.2: only the record this pass read (a refresh meanwhile keeps it).
+  await (await backend()).delIf(rec.id, rec.rev ?? 0);
+}
+
+/** 3.13.2 (scan 2026-12-25): save the pass's progress onto the stored record.
+ *  Only if it is still the one the pass read; if it was refreshed meanwhile
+ *  (new secret, subscriber, expiry), the pass's delivery progress is carried
+ *  onto the new version; if it was removed, nothing is written. */
+async function savePass(b: Awaited<ReturnType<typeof backend>>, rec: Record_): Promise<void> {
+  let base = rec.rev ?? 0;
+  let next: WebhookRecord = rec as WebhookRecord;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (await b.putIf(next, base)) { rec.rev = base + 1; return; }
+    const fresh = await b.get(rec.id);
+    if (!fresh) return; // unsubscribed meanwhile: stays gone
+    next = {
+      ...fresh,
+      scanPos: rec.scanPos, scanT: rec.scanT, pending: rec.pending, status: rec.status,
+      ...(rec.gapPending !== undefined && { gapPending: rec.gapPending }),
+      ...((rec as Record_).ackPos !== undefined && { ackPos: (rec as Record_).ackPos }),
+    } as WebhookRecord;
+    base = fresh.rev ?? 0;
+  }
 }
 
 export interface DrainResult {
@@ -99,7 +125,7 @@ export async function drainSubscription(id: string, now = Date.now(), deadline?:
     const result: DrainResult = { delivered: 0, failed: 0, abandoned: 0 };
     // An expired grant just ends: the client stopped refreshing.
     if (rec.refreshBefore <= now) {
-      await b.del(id);
+      await b.delIf(id, rec.rev ?? 0);
       return { ...result, expired: true };
     }
     // 3.12.3 (security P8): the subscriber as they are now (../access.ts):
@@ -135,6 +161,8 @@ export async function drainSubscription(id: string, now = Date.now(), deadline?:
       rec.pending.push({
         pos: entry.pos, eventId: e.eventId, webhookId: newWebhookId(), attempts: 0, firstAt: now, nextAt: now,
         event: { eventId: e.eventId, name: e.name, timestamp: e.timestamp, data: wrapUntrusted(z.object(type.payload), e.data) as Record<string, unknown> },
+        ...(e.owner !== undefined && { owner: e.owner }),
+        ...(e.audience !== undefined && { audience: e.audience }),
       });
     }
     rec.scanT = batch.length < SCAN_BATCH ? now : posMs(rec.scanPos);
@@ -154,9 +182,27 @@ export async function drainSubscription(id: string, now = Date.now(), deadline?:
 
     // 3. Attempt what is due, oldest first.
     let posts = 0;
+    let current = viewer;
     for (const p of rec.pending) {
       if (p.done || p.nextAt > now) continue;
       if (posts >= MAX_POSTS_PER_DRAIN || !fitsBefore(deadline)) break;
+      // 3.13.2 (scan 2026-12-25): right before each POST, the subscriber as
+      // they are now (grant, revocation, role, denies), and the event as they
+      // may see it now; one they no longer may see is dropped unsent.
+      if (posts > 0) {
+        const again = await recheck(rec.name, rec.arguments, viewerOf(rec), rec.subscriber.sid, Date.now());
+        if ("why" in again) {
+          await savePass(b, rec);
+          await terminate(rec, again.why, now);
+          return { ...result, terminated: true };
+        }
+        current = again.viewer;
+      }
+      if (!visible(type, current, p.owner, p.audience)) {
+        p.done = true;
+        result.abandoned++;
+        continue;
+      }
       posts++;
       const body = JSON.stringify({ ...p.event, cursor: await watermarkCursor(rec) });
       const out = body.length > MAX_BODY_BYTES
@@ -187,22 +233,31 @@ export async function drainSubscription(id: string, now = Date.now(), deadline?:
     // More of the log still to read: come back soon.
     const more = batch.length === SCAN_BATCH;
     await b.setDue(id, more ? now : next !== null ? next : rec.gapPending ? now + BACKOFF_MS[0] : null);
-    await b.put(rec as WebhookRecord);
+    await savePass(b, rec);
     return result;
   } finally {
     await b.release(`sub:${id}`, lease);
   }
 }
 
-/** After a write: the subscriptions to these event types, right away. */
+/** 3.13.2: how long the delivery right after a write may run in the background. */
+const AFTER_WRITE_BUDGET_MS = 20_000;
+
+/** After a write: the subscriptions to these event types, right away.
+ *  3.13.2 (scan 2026-12-25): every one of them is first marked due (durably),
+ *  before any POST, so one a slow receiver keeps this pass from reaching is
+ *  picked up by the next sweep (drainDue); and the pass stops within a budget. */
 export async function drainForTypes(names: string[], now = Date.now()): Promise<number> {
   const b = await backend();
+  const ids: string[] = [];
+  for (const name of new Set(names)) for (const id of await b.byType(name)) ids.push(id);
+  for (const id of ids) await b.setDue(id, now);
+  const deadline = Date.now() + AFTER_WRITE_BUDGET_MS;
   let n = 0;
-  for (const name of new Set(names)) {
-    for (const id of await b.byType(name)) {
-      await drainSubscription(id, now).catch((err) => console.warn("[webhooks] drain failed:", (err as Error)?.message ?? err));
-      n++;
-    }
+  for (const id of ids) {
+    if (!fitsBefore(deadline)) break;
+    await drainSubscription(id, now, deadline).catch((err) => console.warn("[webhooks] drain failed:", (err as Error)?.message ?? err));
+    n++;
   }
   return n;
 }

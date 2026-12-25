@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { AttachmentKind, BugReportInputSchema, buildRepro, callsFromNetwork, scrubSecretValue, type BugReport } from "@navwebmcp/bug-reporter/schema";
 import { runSinks, type BugReportSink, type SinkContext } from "./sinks.js";
-import { checkAttachment, type AttachmentStore } from "./attachments.js";
+import { AttachmentStoreFull, checkAttachment, type AttachmentStore } from "./attachments.js";
 import type { ReportStore } from "./store.js";
 import type { UploadTokens } from "./tokens.js";
 
@@ -120,7 +120,12 @@ export async function addAttachment(
   const problem = checkAttachment(kind.data, cleanMime, data.length);
   if (problem) return fail(problem.startsWith("Unsupported") ? 415 : 413, "INVALID_ATTACHMENT", problem);
 
-  await deps.attachments.put(reportId, kind.data, { mime: cleanMime, data });
+  try {
+    await deps.attachments.put(reportId, kind.data, { mime: cleanMime, data });
+  } catch (err) {
+    if (err instanceof AttachmentStoreFull) return fail(507, "STORE_FULL", err.message);
+    throw err;
+  }
   const meta = { kind: kind.data, mime: cleanMime, bytes: data.length };
   // 3.13.2: the reporter uploads in parallel; each upload's entry must survive.
   if (deps.store.addAttachment) {
