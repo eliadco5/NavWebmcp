@@ -10,6 +10,8 @@ import { registry } from "./index";
 import { getStoreStats } from "./getStoreStats";
 // 3.11.4: bug reports' Redis store (lib/bugreports.ts), for the support.bugs ops.
 import "@/lib/bugreport/server";
+// 3.12.1: payBill's per-bill claim, across instances.
+import "@/lib/payments/claim-server";
 
 if (typeof window !== "undefined") {
   throw new Error("lib/operations/server is server-only: internal operations must not be bundled into the browser");

@@ -18,7 +18,7 @@ import {
   redeemConfirmationToken, serviceApprovalTtlMs, siteConfirmationTtlMs,
   type ApprovedBy, type ConfirmationBinding,
 } from "./ports/confirmation.js";
-import { approvalsPort, type ApprovalRecord } from "./ports/approvals.js";
+import { approvalsPort, type ApprovalRecord, ApprovalQueueFull } from "./ports/approvals.js";
 import {
   IDEMPOTENCY_KEY_FIELD, canonicalArgs, idempotencyPendingTtlMs, idempotencyStore, idempotencyTtlMs,
   isIdempotentOp, scopeKey, sha256Hex, type IdempotencyRecord,
@@ -513,7 +513,13 @@ export async function executeDetailed(
       delete args[IDEMPOTENCY_KEY_FIELD];
       const preview = await withDeadline(previewOf(op, args, callCtx), deadlineMs);
       if (!preview.success) return finish("handler", preview);
-      const confirmation = op.requiresConfirmation ? await mintFor(op, args, actor, preview.data.summary, meta.channel, ctx.service) : undefined;
+      // 3.12.1: a service's dry run queues nothing for its owner (its token
+      // never runs anything anyway): a plain token, no approval request.
+      const confirmation = op.requiresConfirmation
+        ? ctx.service
+          ? await mintConfirmationToken(await bindingFor(op.name, args, actor))
+          : await mintFor(op, args, actor, preview.data.summary, meta.channel, ctx.service)
+        : undefined;
       return finish("handler", { success: true, data: { dryRun: true, preview: preview.data, ...(confirmation && { confirmation }) } });
     }
 
@@ -723,7 +729,11 @@ function needsSite(op: AnyOp, channel: Channel | undefined, service?: ServiceIde
   // by the person its identity names. 3.11.0: by its identity, whatever the
   // surface (a service over MCP is on the mcp channel).
   if (service || channel === "service") return true;
-  return op.approval === "site" && channel !== "ui" && channel !== "webmcp";
+  // 3.12.1 (security P6): only a person's own clicks in the site's UI are exempt.
+  // An in-page agent (webmcp) is an agent: the server can't see whether the
+  // page's dialog was shown, so a site-approved write waits for the person's
+  // decision on the site, as on MCP.
+  return op.approval === "site" && channel !== "ui";
 }
 
 async function mintWithBinding(
@@ -732,6 +742,8 @@ async function mintWithBinding(
   if (!needsSite(op, channel, service)) return mintConfirmationToken(binding);
   // 3.10.0: a service's request waits for its owner, who may not be looking.
   const minted = await mintConfirmationToken(binding, service ? serviceApprovalTtlMs() : siteConfirmationTtlMs());
+  // 3.12.1 (security P6): a service's identical request still pending is
+  // returned again instead of queueing another (and a full queue is refused).
   const rec = await approvalsPort().create({
     token: minted.token, expiresAt: minted.expiresAt, userId: actor.userId, clientId: binding.clientId,
     ...(service ? { clientName: `Service ${service.id}` } : actor.agent?.name && { clientName: actor.agent.name }),
@@ -742,6 +754,7 @@ async function mintWithBinding(
     // 3.10.0: who decides a service's request: its owner, not the (service) caller.
     ...(service?.owner && { approvers: [service.owner], service: { id: service.id } }),
   });
+  if (rec.reused) return { token: minted.token, expiresAt: rec.expiresAt, approvalUrl: rec.path, ...(call && { actionId: rec.id }) };
   return { ...minted, approvalUrl: rec.path, ...(call && { actionId: rec.id }) };
 }
 
@@ -852,7 +865,14 @@ async function confirmationGate(
       ...(meta.idempotencyKey !== undefined && { [IDEMPOTENCY_KEY_FIELD]: meta.idempotencyKey }),
       ...(hasInjectedReason(op) && meta.reason !== undefined && { [REASON_FIELD]: meta.reason }),
     }, ctx);
-    const confirmation: ConfirmationInfo = { preview: preview.data, ...(await mintWithBinding(op, binding, actor, preview.data.summary, meta.channel, call, ctx.service)) };
+    let minted;
+    try {
+      minted = await mintWithBinding(op, binding, actor, preview.data.summary, meta.channel, call, ctx.service);
+    } catch (err) {
+      if (err instanceof ApprovalQueueFull) return { approved: false, result: fail("RATE_LIMITED", err.message, { retryable: true }) };
+      throw err;
+    }
+    const confirmation: ConfirmationInfo = { preview: preview.data, ...minted };
     const where = ctx.service
       ? ` Its owner approves it on the site, at approvalUrl; the server then runs it. Poll GET /api/service/actions/${confirmation.actionId ?? "<actionId>"} (or re-call with the confirmationToken), or wait for this service's webhook.`
       : confirmation.actionId

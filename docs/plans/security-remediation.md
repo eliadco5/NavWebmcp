@@ -17,7 +17,7 @@ without the fix.
 | P3 | Request bounds and amplification | 11 | Fixed in 3.11.3 |
 | P4 | Shared state: quotas, growth, locking, merge | 19 | Fixed in 3.11.4 |
 | P5 | Object-level authorization and deny enforcement | 9 | Fixed in 3.12.0 |
-| P6 | Confirmations, approvals and the payment workflow | 5 | Open |
+| P6 | Confirmations, approvals and the payment workflow | 5 | Fixed in 3.12.1 |
 | P7 | Failing closed on Redis errors; secrets at rest | 5 | Open |
 | P8 | Events and service lifecycle | 6 | Open |
 | P9 | Untrusted content reaching agents | 12 | Open |
@@ -42,7 +42,7 @@ In the report's order (severity, then as found).
 | 11 | High | Uncapped MCP client name is stamped into shared records and stalls every request | Uncontrolled resource consumption · CWE-770 | P3 | Fixed | request-bounds: "caller-supplied labels are capped where they are stored" |
 | 12 | High | Uncapped JSON-RPC batches amplify unmetered resource reads on the MCP endpoint | Resource exhaustion · CWE-770 | P3 | Fixed | request-bounds: "MCP: … a batch of 21 is refused" |
 | 13 | High | Unbounded load_tools state keyed by raw bearer token slows every request for all users | Uncontrolled resource consumption · CWE-770 | P4 | Fixed | shared-state-bounds: "per-token state" |
-| 14 | High | In-page agent self-approves site-approval writes such as refunds by replaying confirmation tokens | Client-side enforcement · CWE-602 | P6 | Open |  |
+| 14 | High | In-page agent self-approves site-approval writes such as refunds by replaying confirmation tokens | Client-side enforcement · CWE-602 | P6 | Fixed | approvals-payments: #14 (and agentbridge: site approval opens the site's page) |
 | 15 | High | updateGuestPreferences stores records for nonexistent guests, growing shared state without limit | Uncontrolled resource allocation · CWE-770 | P4 | Fixed | shared-state-bounds: "logCommunication and updateGuestPreferences refuse a guest that does not exist" |
 | 16 | High | ID-JAG grant links a new IdP identity to another person's account by unverified email | Authentication bypass · CWE-290 | P2 | Fixed | ema: "account linking is earned" |
 | 17 | High | UI relay wait inside /api/call holds the instance-wide state lock for seconds | Denial of service · CWE-412 | P4 | Fixed | shared-state-bounds: "no tab wait under the state lock" |
@@ -64,7 +64,7 @@ In the report's order (severity, then as found).
 | 33 | Medium | Refused approvals, payments and role changes are unrecorded or audited as failures | Insufficient logging · CWE-778 | P10 | Open |  |
 | 34 | Medium | Anonymous sign-in failures append year-long audit events with no effective rate limit | Excessive logging · CWE-779 | P10 | Open |  |
 | 35 | Medium | Anonymous dynamic client registrations accumulate in Redis without expiry or cap | Uncontrolled resource consumption · CWE-770 | P4 | Fixed | shared-state-bounds: "dynamic client registration" |
-| 36 | Medium | One service can flood its owner's approvals queue until pending requests disappear | Uncontrolled resource consumption · CWE-770 | P6 | Open |  |
+| 36 | Medium | One service can flood its owner's approvals queue until pending requests disappear | Uncontrolled resource consumption · CWE-770 | P6 | Fixed | approvals-payments: #36; redis-live: approvals store dedupes and caps |
 | 37 | Medium | AgentBridge approves confirmed writes automatically when onConfirmation is not supplied | Insecure default · CWE-1188 | P1 | Fixed | agentbridge: "without onConfirmation a confirmed write is refused" |
 | 38 | Medium | Unregistered operation names with `\|` forge usage-metric dimensions and multiply metric fields | Improper input neutralization · CWE-140 | P3 | Fixed | request-bounds: "a | in an unregistered name forges no metric dimension" |
 | 39 | Medium | MCP tool writes are lost when another request reloads shared state before their flush | Race condition · CWE-362 | P4 | Fixed | shared-state-bounds: "MCP: each tool call runs through the host runCall hook" |
@@ -73,7 +73,7 @@ In the report's order (severity, then as found).
 | 42 | Medium | review_action and show_dashboard reveal hidden internal operations to public callers | Information disclosure · CWE-204 | P5 | Fixed | object-authz: "Apps tools answer a hidden operation like a made-up one" |
 | 43 | Medium | getEntityHistory names whoever first touched a record id as its creator | Audit attribution spoofing · CWE-345 | P9 | Open |  |
 | 44 | Medium | /api/call accepts same-site cross-origin requests and treats them as a person's confirmed action | Cross-site request forgery · CWE-352 | P2 | Fixed | identity-csrf: "/api/call: only the site, and only its own UI is a person" |
-| 45 | Medium | Concurrent agent call can replace the open confirmation dialog, redirecting the user's approval | Race condition · CWE-362 | P6 | Open |  |
+| 45 | Medium | Concurrent agent call can replace the open confirmation dialog, redirecting the user's approval | Race condition · CWE-362 | P6 | Fixed | approvals-payments: #45 |
 | 46 | Medium | UI snapshots are stored without a per-user limit and never evicted from memory | Uncontrolled resource consumption · CWE-770 | P4 | Fixed | shared-state-bounds: "a person keeps at most MAX_TABS_PER_USER snapshots" |
 | 47 | Medium | In-page audit reports can be attached to arbitrary business records' history | Insufficient data authenticity · CWE-345 | P9 | Open |  |
 | 48 | Medium | SAML sign-in is not bound to the browser that started it, allowing login CSRF | Login CSRF · CWE-352 | P2 | Fixed | identity-csrf: "SAML: bound to the browser that started it" |
@@ -114,11 +114,11 @@ In the report's order (severity, then as found).
 | 83 | Low | Module-limited agent token can query task counts through the user's open Tasks table | Incorrect authorization · CWE-863 | P5 | Fixed | object-authz: "a token limited to finance sees no tasks table" |
 | 84 | Low | Captured network responses stay in the page after logout for the next user | Insufficient Session Cleanup · CWE-212 | P9 | Open |  |
 | 85 | Low | Nested invoke returns guest and staff text unwrapped on wrapping MCP connections | Prompt injection · CWE-1427 | P9 | Open |  |
-| 86 | Low | Concurrent payBill calls charge the same bill twice | Race condition · CWE-367 | P6 | Open |  |
+| 86 | Low | Concurrent payBill calls charge the same bill twice | Race condition · CWE-367 | P6 | Fixed | approvals-payments: #86 |
 | 87 | Low | Deleted or re-registered service keeps sending outcomes to its previous webhook | Incomplete cleanup · CWE-459 | P8 | Open |  |
 | 88 | Low | Service webhook signing secrets are stored in plaintext in Redis | Cleartext storage · CWE-312 | P7 | Open |  |
 | 89 | Low | Admin REST routes ignore the organisation's per-operation denies | Incorrect authorization · CWE-863 | P5 | Fixed | object-authz: "admin REST routes follow the organisation's per-operation denies" |
 | 90 | Low | Customers can cancel a checked-in or billed reservation, escaping the bill and locking the table | Improper Workflow Enforcement · CWE-841 | P5 | Fixed | object-authz: "cancelling follows the reservation life cycle" |
 | 91 | Low | Revoked sessions and agent tokens are accepted again when the Redis read fails | Fail-open access control · CWE-636 | P7 | Open |  |
-| 92 | Low | Payment reported as failed on the page stays redeemable and can still be charged | Improper workflow enforcement · CWE-841 | P6 | Open |  |
+| 92 | Low | Payment reported as failed on the page stays redeemable and can still be charged | Improper workflow enforcement · CWE-841 | P6 | Fixed | approvals-payments: #92 |
 | 93 | Low | Events delivery ignores the IdP per-operation denies of the caller | Missing authorization · CWE-862 | P8 | Open |  |
