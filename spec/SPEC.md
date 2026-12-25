@@ -1,6 +1,6 @@
 # NavWebMcp specification
 
-**Version 3.12.3.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
+**Version 3.13.0.** This is the normative definition of the NavWebMcp protocol. Where it and any other document in this repository disagree, this one wins. The guides ([protocol](../docs/protocol.md), [credits](../docs/credits.md), [UI components](../docs/ui-components-guide.md)) explain and give examples; the [agent skill](../skills/navwebmcp-agent/SKILL.md) is the consumer's side; [`CHANGELOG.md`](../CHANGELOG.md) says what changed when.
 
 Machine-readable parts are in [`schemas/`](schemas/): JSON Schemas (draft-07) for the twelve always-on operations, the `Result` envelope, the error object, and the error-code catalogue. They are generated from the reference implementation (`npm run gen:spec`), and a test fails when they drift.
 
@@ -191,6 +191,7 @@ An operation can name fields the server asks for when a caller doesn't know them
 
 ### 10.3 People's free text (≥ 2.9.0; wrapped by default on MCP since 3.0.0)
 - **10.3.1** Output fields holding free text a person wrote SHOULD be marked untrusted in their schema. On MCP each such field MUST arrive as `{ untrusted: string }`, in `structuredContent`, the text block, and the published schemas, unless the connection opts out with `?untrusted=plain` or `X-NavWebMcp-Untrusted: plain` (the header wins); then it MUST be a plain string. `?untrusted=wrap` and `X-NavWebMcp-Untrusted: wrap` stay accepted.
+- **10.3.2** (≥ 3.13.0) On a wrapping connection the server MUST also wrap: marked fields at every depth `invoke` allows (single and batch, in any mix); a confirmation's `preview.data` wherever it appears (`CONFIRMATION_REQUIRED`, `CONFIRMATION_STALE`, a dry run, inside `invoke`), read through the operation's declared preview schema; and every string of data it can't tie to an operation's schema, or of a preview with no declared schema. A field MAY be marked as untrusted at any depth (`UntrustedAny`): every string inside it is wrapped. The WebMCP `untrustedContentHint` MUST be true for every operation whose output schema has a marked field at any depth.
 
 ## 11. Access
 

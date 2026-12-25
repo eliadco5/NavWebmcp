@@ -7,6 +7,7 @@ import type { OperationContext } from "./types.js";
 import type { Role } from "./roles.js";
 import { roleSatisfies } from "./roles.js";
 import { PROTOCOL_NAME, PROTOCOL_VERSION } from "./protocol.js";
+import { containsUntrusted } from "./untrusted.js";
 
 export interface AgentBridgeRegistration {
   name: string;
@@ -30,13 +31,14 @@ export interface AgentBridgeRegistration {
 }
 
 export function webmcpAnnotations(
-  reg: Pick<AgentBridgeRegistration, "permission" | "requiresConfirmation" | "untrustedOutput" | "dispatchesOps">
+  reg: Pick<AgentBridgeRegistration, "permission" | "requiresConfirmation" | "untrustedOutput" | "dispatchesOps"> & { outputSchema?: unknown }
 ): ToolAnnotations {
   return {
     readOnlyHint: reg.permission === "read" && !reg.dispatchesOps,
     consequentialHint: reg.requiresConfirmation === true || reg.dispatchesOps === true,
     // invoke relays whatever the called op returns, which may be user-written text.
-    untrustedContentHint: reg.untrustedOutput === true || reg.dispatchesOps === true,
+    // 3.13.0 (security P9): any marked field in the output, at any depth.
+    untrustedContentHint: reg.untrustedOutput === true || reg.dispatchesOps === true || containsUntrusted(outputObject((reg.outputSchema ?? {}) as z.ZodRawShape, true)),
   };
 }
 

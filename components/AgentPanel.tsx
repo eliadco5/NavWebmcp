@@ -83,7 +83,8 @@ export function AgentPanel() {
           <div style={{ marginBottom: 16 }}>
             <p style={{ fontSize: 12, marginBottom: 4, color: "#a5b4fc" }}>Your agent token:</p>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <code style={{
+              {/* 3.13.0 (security P9): kept out of every bug-report capture. */}
+              <code data-bug-reporter-secret="" style={{
                 background: "#312e81", borderRadius: 4, padding: "4px 8px",
                 fontSize: 11, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
               }}>
@@ -96,7 +97,7 @@ export function AgentPanel() {
 
         <p style={{ fontSize: 12, marginBottom: 8, color: "#a5b4fc" }}>Claude Code:</p>
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <pre style={{ background: "#312e81", borderRadius: 6, padding: 10, fontSize: 11, overflowX: "auto", margin: 0 }}>
+          <pre data-bug-reporter-secret="" style={{ background: "#312e81", borderRadius: 6, padding: 10, fontSize: 11, overflowX: "auto", margin: 0 }}>
             {mcpCommand}
           </pre>
           {mcpCommand && (

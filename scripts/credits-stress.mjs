@@ -672,7 +672,7 @@ async function main() {
     const ids = new Set(storm.filter((r) => r.ok).map((r) => r.result.structuredContent?.reservation?.id));
     check("every answer names the same reservation", ids.size === 1, [...ids].join(","));
     const mine = await mcp(a.token, "invoke", { name: "listReservations", args: {} });
-    const rows = (mine.result?.structuredContent?.reservations ?? []).filter((r) => r.name === name && r.status !== "cancelled");
+    const rows = (mine.result?.structuredContent?.reservations ?? []).filter((r) => (r.name?.untrusted ?? r.name) === name && r.status !== "cancelled"); // 3.13.0: names arrive wrapped
     check("0 duplicate rows: one reservation in the store", rows.length === 1, `${rows.length} rows`);
 
     // Same key, other arguments: refused, nothing written.

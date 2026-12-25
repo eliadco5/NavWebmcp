@@ -14,13 +14,16 @@ import { AGENT_INSTRUCTIONS } from "@/lib/agent-instructions";
 import { registry } from "@/lib/operations";
 import type { Role } from "@/lib/auth";
 import { CHANNEL_HEADER } from "@/lib/constants";
-import { installCapture } from "@navwebmcp/bug-reporter";
+import { installCapture, resetDiagnostics, setSecretPatterns } from "@navwebmcp/bug-reporter";
+import { APP_SECRET_PATTERNS } from "@/lib/bugreport/secret-patterns";
 import { startUiRelay } from "@/lib/ui-relay/client";
 
 // Start recording console + network for "Report a bug" as early as client code
 // runs — before any panel's first fetch — so a report has the full history.
 // The 4s audit poll is left out: it's noise, and recentAudit covers it.
 installCapture({ ignoreUrls: [/\/api\/audit(\?|$)/] });
+// 3.13.0 (security P9): this app's tokens never leave the browser in a report.
+setSecretPatterns(APP_SECRET_PATTERNS);
 
 interface AuthUser {
   id: string;
@@ -274,7 +277,17 @@ export function Providers({ children }: { children: React.ReactNode }) {
     return result;
   }, [handleConfirmation]);
 
+  // 3.13.0 (security P9): what was captured belongs to whoever was signed in:
+  // dropped whenever the signed-in user or role changes, sign-out included.
+  const who = user ? `${user.id}|${user.role}` : "";
+  const lastWho = useRef<string | null>(null);
+  useEffect(() => {
+    if (lastWho.current !== null && lastWho.current !== who) void resetDiagnostics();
+    lastWho.current = who;
+  }, [who]);
+
   const logout = useCallback(async () => {
+    await resetDiagnostics();
     await fetch("/api/logout", { method: "POST" });
     setUser(null);
     setAgentToken(null);

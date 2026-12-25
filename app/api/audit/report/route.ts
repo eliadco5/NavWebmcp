@@ -4,7 +4,8 @@ import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
 import "@/lib/operations/server"; // populates the registry
-import { getOpByName, requestMeta } from "@navwebmcp/server";
+import { getOpByName, inputObject, requestMeta } from "@navwebmcp/server";
+import { consumeRateLimit } from "@/lib/rate-limit";
 import { roleSatisfies } from "@/lib/auth";
 import { auditLog } from "@/lib/auditlog";
 import { flushFeedNow } from "@/lib/shared-state";
@@ -38,6 +39,11 @@ export async function POST(req: NextRequest) {
   if (!user) {
     return Response.json({ success: false, error: { code: "UNAUTHENTICATED", message: "Login required." } }, { status: 401 });
   }
+  // 3.13.0 (security P9): a page reports a handful of its own writes, not floods.
+  const rate = await consumeRateLimit(`audit-report:${user.id}`, 120, 60);
+  if (!rate.allowed) {
+    return Response.json({ success: false, error: { code: "RATE_LIMITED", message: "Too many reports; slow down." } }, { status: 429, headers: { "Retry-After": String(Math.ceil(rate.retryAfterMs / 1000)) } });
+  }
   const text = await readTextCapped(req, MAX_BODY_BYTES);
   if (text instanceof Response) return text;
   if (text.length > MAX_BODY_BYTES) {
@@ -52,6 +58,13 @@ export async function POST(req: NextRequest) {
   const op = getOpByName().get(parsed.data.operation);
   if (!op?.runsInPage || !roleSatisfies(user.role, op.roles)) {
     return Response.json({ success: false, error: { code: "INVALID_INPUT", message: "Not an in-page operation." } }, { status: 400 });
+  }
+
+  // 3.13.0 (security P9): the input must be one the operation itself accepts
+  // (strict: an extra record-id key is refused), so a report can't be aimed at
+  // a record. Its target is never derived from its content either (lib/audit).
+  if (!inputObject(op.inputSchema).safeParse(parsed.data.input).success) {
+    return Response.json({ success: false, error: { code: "INVALID_INPUT", message: `The input isn't one ${op.name} accepts.` } }, { status: 400 });
   }
 
   const meta = { ...requestMeta("webmcp", req.headers), callId: crypto.randomUUID() };

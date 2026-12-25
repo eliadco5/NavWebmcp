@@ -162,7 +162,8 @@ describe('a view\'s calls are ordinary tool calls', () => {
     const slot = avail.structuredContent.slots.find((s: { available: boolean }) => s.available)
     const booked = await call('book', { date: slot.date, time: slot.time, partySize: 2, name: 'From the view', idempotencyKey: 'view-test-1', comment: 'Window, please', offersShown: true })
     expect(booked.isError, booked.content[0].text).toBeFalsy()
-    expect(booked.structuredContent.reservation.name).toBe('From the view')
+    // 3.13.0: the name a person typed is wrapped for the model too.
+    expect(booked.structuredContent.reservation.name).toEqual({ untrusted: 'From the view' })
     // 3.7.0: the comment the view sends is stored, and wrapped as untrusted for the model.
     expect(booked.structuredContent.reservation.comment).toEqual({ untrusted: 'Window, please' })
     expect(audited.some((a) => a.operation === 'book' && a.success && a.actor?.type === 'agent')).toBe(true)

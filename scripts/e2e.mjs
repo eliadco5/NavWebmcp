@@ -16,6 +16,8 @@ import { pathToFileURL } from "node:url";
 const req = createRequire(pathToFileURL(process.cwd() + "/package.json"));
 const { Client, StreamableHTTPClientTransport } = await import(pathToFileURL(req.resolve("@modelcontextprotocol/client")));
 
+/** 3.13.0: people's text arrives as { untrusted } on MCP; its value. */
+const txt = (v) => (v && typeof v === "object" && typeof v.untrusted === "string" ? v.untrusted : v);
 const argv = Object.fromEntries(process.argv.slice(2).map((a) => { const [k, v] = a.replace(/^--/, "").split("="); return [k, v ?? true]; }));
 const BASE = argv.base ?? "http://localhost:3000";
 const ERA = argv.era === "legacy" ? "legacy" : "modern";
@@ -136,7 +138,7 @@ check("same key + args → same reservation, replayed in _meta and a text block"
   k2._meta?.["navwebmcp/idempotency"]?.replayed === true && k2.content.some((b) => b.text?.startsWith("[idempotency]")), k2);
 check("a replay is charged 1 credit", k2._meta?.["navwebmcp/credits"]?.charged === 1, k2._meta);
 const mine = (await c.callTool({ name: "invoke", arguments: { name: "listReservations", args: {} } })).structuredContent.reservations;
-check("one reservation in the store", mine.filter((x) => x.name === keyed.name && x.status !== "cancelled").length === 1, mine.length);
+check("one reservation in the store", mine.filter((x) => txt(x.name) === txt(keyed.name) && x.status !== "cancelled").length === 1, mine.length);
 const k3 = await c.callTool({ name: "invoke", arguments: { name: "book", args: { ...keyed, partySize: 3 } } });
 check("same key + other args → IDEMPOTENCY_CONFLICT, not retryable", k3.isError && text(k3).code === "IDEMPOTENCY_CONFLICT" && text(k3).retryable === false, text(k3));
 const rk = k1.structuredContent?.reservation?.id;
@@ -814,7 +816,7 @@ console.log("3.3.0: the server asks for what's missing");
   await e.connect(t);
   const r4 = await e.callTool({ name: "invoke", arguments: { name: "book", args: {} } });
   if (ERA === "modern") {
-    check("with elicitation: two forms (details and the optional comment, then the times), then booked", forms.length === 2 && forms[0].includes("comment") && forms[1].join() === "time" && !r4.isError && r4.structuredContent?.reservation?.name === "E2E form", { forms, r: r4.structuredContent ?? r4.content });
+    check("with elicitation: two forms (details and the optional comment, then the times), then booked", forms.length === 2 && forms[0].includes("comment") && forms[1].join() === "time" && !r4.isError && txt(r4.structuredContent?.reservation?.name) === "E2E form", { forms, r: r4.structuredContent ?? r4.content });
   } else {
     // The 2025 handshake has no stateless elicitation (as for confirmation, above): the agent is asked instead.
     check("legacy era: no form; INPUT_REQUIRED for the agent instead", forms.length === 0 && r4.isError && text(r4).code === "INPUT_REQUIRED", { forms, r: r4.content });

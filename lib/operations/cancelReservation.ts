@@ -3,7 +3,7 @@ import { defineOperation } from "@navwebmcp/server";
 import { BookingStore, store } from "@/lib/store";
 import { ok, fail } from "@navwebmcp/server";
 import { Id, Confirm } from "./schemas";
-import { whenOf } from "./previews";
+import { reservationPreview, reservationPreviewSchema, whenOf } from "./previews";
 
 export const cancelReservation = defineOperation({
   name: "cancelReservation",
@@ -24,12 +24,13 @@ export const cancelReservation = defineOperation({
     cancelled: z.literal(true),
     reservationId: z.string(),
   },
+  previewSchema: reservationPreviewSchema,
   async preview({ reservationId }, ctx) {
     const r = store.getReservationById(reservationId);
     if (!r) return fail("NOT_FOUND", `Reservation ${reservationId} not found`);
     if (r.userId !== ctx.userId) return fail("FORBIDDEN", "You do not own this reservation");
     if (!BookingStore.cancellable(r) || store.bills.has(r.id)) return fail("INVALID_STATE", `Reservation ${reservationId} was checked in; it can't be cancelled.`, { hint: "A seated or billed reservation is checked out at the front desk, not cancelled." });
-    return ok({ summary: `Cancel reservation ${r.id} for ${r.name}, party of ${r.partySize}${whenOf(r)}.`, data: { reservation: r } });
+    return ok({ summary: `Cancel reservation ${r.id} for ${r.name}, party of ${r.partySize}${whenOf(r)}.`, data: { reservation: reservationPreview(r) } });
   },
   async handler({ reservationId, confirm }, ctx) {
     if (!confirm) {
