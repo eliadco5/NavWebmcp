@@ -6,6 +6,7 @@
 //   check that its client_id is the URL exactly, and cache it.
 // - Dynamic Client Registration (RFC 7591; deprecated by 2026-07-28 but still
 //   what many clients use): POST /api/oauth/register stores a client record.
+import { consumeRateLimit } from "@/lib/rate-limit";
 import crypto from "node:crypto";
 import { GuardedFetchError, guardedRequest } from "@/lib/net/guarded-fetch";
 import { z } from "zod";
@@ -39,7 +40,7 @@ const FETCH_TIMEOUT_MS = 3000;
 const CACHE_MS = 5 * 60 * 1000;
 
 export class ClientError extends Error {
-  constructor(public code: "invalid_client" | "invalid_request" | "invalid_client_metadata" | "invalid_redirect_uri", message: string) {
+  constructor(public code: "invalid_client" | "invalid_request" | "invalid_client_metadata" | "invalid_redirect_uri" | "too_many_requests", message: string) {
     super(message);
   }
 }
@@ -108,8 +109,9 @@ async function guardedFetch(url: URL): Promise<Response> {
 const MetadataDocument = z.object({
   client_id: z.string(),
   client_name: z.string().min(1).max(200),
-  redirect_uris: z.array(z.string()).min(1).max(20),
-  client_uri: z.string().optional(),
+  // 3.11.3: every stored string has a bound.
+  redirect_uris: z.array(z.string().max(500)).min(1).max(20),
+  client_uri: z.string().max(500).optional(),
   token_endpoint_auth_method: z.string().optional(),
 }).passthrough();
 
@@ -123,13 +125,26 @@ export function isMetadataClientId(clientId: string): boolean {
   }
 }
 
-async function fetchMetadataClient(clientId: string, now = Date.now()): Promise<OAuthClient> {
+/** 3.11.3: the most client metadata documents kept, and fetches per source. */
+const CACHE_MAX = 1000;
+const FETCHES_PER_SOURCE = { max: 20, windowS: 300 };
+
+async function fetchMetadataClient(clientId: string, source: string | undefined, now = Date.now()): Promise<OAuthClient> {
   const cache = (globalThis.__cimdCache ??= new Map());
   const hit = cache.get(clientId);
-  if (hit && now - hit.at < CACHE_MS) return hit.client;
+  if (hit && now - hit.at < CACHE_MS) {
+    // Most recently used last, so eviction drops the least recently used.
+    cache.delete(clientId);
+    cache.set(clientId, hit);
+    return hit.client;
+  }
+  if (hit) cache.delete(clientId);
   const url = new URL(clientId);
   const trusted = trustedClientHosts();
   if (trusted && !trusted.includes(url.hostname.toLowerCase())) throw new ClientError("invalid_client", `Clients from ${url.hostname} are not accepted here.`);
+  // 3.11.3: each new client id costs an outbound fetch; one source gets a few.
+  const limit = await consumeRateLimit(`cimd:${source ?? "unknown"}`, FETCHES_PER_SOURCE.max, FETCHES_PER_SOURCE.windowS, now);
+  if (!limit.allowed) throw new ClientError("too_many_requests", "Too many new clients from this address; try again later.");
   let res: Response;
   try {
     res = await guardedFetch(url);
@@ -160,14 +175,16 @@ async function fetchMetadataClient(clientId: string, now = Date.now()): Promise<
     kind: "cimd",
     ...(doc.client_uri && { clientUri: doc.client_uri }),
   };
+  for (const [k, v] of cache) { if (now - v.at >= CACHE_MS) cache.delete(k); }
+  while (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
   cache.set(clientId, { at: now, client });
   return client;
 }
 
 /** The client for a client_id, CIMD or registered; ClientError when unknown or invalid. */
-export async function getOAuthClient(clientId: string): Promise<OAuthClient> {
+export async function getOAuthClient(clientId: string, source?: string): Promise<OAuthClient> {
   if (!clientId || clientId.length > 512) throw new ClientError("invalid_client", "Missing or overlong client_id.");
-  if (isMetadataClientId(clientId)) return fetchMetadataClient(clientId);
+  if (isMetadataClientId(clientId)) return fetchMetadataClient(clientId, source);
   const rec = await getRecord<OAuthClient>("oauthClients", clientId);
   if (!rec) throw new ClientError("invalid_client", "Unknown client_id.");
   if (rec.disabled) throw new ClientError("invalid_client", "This client was deleted by an admin.");

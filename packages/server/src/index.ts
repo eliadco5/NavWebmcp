@@ -13,6 +13,7 @@ export * from "./roles.js";
 export * from "./types.js";
 export * from "./registry.js";
 export * from "./execute.js";
+export * from "./bounded.js";
 export * from "./dispatch.js";
 export * from "./paging.js";
 export * from "./refs.js";

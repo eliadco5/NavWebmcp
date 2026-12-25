@@ -781,7 +781,13 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
         }
       }
 
-      const client = server.server?.getClientVersion?.();
+      // 3.11.3: the client names itself; keep it short before it goes anywhere
+      // (the actor, records, the audit trail, the software register).
+      const declared = server.server?.getClientVersion?.();
+      const client = declared && {
+        name: typeof declared.name === "string" ? declared.name.slice(0, 100) : undefined,
+        version: typeof declared.version === "string" ? declared.version.slice(0, 50) : undefined,
+      };
       const clientId: string = authInfo?.clientId ?? userId;
       // A service is no agent client of a person's: nothing to record for the Agent tab.
       if (!service) await options.onClient?.(clientId, client?.name, client?.version);
@@ -895,6 +901,6 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
 
 // MCP Apps (3.1.0): host detection, the views the host installs, and the
 // ui:// resources. Node only, like the rest of this entry point.
-export { installApps, appsConfig, registerAppsResources, viewHtml, checkDashboard, checkReview, DASHBOARD_TOOL, REVIEW_TOOL, CONFIRMATION_TOKEN_META_KEY, type AppView, type AppsConfig } from "./apps/register.js";
+export { installApps, appsConfig, registerAppsResources, viewHtml, type ResourceReadMeter, checkDashboard, checkReview, DASHBOARD_TOOL, REVIEW_TOOL, CONFIRMATION_TOKEN_META_KEY, type AppView, type AppsConfig } from "./apps/register.js";
 export * from "./apps/hosts.js";
 export * from "./apps/constants.js";

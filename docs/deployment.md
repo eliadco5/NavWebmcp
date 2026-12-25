@@ -165,7 +165,8 @@ The person's role and grants come from the same `IDP_ROLE_MAP`, `IDP_PERMISSION_
 | Admin access | `/api/admin/*` and `admin.*` operations behind one guard; denied attempts are audited |
 | Activity feed scoping | `/api/audit` shows non-admins only their own calls in full |
 | Flow control | SMB-style credits per agent client and per person: charged by op type, size and run time, granted back under server control; plain-language hints in results ([Credits](credits.md)) |
-| Request shape limits | Nesting ≤ 3 levels and ≤ 200 operations per request (`FANOUT_LIMIT`), 15 s handler deadline, 64 KB JSON bodies |
+| Request shape limits | Nesting ≤ 3 levels, ≤ 200 operations and ≤ 4 MB of results per request (`FANOUT_LIMIT`), `$ref` arguments ≤ 64 KB once filled in, ≤ 20 messages per JSON-RPC batch, 15 s handler deadline, 64 KB JSON bodies counted as received on every route (16 KB OAuth, 256 KB SAML ACS), operation names ≤ 128 characters, search globs matched in linear time (3.11.3) |
+| Anonymous outbound fetches (3.11.3) | Client metadata documents: at most 20 uncached lookups per address per 5 minutes, a cache of at most 1,000 clients, each URI ≤ 500 characters |
 | Sign-in throttle | 10 failed sign-ins per IP per 5 minutes, then HTTP 429 |
 | Capability versioning | DJB2 hash over each operation's full schemas, flags and cost — agents detect registry changes |
 | Idempotent writes | A keyed write runs at most once per user, operation and key, across instances ([protocol § 5](protocol.md#5-execute)) |

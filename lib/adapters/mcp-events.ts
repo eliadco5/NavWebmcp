@@ -68,6 +68,24 @@ function checkMcpName(c: HandlerContext, params: unknown): void {
   }
 }
 
+/** 3.11.3: a read of an MCP Apps view, charged to the caller's credits like a
+ *  read call, so repeated reads stop once its budget is spent. Services aren't
+ *  metered (3.9.0). */
+export async function meterResourceRead(read: { uri: string; bytes: number }, extra: unknown): Promise<void> {
+  const c = extra as HandlerContext;
+  if (c?.http?.authInfo?.extra?.service) return;
+  const { actor } = viewerOf(c);
+  const started = performance.now();
+  const meta = { ...requestMeta("mcp", c?.http?.req?.headers), callId: globalThis.crypto.randomUUID() };
+  const admission = await creditsPort()?.admit({ operation: "resources/read", args: { uri: read.uri }, actor, meta });
+  if (admission && !admission.admitted) {
+    throw new ProtocolError(-32000, admission.credits.hint ?? "Out of credits; retry later.", { limit: "credits", ...(admission.credits.retryAfterMs !== undefined && { retryAfterMs: admission.credits.retryAfterMs }) });
+  }
+  // Charged like a read, not by the view's size: a view is a few hundred kB of
+  // the server's own code, and an Apps host reads several on connect.
+  if (admission?.admitted) await admission.finish({ durationMs: performance.now() - started, responseBytes: 0, nestedOps: 0 });
+}
+
 /** Run one events/* request under the credits port: admitted first, settled whatever happens. */
 async function metered<T extends object>(operation: string, params: unknown, c: HandlerContext, actor: Actor, run: () => Promise<T>): Promise<Record<string, unknown>> {
   const { result, credits } = await settled(operation, params, c, actor, run);

@@ -1,3 +1,4 @@
+import { jsonPreview, jsonSize } from "./bounded.js";
 import { fail, invalidInput } from "./result.js";
 import { inputObject, checkOutput } from "./schema.js";
 import { sharedStateDegraded } from "./ports/degraded.js";
@@ -162,8 +163,9 @@ const KEEP_WHEN_MASKED = new Set(["FORBIDDEN", "HANDLER_TIMEOUT", "IDEMPOTENCY_I
  *  a hidden name answers exactly like a made-up one. */
 function maskInternal(result: Result<unknown>, access: Access, self: string, args: Record<string, unknown>): Result<unknown> {
   if (result.success) return result;
+  // 3.11.3: a bounded look at the arguments, never their whole serialisation.
   let given = "";
-  try { given = JSON.stringify(args ?? {}); } catch { /* unserialisable: nothing given */ }
+  try { given = jsonPreview(args ?? {}, 64 * 1024); } catch { /* unserialisable: nothing given */ }
   const names = registry
     .filter((o) => o.name !== self && hiddenFrom(access, o) && !new RegExp(`\\b${o.name}\\b`).test(given))
     .map((o) => o.name);
@@ -187,11 +189,19 @@ export type ExecuteStage =
   | "credits" | "fanout" | "lookup" | "rbac" | "scope" | "rate" | "input" | "idempotency" | "confirmation" | "handler";
 
 /** Fan-out limits for one request (invoke batches, composites, invoke inside invoke). */
+/** What an operation name can look like: an identifier of at most 128 characters. */
+const OP_NAME_SHAPE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+/** The name a call with an impossible one is handled under (3.11.3). */
+export const INVALID_OP_NAME = "invalid_operation_name";
+
 export const FANOUT = {
   /** Deepest nesting allowed: invoke(0) → invoke(1) → book(2) → createReservation(3). */
   maxDepth: 3,
   /** Most operations one top-level call may run underneath it. */
   maxNested: 200,
+  /** 3.11.3: the most result data (JSON bytes) the calls under one top-level
+   *  call may produce together; past it, the rest are refused with FANOUT_LIMIT. */
+  maxResultBytes: 4 * 1024 * 1024,
 };
 
 /** Default handler deadline (ms); OP_DEADLINE_MS overrides, op.deadlineMs per op. */
@@ -232,6 +242,10 @@ export async function executeDetailed(
   args: Record<string, unknown>,
   ctx: OperationContext
 ): Promise<ExecuteDetail> {
+  // 3.11.3: a name no operation could have (too long, or not an identifier) is
+  // looked up, suggested from, audited and counted as this fixed label instead,
+  // so whatever a caller sends, what this call does and records stays small.
+  if (typeof name !== "string" || !OP_NAME_SHAPE.test(name)) name = INVALID_OP_NAME;
   const started = performance.now();
   const startedAt = Date.now();
   const actor = ctx.actor ?? defaultActor(ctx);
@@ -344,6 +358,9 @@ export async function executeDetailed(
     }
     if (fanout.count > FANOUT.maxNested) {
       return finish("fanout", fail("FANOUT_LIMIT", `One request may run at most ${FANOUT.maxNested} operations; '${name}' was not run. Split the work into several requests.`));
+    }
+    if ((fanout.bytes ?? 0) > FANOUT.maxResultBytes) {
+      return finish("fanout", fail("FANOUT_LIMIT", `This request's results already exceed ${FANOUT.maxResultBytes} bytes; '${name}' was not run. Ask for less per request (paging, fields), or split the work.`));
     }
   }
 
@@ -589,6 +606,16 @@ export async function executeDetailed(
     if (result.success && op.listInfo && page) {
       result = await applyPage(op.listInfo, result.data as Record<string, unknown>, page, cursorBinding(), opened);
       if (!result.success) return finish("input", result);
+    }
+    // 3.11.3: what the calls under one request produce, together, is bounded.
+    if (nested && result.success) {
+      const fanout = meta.fanout!;
+      fanout.bytes = (fanout.bytes ?? 0) + jsonSize(result.data, FANOUT.maxResultBytes + 1);
+      // Calls run in parallel all start before any finishes: one that ends past
+      // the budget is dropped too, so what the request holds stays bounded.
+      if (fanout.bytes > FANOUT.maxResultBytes) {
+        return finish("fanout", fail("FANOUT_LIMIT", `This request's results exceed ${FANOUT.maxResultBytes} bytes; the result of '${name}' was dropped. Ask for less per request (paging, fields), or split the work.`));
+      }
     }
     return finish("handler", result);
   } catch (err) {

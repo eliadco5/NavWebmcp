@@ -1,4 +1,5 @@
 import type { Role } from "@/lib/auth";
+import { jsonPreview, jsonSize } from "@navwebmcp/server";
 import {
   installCallLog,
   type ActorAssurance, type ActorType, type AgentIdentity, type CallRecord, type Channel,
@@ -69,10 +70,18 @@ export const MAX_ENTRY_JSON = 2048;
 /** `v` as stored in the feed: itself when small, else a preview of its JSON. */
 export function clipForFeed<T>(v: T): T | { truncated: true; bytes: number; preview: string } {
   if (v === undefined) return v;
-  let json: string;
-  try { json = JSON.stringify(v) ?? ""; } catch { return { truncated: true, bytes: 0, preview: "[unserialisable]" }; }
-  return json.length <= MAX_ENTRY_JSON ? v : { truncated: true, bytes: json.length, preview: json.slice(0, MAX_ENTRY_JSON) };
+  // 3.11.3: measured and previewed with bounded work; a value that would
+  // serialise to hundreds of megabytes costs no more than a small one, and the
+  // preview is a fresh copy, not a slice that keeps the whole string alive.
+  let size: number;
+  try { size = jsonSize(v, MAX_ENTRY_JSON + 1); } catch { return { truncated: true, bytes: 0, preview: "[unserialisable]" }; }
+  if (size <= MAX_ENTRY_JSON) return v;
+  return { truncated: true, bytes: jsonSize(v, 64 * 1024 * 1024), preview: jsonPreview(v, MAX_ENTRY_JSON) };
 }
+
+/** 3.11.3: the longest a caller-supplied label (operation, agent name, request id…) is kept. */
+export const MAX_LABEL = 128;
+const clip = (s: string | undefined, max = MAX_LABEL) => (s === undefined ? s : s.length > max ? s.slice(0, max) : s);
 
 class AuditLog {
   private entries: AuditEntry[] = [];
@@ -84,7 +93,7 @@ class AuditLog {
     return this.push({
       id: c.meta.callId ?? crypto.randomUUID(),
       timestamp: new Date().toISOString(),
-      operation: c.operation,
+      operation: clip(c.operation)!,
       input: clipForFeed(c.input) as Record<string, unknown>,
       output: clipForFeed(c.output),
       success: c.success,
@@ -94,9 +103,9 @@ class AuditLog {
       actorType: c.actor.type,
       assurance: c.actor.assurance,
       sessionId: c.actor.sessionId,
-      agent: c.actor.agent,
+      agent: c.actor.agent && { ...c.actor.agent, ...(c.actor.agent.name !== undefined && { name: clip(c.actor.agent.name, 100) }), ...(c.actor.agent.version !== undefined && { version: clip(c.actor.agent.version, 50) }) },
       channel: c.meta.channel,
-      requestId: c.meta.requestId,
+      requestId: clip(c.meta.requestId),
       callId: c.meta.callId,
       parentCallId: c.meta.parentCallId,
       errorCode: c.errorCode,
@@ -136,7 +145,7 @@ class AuditLog {
     const entry: AuditEntry = {
       id: crypto.randomUUID(),
       timestamp: new Date().toISOString(),
-      operation,
+      operation: clip(operation)!,
       input: clipForFeed(input) as Record<string, unknown>,
       output: clipForFeed(output),
       success,

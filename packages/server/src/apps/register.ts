@@ -271,13 +271,25 @@ const attr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").rep
 export function viewHtml(name: string, origin?: string): string {
   const html = appsConfig()?.views[name]?.html ?? "";
   if (!origin || !/^https?:\/\/[^\s"<>]+$/.test(origin)) return html;
-  return html.replace("<head>", `<head>\n<meta name="navwebmcp-origin" content="${attr(origin)}">`);
+  // 3.11.3: built once per view and origin, not on every read.
+  const key = `${name}\n${origin}`;
+  const cached = viewCache.get(key);
+  if (cached?.html === html) return cached.out;
+  const out = html.replace("<head>", `<head>\n<meta name="navwebmcp-origin" content="${attr(origin)}">`);
+  if (viewCache.size > 64) viewCache.clear();
+  viewCache.set(key, { html, out });
+  return out;
 }
+const viewCache = new Map<string, { html: string; out: string }>();
+
+/** 3.11.3: called before each read of a view, with its size: throw to refuse it
+ *  (the host charges it to the caller's credits, say). */
+export type ResourceReadMeter = (read: { uri: string; bytes: number }, extra: unknown) => Promise<void>;
 
 /** Serve every view as a ui:// resource. Registered on every connection (a
  *  host may read a view on a request that doesn't repeat its capabilities);
  *  only Apps hosts are pointed at them. `origin`: the site's, for links. */
-export function registerAppsResources(server: McpServer, opts: { origin?: string } = {}): void {
+export function registerAppsResources(server: McpServer, opts: { origin?: string; meter?: ResourceReadMeter } = {}): void {
   for (const [name, view] of Object.entries(appsConfig()?.views ?? {})) {
     const meta = { ui: { prefersBorder: true } };
     registerAppResource(
@@ -285,7 +297,11 @@ export function registerAppsResources(server: McpServer, opts: { origin?: string
       `view-${name}`,
       view.uri,
       { title: view.title, description: view.description, mimeType: APP_MIME_TYPE, _meta: meta },
-      async () => ({ contents: [{ uri: view.uri, mimeType: APP_MIME_TYPE, text: viewHtml(name, opts.origin), _meta: meta }] }),
+      async (_uri: unknown, extra: unknown) => {
+        const text = viewHtml(name, opts.origin);
+        await opts.meter?.({ uri: view.uri, bytes: text.length }, extra);
+        return { contents: [{ uri: view.uri, mimeType: APP_MIME_TYPE, text, _meta: meta }] };
+      },
     );
   }
 }

@@ -129,7 +129,9 @@ export async function touch(id: string, seen: Omit<SeenRecord, "at"> = {}, now =
 
 /** Remember which agent software a client runs. Written when it changes (per
  *  instance), so it costs nothing on the steady-state call path. */
-export async function noteAgentSoftware(clientId: string, name?: string, version?: string): Promise<void> {
+export async function noteAgentSoftware(clientId: string, rawName?: string, rawVersion?: string): Promise<void> {
+  // 3.11.3: self-declared, so kept short whoever calls this.
+  const name = rawName?.slice(0, 100), version = rawVersion?.slice(0, 50);
   if (!name && !version) return;
   const key = `sw:${clientId}`;
   const sig = `${name ?? ""}@${version ?? ""}`;
