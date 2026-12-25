@@ -26,5 +26,7 @@ export async function DELETE(req: NextRequest) {
   }
   const r = await managementService.revokeClient(parsed.data.clientId, admin.actor, admin.info);
   if (!r.found) return Response.json({ success: false, error: { code: "NOT_FOUND", message: "No such agent client." } }, { status: 404 });
+  // 3.12.2 (security P7): not stored in the shared store: not in force everywhere.
+  if (r.unavailable) return Response.json({ success: false, error: { code: "UNAVAILABLE", message: `Not revoked: ${r.unavailable}`, retryable: true } }, { status: 503, headers: { "Retry-After": "5" } });
   return Response.json({ success: true, data: r });
 }

@@ -21,7 +21,7 @@ import { z } from "zod";
 import { eventLog, eventsRetentionMs, posMs, wrapUntrusted, comparePos, type LogPosition } from "@navwebmcp/server";
 import { EVENT_TYPE_BY_NAME } from "../types";
 import { argsHash, mintCursor, visible, type Viewer } from "../poll";
-import { currentViewer, revocation as accessRevocation, terminationError, type Revocation } from "../access";
+import { currentViewer, recheck, terminationError, type Revocation } from "../access";
 import { backend, openSecret, type PendingDelivery, type WebhookRecord } from "./store";
 import { newWebhookId, postSigned, MAX_BODY_BYTES } from "./sign";
 
@@ -45,7 +45,7 @@ type Record_ = Omit<WebhookRecord, "pending"> & { pending: PendingEvent[]; ackPo
 export function viewerOf(rec: Pick<WebhookRecord, "subscriber">): Viewer {
   const s = rec.subscriber;
   // The role as it is now, where the user still exists; else as it was.
-  return currentViewer({ userId: s.userId, role: s.role, clientId: s.clientId, ...(s.scope && { scope: s.scope }) });
+  return currentViewer({ userId: s.userId, role: s.role, clientId: s.clientId, ...(s.scope && { scope: s.scope }), ...(s.tokenExp !== undefined && { tokenExp: s.tokenExp }) });
 }
 
 /** The webhook cursors are bound to the user, the type and the arguments (not
@@ -65,10 +65,6 @@ function secretsOf(rec: WebhookRecord, now: number): string[] {
   return out;
 }
 
-/** Why the subscriber may no longer receive this event type, or null (../access.ts). */
-function revocation(rec: WebhookRecord): Promise<Revocation | null> {
-  return accessRevocation(rec.name, rec.arguments, viewerOf(rec), rec.subscriber.sid);
-}
 
 async function terminate(rec: WebhookRecord, why: Revocation, now: number): Promise<void> {
   await postSigned({
@@ -101,13 +97,15 @@ export async function drainSubscription(id: string, now = Date.now()): Promise<D
       await b.del(id);
       return { ...result, expired: true };
     }
-    const revoked = await revocation(rec);
-    if (revoked) {
-      await terminate(rec, revoked, now);
+    // 3.12.3 (security P8): the subscriber as they are now (../access.ts):
+    // token unexpired, not a service, current grants and denies.
+    const checked = await recheck(rec.name, rec.arguments, viewerOf(rec), rec.subscriber.sid, now);
+    if ("why" in checked) {
+      await terminate(rec, checked.why, now);
       return { ...result, terminated: true };
     }
     const type = EVENT_TYPE_BY_NAME.get(rec.name)!;
-    const viewer = viewerOf(rec);
+    const viewer = checked.viewer;
 
     // 1. Read the log past scanPos. A position older than the retention may have
     //    lost events: resume from the floor, and tell the client (a gap).
@@ -115,6 +113,12 @@ export async function drainSubscription(id: string, now = Date.now()): Promise<D
     if (rec.scanT < floor) {
       rec.gapPending = true;
       if (posMs(rec.scanPos) < floor) rec.scanPos = `${floor}-0`;
+    }
+    // 3.11.4: entries after scanPos removed by the count limit are a gap too.
+    const trimmed = (await eventLog().trimmedUpTo?.(rec.name)) ?? "0-0";
+    if (comparePos(rec.scanPos, trimmed) < 0) {
+      rec.gapPending = true;
+      rec.scanPos = trimmed;
     }
     // Where the watermark starts: nothing before here is owed to this subscription.
     if (rec.ackPos === undefined) rec.ackPos = rec.scanPos;

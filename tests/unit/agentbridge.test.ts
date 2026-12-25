@@ -362,6 +362,26 @@ describe("call — confirmation", () => {
     expect(result.success).toBe(true);
   });
 
+  // 3.12.1 (security P6, finding #14): a site-approved write is decided on the
+  // site's own page (a popup), never in the page's dialog the agent's page draws.
+  it("a site approval opens the site's page, not the dialog, then re-sends with the token", async () => {
+    const { AgentBridge } = await import("@navwebmcp/server/webmcp");
+    const SITE = { ...CONF, approvalUrl: "/approve/abc" };
+    const handler = vi.fn(async (input: Record<string, unknown>) =>
+      input.confirmationToken === CONF.token
+        ? { success: true, data: { cancelled: true } }
+        : { success: false, error: { code: "CONFIRMATION_REQUIRED", message: "Needs approval", retryable: false, confirmation: SITE } });
+    const onConfirmation = vi.fn().mockResolvedValue(true);
+    const onSecureInput = vi.fn().mockResolvedValue(undefined);
+    const bridge = new AgentBridge({ getUserId: () => "u_alice", getUserRole: () => "customer", onConfirmation, onSecureInput });
+    bridge.register({ ...confirmFieldOp, handler });
+    const result = await bridge.call("confirmFieldOp", { reservationId: "res_001" }) as { success: boolean };
+    expect(onConfirmation).not.toHaveBeenCalled();
+    expect(onSecureInput).toHaveBeenCalledWith(expect.objectContaining({ mode: "url", url: "/approve/abc" }));
+    expect(handler).toHaveBeenLastCalledWith({ reservationId: "res_001", confirmationToken: "tok_1" }, expect.anything(), expect.anything());
+    expect(result.success).toBe(true);
+  });
+
   // 3.11.1 (security P1): leaving the handler out used to approve everything.
   it("without onConfirmation a confirmed write is refused, never re-sent with its token", async () => {
     const { AgentBridge } = await import("@navwebmcp/server/webmcp");
@@ -462,6 +482,7 @@ describe("call — confirmation", () => {
       revokeAgentClient: { clientId: "c_test" },
       revokeSession: { sessionId: "s_test" },
       setClientCreditPolicy: { kind: "agent", id: "c_test", frozen: true },
+      releaseUserReservations: { userId: "u_test" },
     };
 
     it("ops with their own confirm field: skip the dialog when confirm:true is passed", async () => {
@@ -481,6 +502,7 @@ describe("call — confirmation", () => {
         "checkOutGuest",
         "deleteTask",
         "issueRefund",
+        "releaseUserReservations",
         "revokeAgentClient",
         "revokeSession",
         "setClientCreditPolicy",

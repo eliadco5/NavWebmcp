@@ -13,6 +13,7 @@
 // another. A Redis failure falls back to memory (same policy as
 // lib/feature-intros/seen-store.ts).
 import { getRedis } from "@/lib/shared-state/redis";
+import { isStateLockHeld } from "@/lib/shared-state/mutex";
 import type { Result } from "@navwebmcp/server";
 import type { UiCommand, UiPageSnapshot } from "@navwebmcp/server";
 import { installUiRelay, type StoredSnapshot } from "@navwebmcp/server";
@@ -54,19 +55,48 @@ function warn(what: string, err: unknown) {
 
 // ── Snapshots ────────────────────────────────────────────────────────────────
 
+/** 3.11.4: the most tabs kept per person; a new one past it displaces the stalest. */
+export const MAX_TABS_PER_USER = 16;
+/** 3.11.4: the most queued commands kept per tab, and uncollected results in memory. */
+const MAX_QUEUE = 50;
+const MAX_MEMORY_RESULTS = 2000;
+
+/** 3.11.4: remove what has outlived its TTL from memory (not just skip it on read). */
+function sweep(now: number): void {
+  const mem = memory();
+  for (const [user, pages] of mem.pages) {
+    for (const [tab, p] of pages) if (now - p.updatedAt >= SNAPSHOT_TTL_MS) { pages.delete(tab); mem.queues.delete(`${user}:${tab}`); }
+    if (!pages.size) mem.pages.delete(user);
+  }
+  while (mem.results.size > MAX_MEMORY_RESULTS) mem.results.delete(mem.results.keys().next().value!);
+}
+
 export async function putSnapshot(userId: string, snap: UiPageSnapshot, now = Date.now()): Promise<void> {
   const stored: StoredSnapshot = { ...snap, updatedAt: now };
+  sweep(now);
   const mem = memory();
   if (!mem.pages.has(userId)) mem.pages.set(userId, new Map());
-  mem.pages.get(userId)!.set(snap.tabId, stored);
+  const pages = mem.pages.get(userId)!;
+  pages.delete(snap.tabId);
+  while (pages.size >= MAX_TABS_PER_USER) {
+    const stalest = [...pages.values()].sort((a, b) => a.updatedAt - b.updatedAt)[0];
+    pages.delete(stalest.tabId);
+  }
+  pages.set(snap.tabId, stored);
 
   const r = await redis();
   if (!r) return;
   try {
+    const k = key("pages", userId);
     await r.multi()
-      .hSet(key("pages", userId), snap.tabId, JSON.stringify(stored))
-      .expire(key("pages", userId), Math.ceil((SNAPSHOT_TTL_MS * 2) / 1000))
+      .hSet(k, snap.tabId, JSON.stringify(stored))
+      .expire(k, Math.ceil((SNAPSHOT_TTL_MS * 2) / 1000))
       .exec();
+    // 3.11.4: expired and surplus tabs leave the Redis hash too.
+    const all = Object.entries(await r.hGetAll(k)).map(([tab, v]) => ({ tab, at: (JSON.parse(v) as StoredSnapshot).updatedAt }));
+    const keep = new Set(all.filter((t) => now - t.at < SNAPSHOT_TTL_MS).sort((a, b) => b.at - a.at).slice(0, MAX_TABS_PER_USER).map((t) => t.tab));
+    const drop = all.map((t) => t.tab).filter((t) => !keep.has(t));
+    if (drop.length) await r.hDel(k, drop);
   } catch (err) { warn("snapshot write", err); }
 }
 
@@ -113,6 +143,7 @@ export async function enqueueCommand(userId: string, tabId: string, cmd: UiComma
     try {
       await r.multi()
         .rPush(key("queue", userId, tabId), JSON.stringify(cmd))
+        .lTrim(key("queue", userId, tabId), -MAX_QUEUE, -1)
         .expire(key("queue", userId, tabId), RESULT_TTL_S)
         .exec();
       return;
@@ -120,7 +151,7 @@ export async function enqueueCommand(userId: string, tabId: string, cmd: UiComma
   }
   const q = `${userId}:${tabId}`;
   const mem = memory();
-  mem.queues.set(q, [...(mem.queues.get(q) ?? []), cmd]);
+  mem.queues.set(q, [...(mem.queues.get(q) ?? []), cmd].slice(-MAX_QUEUE));
 }
 
 /** Take every pending command for this tab (each is delivered once). */
@@ -153,6 +184,7 @@ export async function putResult(userId: string, cmdId: string, result: Result<un
     } catch (err) { warn("result write", err); }
   }
   memory().results.set(`${userId}:${cmdId}`, result);
+  sweep(Date.now());
 }
 
 async function takeResult(userId: string, cmdId: string): Promise<Result<unknown> | undefined> {
@@ -179,13 +211,38 @@ export async function awaitResult(
   cmdId: string,
   { timeoutMs = relayTuning.timeoutMs, pollMs = relayTuning.pollMs }: { timeoutMs?: number; pollMs?: number } = {}
 ): Promise<Result<unknown> | undefined> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const result = await takeResult(userId, cmdId);
-    if (result) return result;
-    if (Date.now() >= deadline) return undefined;
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  // 3.11.4: never wait on a tab while holding the instance's state lock (a ui_*
+  // call inside a locked batch): that stalls every other request here. Take
+  // what is there now, and let the caller ask again with ui_get_state.
+  if (isStateLockHeld()) return takeResult(userId, cmdId);
+  // ...and a person waits on at most a few tabs at once.
+  const waiting = (globalThis.__uiRelayWaits ??= new Map<string, number>());
+  const mine = waiting.get(userId) ?? 0;
+  if (mine >= maxWaitsPerUser()) return takeResult(userId, cmdId);
+  waiting.set(userId, mine + 1);
+  try {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const result = await takeResult(userId, cmdId);
+      if (result) return result;
+      if (Date.now() >= deadline) return undefined;
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+  } finally {
+    const left = (waiting.get(userId) ?? 1) - 1;
+    if (left <= 0) waiting.delete(userId); else waiting.set(userId, left);
   }
+}
+
+/** 3.11.4: relay waits one person may have at once (UI_RELAY_MAX_WAITS, default 3). */
+function maxWaitsPerUser(): number {
+  const n = Number(process.env.UI_RELAY_MAX_WAITS);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 3;
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __uiRelayWaits: Map<string, number> | undefined;
 }
 
 installUiRelay({

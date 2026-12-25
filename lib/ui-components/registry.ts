@@ -35,6 +35,8 @@ export interface UiComponentRegistration {
   setState: (next: State) => void;
   actions?: Record<string, UiActionDef>;
   getView?: () => { total?: number; shown?: number } | undefined;
+  /** 3.12.0: the operation whose data it shows (searchTasks for the Tasks table). */
+  operation?: string;
 }
 
 interface Entry {
@@ -185,6 +187,7 @@ export class UiComponentRegistry {
       version: entry.version,
       actions: Object.entries(entry.reg.actions ?? {}).map(([name, a]) => ({ name, description: a.description })),
       ...(view && { view }),
+      ...(entry.reg.operation && { operation: entry.reg.operation }),
     };
   }
 

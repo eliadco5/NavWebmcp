@@ -29,7 +29,8 @@ function obs(over: Partial<CallObservation> & { actorType?: 'human' | 'agent' | 
   }
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await import('@/lib/operations/index')
   jar.clear()
   delete process.env.REDIS_URL
   delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT

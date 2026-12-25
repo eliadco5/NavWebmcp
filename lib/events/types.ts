@@ -16,6 +16,10 @@ export interface EventType {
   /** The modules it belongs to (2.10.0): a scoped agent token may subscribe
    *  only when it may use an operation in one of them. */
   modules: string[];
+  /** 3.12.3 (security P8): the read operations that expose the same data. The
+   *  caller, with their current grants, denies and token scope, must be able to
+   *  call one of them to list, subscribe to or receive this type. */
+  readers?: string[];
   /** A caller below support only receives events it owns (its own reservations). */
   ownerScoped?: boolean;
   /** 3.8.0: private to its owner and the agent client it is for, whatever the
@@ -40,6 +44,7 @@ export const EVENT_TYPES: readonly EventType[] = [
   {
     name: "reservation.created",
     modules: ["reservation"],
+    readers: ["listReservations", "getReservation", "listAllReservations", "listFrontDeskReservations"],
     description: "A reservation was booked (by a guest, the front desk or an agent). Customers receive only their own.",
     roles: ["customer", "support", "admin"],
     ownerScoped: true,
@@ -59,6 +64,7 @@ export const EVENT_TYPES: readonly EventType[] = [
   {
     name: "reservation.cancelled",
     modules: ["reservation"],
+    readers: ["listReservations", "getReservation", "listAllReservations", "listFrontDeskReservations"],
     description: "A reservation was cancelled. Customers receive only their own.",
     roles: ["customer", "support", "admin"],
     ownerScoped: true,
@@ -76,6 +82,7 @@ export const EVENT_TYPES: readonly EventType[] = [
   {
     name: "table.status_changed",
     modules: ["housekeeping", "frontoffice"],
+    readers: ["getOccupancy", "getTableCleaningStatus", "getCheckinStatus"],
     description: "A table changed status: occupancy (a guest was seated or left) or cleaning (housekeeping).",
     roles: ["support", "admin"],
     args: {
@@ -93,6 +100,7 @@ export const EVENT_TYPES: readonly EventType[] = [
   {
     name: "task.assigned",
     modules: ["tasks"],
+    readers: ["searchTasks", "getMyTasks"],
     description: "A task was created with an assignee, or given a new one.",
     roles: ["support", "admin"],
     args: {

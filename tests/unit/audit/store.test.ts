@@ -78,16 +78,19 @@ describe('redis backend', () => {
   // A fake that implements exactly the commands the store uses, including the
   // compare-and-set semantics of its Lua append script.
   function fakeRedis() {
-    const state = { head: '' as string, stream: [] as { id: string; message: Record<string, string> }[] }
+    const state = { head: '' as string, hwm: '' as string, floor: '' as string, stream: [] as { id: string; message: Record<string, string> }[] }
     const seqOf = (id: string) => Number(id.split('-')[0])
     return {
       state,
       isReady: true,
-      async get() { return state.head || null },
-      async eval(_script: string, { arguments: [expected, next, seq, json] }: { keys: string[]; arguments: string[] }) {
+      // 3.13.1: the head, the signed high-water mark and the retention floor.
+      async get(k: string) { return (k.endsWith(':hwm') ? state.hwm : k.endsWith(':floor') ? state.floor : state.head) || null },
+      async set(k: string, v: string) { if (k.endsWith(':floor')) state.floor = v; return 'OK' },
+      async eval(_script: string, { arguments: [expected, next, seq, json, hwm] }: { keys: string[]; arguments: string[] }) {
         if (state.head !== expected) return state.head
         state.stream.push({ id: `${seq}-0`, message: { e: json } })
         state.head = next
+        if (hwm && Number(seq) > Number(state.hwm.split(':')[0] || 0)) state.hwm = hwm
         return 'OK'
       },
       async xRange(_k: string, from: string, to: string, { COUNT }: { COUNT: number }) {

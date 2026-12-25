@@ -15,7 +15,7 @@ import type { Actor, CallMeta, Operation } from "./types.js";
 import { executeDetailed, requestMeta, serviceContext } from "./execute.js";
 import type { ConfirmationInfo, CreditInfo, IdempotencyInfo, ProtocolError, Result } from "./result.js";
 import { FORMAT_HEADER, TEXT_FORMATS, type TextFormat } from "./protocol.js";
-import { UNTRUSTED_HEADER, untrustedModeFrom, wrapUntrusted, wrappedShape, type UntrustedMode } from "./untrusted.js";
+import { UNTRUSTED_HEADER, untrustedModeFrom, wrapAllStrings, wrapUntrusted, wrappedShape, type UntrustedMode } from "./untrusted.js";
 import { creditCost } from "./credits-cost.js";
 import { isIdempotentOp } from "./ports/idempotency.js";
 import { approvalsPort } from "./ports/approvals.js";
@@ -35,6 +35,10 @@ import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 export interface McpToolsOptions {
   /** Runs after every tool call, whatever happened: persist state, say. */
   afterCall?: () => Promise<void> | void;
+  /** 3.11.4: wraps each tool call (`name` is the operation): run it under the
+   *  host's state lock, say, so its reads and writes can't interleave with
+   *  another request's reload. */
+  runCall?: <T>(name: string, run: () => Promise<T>) => Promise<T>;
   /** The agent software behind a call, once per call: its OAuth client id and
    *  the name and version it gave (unknown when it gave none). */
   onClient?: (clientId: string, name: string | undefined, version: string | undefined) => Promise<void> | void;
@@ -672,23 +676,64 @@ function sdkSchemasOf(op: AnyOp, mode: UntrustedMode = "plain"): SdkSchemas {
   return cached;
 }
 
+/** Deeper than invoke can nest; past it nothing is vouched for. */
+const MAX_WRAP_DEPTH = 8;
+
+/** 3.13.0 (security P9): a preview's data, with its free text wrapped: through
+ *  the op's previewSchema; all of its strings when it has a preview and no
+ *  schema; as it is for the generic preview (the caller's own arguments). */
+export function wrapPreview(op: AnyOp | undefined, preview: unknown): unknown {
+  const p = preview as { summary?: unknown; data?: unknown } | null;
+  if (!p || typeof p !== "object" || !("data" in p)) return preview;
+  if (op && !op.preview) return preview;
+  const data = op?.previewSchema ? wrapUntrusted(z.object(op.previewSchema).passthrough(), p.data) : wrapAllStrings(p.data);
+  return { ...p, data };
+}
+
+/** An error's confirmation preview, wrapped (CONFIRMATION_REQUIRED, _STALE). */
+export function wrapError(op: AnyOp, input: Record<string, unknown>, error: ProtocolError, depth = 0): ProtocolError {
+  // A single invoke's error is the called op's own.
+  if (op.dispatchesOps) {
+    const called = typeof input.name === "string" ? getOpByName().get(input.name) : undefined;
+    if (called && depth < MAX_WRAP_DEPTH) return wrapError(called, (input.args ?? {}) as Record<string, unknown>, error, depth + 1);
+    if (!called) return error.confirmation ? { ...error, confirmation: { ...error.confirmation, preview: wrapPreview(undefined, error.confirmation.preview) as never } } : error;
+  }
+  if (!error.confirmation?.preview) return error;
+  return { ...error, confirmation: { ...error.confirmation, preview: wrapPreview(op, error.confirmation.preview) as never } };
+}
+
 /** An op's success data with its free text wrapped (a "wrap" connection, 2.9.0).
- *  invoke relays other operations' data, so each is wrapped by its own schema. */
-export function wrapOutput(op: AnyOp, input: Record<string, unknown>, data: unknown): unknown {
-  const by = (name: unknown, d: unknown) => {
-    const called = typeof name === "string" ? getOpByName().get(name) : undefined;
-    return called && !called.dispatchesOps ? wrapUntrusted(outputObject(called.outputSchema as z.ZodRawShape, true), d) : d;
-  };
+ *  invoke relays other operations' data, so each is wrapped by its own schema,
+ *  3.13.0: at every depth invoke allows, errors and dry runs included; data
+ *  the server can't tie to an operation has all its strings wrapped. */
+export function wrapOutput(op: AnyOp, input: Record<string, unknown>, data: unknown, depth = 0): unknown {
+  if (isDryRunData(data)) {
+    const d = data as { preview: unknown; confirmation?: { preview?: unknown } };
+    return {
+      ...d,
+      preview: wrapPreview(op, d.preview),
+      ...(d.confirmation?.preview !== undefined && { confirmation: { ...d.confirmation, preview: wrapPreview(op, d.confirmation.preview) } }),
+    };
+  }
   if (!op.dispatchesOps) return wrapUntrusted(outputObject(op.outputSchema as z.ZodRawShape, true), data);
-  if (typeof input.name === "string") return by(input.name, data);
+  if (depth >= MAX_WRAP_DEPTH) return wrapAllStrings(data);
+  const of = (name: unknown) => (typeof name === "string" ? getOpByName().get(name) : undefined);
+  if (typeof input.name === "string") {
+    const called = of(input.name);
+    return called ? wrapOutput(called, (input.args ?? {}) as Record<string, unknown>, data, depth + 1) : wrapAllStrings(data);
+  }
   const results = (data as { results?: unknown })?.results;
   if (!Array.isArray(input.calls) || !Array.isArray(results)) return data;
-  const calls = input.calls as { name?: unknown }[];
+  const calls = input.calls as { name?: unknown; args?: Record<string, unknown> }[];
   return {
     ...(data as Record<string, unknown>),
     results: results.map((r, i) => {
-      const item = r as { success?: unknown; data?: unknown };
-      return item?.success === true && "data" in item ? { ...item, data: by(calls[i]?.name, item.data) } : r;
+      const item = r as { success?: unknown; data?: unknown; error?: ProtocolError };
+      const called = of(calls[i]?.name);
+      const args = calls[i]?.args ?? {};
+      if (item?.success === true && "data" in item) return { ...item, data: called ? wrapOutput(called, args, item.data, depth + 1) : wrapAllStrings(item.data) };
+      if (item?.success === false && item.error) return { ...item, error: called ? wrapError(called, args, item.error, depth + 1) : item.error };
+      return r;
     }),
   };
 }
@@ -709,7 +754,11 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
 
   // One tool call: the caller, then execute(), then the MCP result. Shared by
   // every registered tool and by the Apps dashboard (lib/apps/register.ts).
-  const callTool = (op: AnyOp) => async (input: Record<string, unknown>, sdkCtx: ToolCallContext) => {
+  // 3.11.4: the host may run each call inside its own state lock (and reload
+  // and save around it), so no other request replaces its stores mid-call.
+  const callTool = (op: AnyOp) => (input: Record<string, unknown>, sdkCtx: ToolCallContext) =>
+    options.runCall ? options.runCall(op.name, () => callToolNow(op)(input, sdkCtx)) : callToolNow(op)(input, sdkCtx);
+  const callToolNow = (op: AnyOp) => async (input: Record<string, unknown>, sdkCtx: ToolCallContext) => {
     // A Streamable HTTP transport may resolve the route's own Response
     // before this callback finishes (the body is a stream, and the tool
     // call runs as part of writing it), so a route-level "after the
@@ -781,7 +830,13 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
         }
       }
 
-      const client = server.server?.getClientVersion?.();
+      // 3.11.3: the client names itself; keep it short before it goes anywhere
+      // (the actor, records, the audit trail, the software register).
+      const declared = server.server?.getClientVersion?.();
+      const client = declared && {
+        name: typeof declared.name === "string" ? declared.name.slice(0, 100) : undefined,
+        version: typeof declared.version === "string" ? declared.version.slice(0, 50) : undefined,
+      };
       const clientId: string = authInfo?.clientId ?? userId;
       // A service is no agent client of a person's: nothing to record for the Agent tab.
       if (!service) await options.onClient?.(clientId, client?.name, client?.version);
@@ -835,7 +890,7 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
         if (secure) return secureElicitation(secure) as never;
       }
       const hinted = Boolean(result.credits?.hint);
-      if (!result.success) return errorResult(result.error, credits, hinted, format);
+      if (!result.success) return errorResult(untrusted === "wrap" ? wrapError(op, input, result.error) : result.error, credits, hinted, format);
       const data = untrusted === "wrap" ? wrapOutput(op, input, result.data) : result.data;
       // The text block is kept for clients that predate structuredContent
       // (and for scripts/bench.mjs, which parses content[0].text).
@@ -895,6 +950,6 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
 
 // MCP Apps (3.1.0): host detection, the views the host installs, and the
 // ui:// resources. Node only, like the rest of this entry point.
-export { installApps, appsConfig, registerAppsResources, viewHtml, checkDashboard, checkReview, DASHBOARD_TOOL, REVIEW_TOOL, CONFIRMATION_TOKEN_META_KEY, type AppView, type AppsConfig } from "./apps/register.js";
+export { installApps, appsConfig, registerAppsResources, viewHtml, type ResourceReadMeter, checkDashboard, checkReview, DASHBOARD_TOOL, REVIEW_TOOL, CONFIRMATION_TOKEN_META_KEY, type AppView, type AppsConfig } from "./apps/register.js";
 export * from "./apps/hosts.js";
 export * from "./apps/constants.js";

@@ -1,5 +1,6 @@
 "use client";
 
+import { ConfirmQueue, type PendingConfirmation } from "@/lib/confirm-queue";
 import { useEffect, useRef, createContext, useContext, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import type { AuditEntry } from "@/lib/auditlog";
@@ -13,13 +14,16 @@ import { AGENT_INSTRUCTIONS } from "@/lib/agent-instructions";
 import { registry } from "@/lib/operations";
 import type { Role } from "@/lib/auth";
 import { CHANNEL_HEADER } from "@/lib/constants";
-import { installCapture } from "@navwebmcp/bug-reporter";
+import { installCapture, resetDiagnostics, setSecretPatterns } from "@navwebmcp/bug-reporter";
+import { APP_SECRET_PATTERNS } from "@/lib/bugreport/secret-patterns";
 import { startUiRelay } from "@/lib/ui-relay/client";
 
 // Start recording console + network for "Report a bug" as early as client code
 // runs — before any panel's first fetch — so a report has the full history.
 // The 4s audit poll is left out: it's noise, and recentAudit covers it.
 installCapture({ ignoreUrls: [/\/api\/audit(\?|$)/] });
+// 3.13.0 (security P9): this app's tokens never leave the browser in a report.
+setSecretPatterns(APP_SECRET_PATTERNS);
 
 interface AuthUser {
   id: string;
@@ -59,7 +63,7 @@ interface BridgeContextValue {
   call: (name: string, params?: Record<string, unknown>) => Promise<unknown>;
   storeVersion: number;
   auditEntries: AuditEntry[];
-  confirmPending: { name: string; input: Record<string, unknown>; preview?: ActionPreview; resolve: (v: boolean) => void } | null;
+  confirmPending: PendingConfirmation | null;
   user: AuthUser | null;
   agentToken: string | null;
   logout: () => Promise<void>;
@@ -88,7 +92,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [storeVersion, setStoreVersion] = useState(0);
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
   const [confirmPending, setConfirmPending] = useState<BridgeContextValue["confirmPending"]>(null);
-  const resolveRef = useRef<((v: boolean) => void) | null>(null);
+  // 3.12.1: one entry per request; the dialog shows the first and an approval
+  // settles exactly that one (lib/confirm-queue.ts).
+  const queueRef = useRef<ConfirmQueue | null>(null);
+  queueRef.current ??= new ConfirmQueue((head) => setConfirmPending(head));
   const lastAuditIdRef = useRef<string | null>(null);
   // Read by initAgentBridge's getUserId/getUserRole closures (see the WebMCP
   // registration effect below) so a role switch is reflected without needing
@@ -104,12 +111,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
   // later, alongside resolveConfirm/call) because that effect now needs to
   // pass it to initAgentBridge as onConfirmation.
   const handleConfirmation = useCallback(
-    (name: string, input: Record<string, unknown>, preview?: ActionPreview): Promise<boolean> => {
-      return new Promise((resolve) => {
-        resolveRef.current = resolve;
-        setConfirmPending({ name, input, preview, resolve });
-      });
-    },
+    (name: string, input: Record<string, unknown>, preview?: ActionPreview, fromAgent = true): Promise<boolean> =>
+      queueRef.current!.ask(name, input, preview, fromAgent),
     []
   );
 
@@ -245,16 +248,14 @@ export function Providers({ children }: { children: React.ReactNode }) {
     return startUiRelay();
   }, [user]);
 
-  function resolveConfirm(approved: boolean) {
-    setConfirmPending(null);
-    resolveRef.current?.(approved);
-    resolveRef.current = null;
+  function resolveConfirm(id: number, approved: boolean) {
+    queueRef.current!.settle(id, approved);
   }
 
   const call = useCallback(async (name: string, params: Record<string, unknown> = {}): Promise<unknown> => {
     const op = registry.find((o) => o.name === name);
     if (op?.requiresConfirmation) {
-      const approved = await handleConfirmation(name, params);
+      const approved = await handleConfirmation(name, params, undefined, false);
       if (!approved) {
         return fail("CONFIRMATION_DENIED", "User denied the action.");
       }
@@ -276,7 +277,17 @@ export function Providers({ children }: { children: React.ReactNode }) {
     return result;
   }, [handleConfirmation]);
 
+  // 3.13.0 (security P9): what was captured belongs to whoever was signed in:
+  // dropped whenever the signed-in user or role changes, sign-out included.
+  const who = user ? `${user.id}|${user.role}` : "";
+  const lastWho = useRef<string | null>(null);
+  useEffect(() => {
+    if (lastWho.current !== null && lastWho.current !== who) void resetDiagnostics();
+    lastWho.current = who;
+  }, [who]);
+
   const logout = useCallback(async () => {
+    await resetDiagnostics();
     await fetch("/api/logout", { method: "POST" });
     setUser(null);
     setAgentToken(null);
@@ -304,11 +315,13 @@ export function Providers({ children }: { children: React.ReactNode }) {
       {children}
       {confirmPending && (
         <ConfirmationDialog
+          key={confirmPending.id}
           name={confirmPending.name}
           input={confirmPending.input}
           preview={confirmPending.preview}
-          onApprove={() => resolveConfirm(true)}
-          onDeny={() => resolveConfirm(false)}
+          fromAgent={confirmPending.fromAgent}
+          onApprove={() => resolveConfirm(confirmPending.id, true)}
+          onDeny={() => resolveConfirm(confirmPending.id, false)}
         />
       )}
     </BridgeContext.Provider>
@@ -316,15 +329,24 @@ export function Providers({ children }: { children: React.ReactNode }) {
 }
 
 function ConfirmationDialog({
-  name, input, preview, onApprove, onDeny,
+  name, input, preview, fromAgent, onApprove, onDeny,
 }: {
   name: string;
   input: Record<string, unknown>;
   /** The server's own account of what the action would do (NavWebMcp 2.6.0). */
   preview?: ActionPreview;
+  /** 3.12.1: an agent asked, not the user's own click: said so on the dialog. */
+  fromAgent: boolean;
   onApprove: () => void;
   onDeny: () => void;
 }) {
+  // 3.12.1: the buttons wake up a moment after a request is shown, so a click
+  // meant for the previous dialog can't approve this one.
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setArmed(true), 400);
+    return () => clearTimeout(t);
+  }, []);
   return (
     <div style={{
       position: "fixed", inset: 0, background: "rgba(0,0,0,.45)",
@@ -333,7 +355,7 @@ function ConfirmationDialog({
       <div className="card" style={{ maxWidth: 420, width: "90%", padding: 28 }}>
         <h3 style={{ marginBottom: 12, fontSize: 18 }}>Confirm Action</h3>
         <p style={{ marginBottom: 8, color: "#555" }}>
-          An agent wants to perform: <strong>{name}</strong>
+          {fromAgent ? <>An agent wants to perform: <strong>{name}</strong></> : <>You are about to: <strong>{name}</strong></>}
         </p>
         {preview && (
           <p data-testid="confirmation-preview" style={{ marginBottom: 8, fontWeight: 500 }}>
@@ -347,10 +369,10 @@ function ConfirmationDialog({
           {JSON.stringify(input, null, 2)}
         </pre>
         <div style={{ display: "flex", gap: 12, justifyContent: "flex-end" }}>
-          <button onClick={onDeny} style={{ background: "#e5e7eb", color: "#374151" }}>
+          <button onClick={onDeny} disabled={!armed} style={{ background: "#e5e7eb", color: "#374151" }}>
             Deny
           </button>
-          <button onClick={onApprove} style={{ background: "#ef4444", color: "#fff" }}>
+          <button onClick={onApprove} disabled={!armed} style={{ background: "#ef4444", color: "#fff" }}>
             Confirm
           </button>
         </div>

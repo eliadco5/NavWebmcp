@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
 import { ok, fail } from "@navwebmcp/server";
-import { findBugReport } from "@/lib/bugreports";
+import { findBugReport, updateBugReport } from "@/lib/bugreports";
 import { BugStatus } from "@navwebmcp/bug-reporter/schema";
 import { Id } from "./schemas";
 
@@ -19,9 +19,10 @@ export const updateBugReportStatus = defineOperation({
   },
   outputSchema: { id: z.string(), status: BugStatus },
   async handler({ id, status }, _ctx) {
-    const report = findBugReport(id);
+    const report = await findBugReport(id);
     if (!report) return fail("NOT_FOUND", `Bug report ${id} not found`);
     report.status = status;
+    await updateBugReport(report);
     return ok({ id, status });
   },
 });

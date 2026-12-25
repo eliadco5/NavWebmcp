@@ -11,7 +11,7 @@
 // Like the other management stores it is separate from lib/shared-state's
 // 24h demo snapshot, and falls back to in-process memory without REDIS_URL.
 import { getRedis } from "@/lib/shared-state/redis";
-import type { CallObservation } from "@navwebmcp/server";
+import { getOpByName, type CallObservation } from "@navwebmcp/server";
 
 const NAMESPACE = process.env.VERCEL_ENV ?? "dev";
 const PREFIX = `webmcp:metrics:${NAMESPACE}`;
@@ -68,9 +68,22 @@ export function latencyBucket(ms: number): number {
 
 const DENIALS = new Set(["FORBIDDEN", "UNAUTHENTICATED", "CONFIRMATION_DENIED", "INSUFFICIENT_CREDITS", "FANOUT_LIMIT"]);
 
+/** 3.11.3: the operation label a call is counted under. A registered operation
+ *  keeps its name ("internal:<name>" for a visible internal one); anything else
+ *  (a made-up name, or an internal one the caller can't see) is "unknown", so
+ *  callers can't invent labels, nor a delimiter that forges the other dimensions. */
+function operationLabel(operation: string): string {
+  const internal = operation.startsWith("internal:");
+  const base = internal ? operation.slice("internal:".length) : operation;
+  const op = getOpByName().get(base);
+  if (!op) return "unknown";
+  if (op.visibility === "internal" && !internal) return "unknown";
+  return operation;
+}
+
 export function dimensionsOf(o: CallObservation): Dimensions {
   return {
-    operation: o.operation,
+    operation: operationLabel(o.operation),
     kind: o.permission === "write" ? "write" : "read",
     channel: o.meta.channel,
     actorType: o.actor.type,
@@ -96,8 +109,13 @@ declare global {
 function mem() {
   return (globalThis.__metrics ??= { hashes: new Map(), sets: new Map() });
 }
+/** 3.11.3: buckets the memory fallback keeps (a day of minutes plus a week of hours). */
+const MEM_MAX_BUCKETS = 24 * 60 + 7 * 24;
+
 function memIncr(key: string, field: string, by: number) {
-  const h = mem().hashes.get(key) ?? new Map<string, number>();
+  const hashes = mem().hashes;
+  if (!hashes.has(key) && hashes.size >= MEM_MAX_BUCKETS) hashes.delete(hashes.keys().next().value!);
+  const h = hashes.get(key) ?? new Map<string, number>();
   h.set(field, (h.get(field) ?? 0) + by);
   mem().hashes.set(key, h);
 }

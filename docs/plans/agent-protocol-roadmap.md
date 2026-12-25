@@ -107,7 +107,17 @@ unplanned features, and Day 6 moved ahead of Day 3 so confirmation can use MCP e
 | — | 3.8.0 | Shipped (PR #64) | Secure input (not in the plan): card details on the site's own page, the server finishes the call and sends `action.completed` | Payments without the card ever reaching the model |
 | — | 3.9.0 | Shipped (PR #65) | Public and internal operations, service tokens (not in the plan) | Modules and other services call internal APIs that agents never see |
 | — | 3.10.0 | Shipped (PR #66) | A person approves a service's confirmed writes (not in the plan) | A service can ask for a write; its owner decides on the site |
-| 3.x C | 3.11.0 | This PR | OAuth Client Credentials, and services on MCP | Background services get their own short-lived tokens, without a person signing in or an admin copying a token |
+| 3.x C | 3.11.0 | Shipped (PR #67) | OAuth Client Credentials, and services on MCP | Background services get their own short-lived tokens, without a person signing in or an admin copying a token |
+| Sec P1 | 3.11.1 | Shipped (PR #68) | Security: deployment posture, demo mode opt-in ([remediation plan](security-remediation.md)) | No published key or demo account works in production |
+| Sec P2 | 3.11.2 | PR #69 | Security: identity, sign-in and CSRF | Sign-ins can't be replayed or forged from another site |
+| Sec P3 | 3.11.3 | PR #70 | Security: request bounds and amplification | One request can't take the server down |
+| Sec P4 | 3.11.4 | PR #71 | Security: shared state (quotas, growth, locking, merge) | One user can't fill or wedge the shared state |
+| Sec P5 | 3.12.0 | PR #72 | Security: object-level authorization and deny enforcement | Customers reach only their own records; denies hold everywhere |
+| Sec P6 | 3.12.1 | PR #73 | Security: confirmations, approvals and payments | No agent approves for the person; no bill is charged twice |
+| Sec P7 | 3.12.2 | PR #74 | Security: fail closed when Redis fails; secrets at rest | An outage never resurrects a revoked credential |
+| Sec P8 | 3.12.3 | PR #75 | Security: events and service lifecycle | Subscriptions end with the access that created them |
+| Sec P9 | 3.13.0 | PR #76 | Security: untrusted content and agent-facing integrity | People's text reaches agents only as `{ untrusted }` data |
+| Sec P10 | 3.13.1 | This PR | Security: audit completeness and integrity | Every refusal is on a trail that can't be cut back unnoticed |
 | 3.x D | 3.x | | Tasks: long-running calls | Work longer than the 15-second deadline, and approvals that wait |
 | Later | — | | Code mode, second implementation, real-LLM benchmark | Proof the protocol carries the claim |
 

@@ -49,6 +49,9 @@ export interface Bill {
   /** Set once paid with payBill (3.8.0). */
   paidAt?: string;
   paymentId?: string;
+  /** 3.12.1: payments the gateway definitely refused, so the next try gets a
+   *  fresh gateway idempotency key (an unknown outcome keeps the same one). */
+  paymentAttempts?: number;
 }
 
 export interface BookingStoreSnapshot {
@@ -66,6 +69,31 @@ function generateId(): string {
 }
 
 const TIMES = ["10:00", "12:00", "14:00", "18:00", "20:00"] as const;
+
+// ── Booking window (3.11.4) ──────────────────────────────────────────────────
+// A slot exists only for a real calendar date between BOOKING_PAST_DAYS ago
+// (default 0: from today) and BOOKING_HORIZON_DAYS ahead (default 180), so a
+// caller can't make the store seed slots and hold reservations for any date
+// it likes. Reservations older than RESERVATION_RETENTION_DAYS (default 30)
+// leave the shared section.
+function envDays(name: string, fallback: number): number {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+}
+const retentionDays = () => envDays("RESERVATION_RETENTION_DAYS", 30);
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+function isoDaysFromToday(days: number): string {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+export function isBookableDate(date: string): boolean {
+  const t = Date.parse(`${date}T00:00:00Z`);
+  if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== date) return false;
+  return date >= isoDaysFromToday(-envDays("BOOKING_PAST_DAYS", 0)) && date <= isoDaysFromToday(envDays("BOOKING_HORIZON_DAYS", 180));
+}
 const CAPACITY_BY_TIME: Record<string, number> = {
   "10:00": 4, "12:00": 6, "14:00": 4, "18:00": 8, "20:00": 6,
 };
@@ -112,7 +140,7 @@ function seedFrontDeskReservations(): Reservation[] {
   ];
 }
 
-class BookingStore {
+export class BookingStore {
   private slots = new Map<string, Slot>();
   private reservations: Reservation[] = seedFrontDeskReservations();
   private tableMap = new Map<string, Table>(seedTables());
@@ -160,12 +188,39 @@ class BookingStore {
   getSlot(id: string): Slot | undefined {
     // Self-heal: an id encodes its own date, so a cold instance that has never
     // seeded that date yet can still resolve it correctly on first lookup.
+    // 3.11.4: only a bookable date (a real one, not past, within the horizon)
+    // is seeded, so slot ids can't grow the store without bound.
+    const known = this.slots.get(id);
+    if (known) return known;
     const m = /^slot_(\d{4}-\d{2}-\d{2})_\d{4}$/.exec(id);
-    if (m) this.ensureDate(m[1]);
+    if (m && isBookableDate(m[1])) this.ensureDate(m[1]);
     return this.slots.get(id);
   }
 
+  /** 3.11.4: whether a slot may be booked now: its date is bookable. */
+  isBookable(slot: Slot): boolean {
+    return isBookableDate(slot.date);
+  }
+
+  /** 3.11.4: a user's active (pending or checked-in) reservations from today on. */
+  activeReservationCount(userId: string): number {
+    const today = todayIso();
+    return this.reservations.filter((r) => r.userId === userId && (r.date ?? today) >= today && (r.status === "pending" || r.status === "checked-in")).length;
+  }
+
+  get reservationCount(): number {
+    return this.reservations.length;
+  }
+
+  /** 3.11.4: every pending reservation of one user, cancelled; their slots free again. */
+  releaseUserReservations(userId: string): Reservation[] {
+    const released = this.reservations.filter((r) => r.userId === userId && r.status === "pending" && !this.billMap.has(r.id));
+    for (const r of released) this.cancelReservationAsAdmin(r.id);
+    return released;
+  }
+
   searchAvailability(date: string, partySize: number): Slot[] {
+    if (!isBookableDate(date)) return [];
     this.ensureDate(date);
     return Array.from(this.slots.values()).filter(
       (s) => s.date === date && s.available && s.capacity >= partySize
@@ -204,7 +259,7 @@ class BookingStore {
     comment?: string
   ): Reservation | null {
     const slot = this.getSlot(slotId);
-    if (!slot || !slot.available || slot.capacity < partySize) return null;
+    if (!slot || !slot.available || slot.capacity < partySize || !isBookableDate(slot.date)) return null;
 
     const reservation: Reservation = {
       id: generateId(),
@@ -226,10 +281,18 @@ class BookingStore {
     return reservation;
   }
 
-  cancelReservation(id: string, userId: string): "ok" | "not_found" | "forbidden" {
+  /** 3.11.4: a reservation that was checked in (seated, or billed) is no longer
+   *  cancellable: its table and bill depend on it. Checked here, where the store
+   *  changes, so a check-in between preview and confirmation is caught. */
+  static cancellable(r: Reservation): boolean {
+    return r.status !== "checked-in" && r.status !== "checked-out";
+  }
+
+  cancelReservation(id: string, userId: string): "ok" | "not_found" | "forbidden" | "wrong_state" {
     const idx = this.reservations.findIndex((r) => r.id === id);
     if (idx === -1) return "not_found";
     if (this.reservations[idx].userId !== userId) return "forbidden";
+    if (!BookingStore.cancellable(this.reservations[idx]) || this.billMap.has(id)) return "wrong_state";
 
     const reservation = this.reservations[idx];
     this.reservations.splice(idx, 1);
@@ -244,9 +307,12 @@ class BookingStore {
     return [...this.reservations];
   }
 
-  cancelReservationAsAdmin(id: string): "ok" | "not_found" {
+  cancelReservationAsAdmin(id: string): "ok" | "not_found" | "wrong_state" {
     const idx = this.reservations.findIndex((r) => r.id === id);
     if (idx === -1) return "not_found";
+    // 3.11.4: the same states as for its owner, so no table or unpaid bill is
+    // left pointing at a reservation that no longer exists.
+    if (!BookingStore.cancellable(this.reservations[idx]) || this.billMap.has(id)) return "wrong_state";
 
     const reservation = this.reservations[idx];
     this.reservations.splice(idx, 1);
@@ -287,6 +353,13 @@ class BookingStore {
    *  unlike slots they aren't date-derived/self-healing, so a fresh instance
    *  would otherwise show default occupancy instead of what's actually seated. */
   snapshot(): BookingStoreSnapshot {
+    // 3.11.4: reservations whose date passed long ago leave the hot section
+    // (every request loads it), so it stays bounded under booking and cancelling.
+    const cutoff = isoDaysFromToday(-retentionDays());
+    for (let i = this.reservations.length - 1; i >= 0; i--) {
+      const r = this.reservations[i];
+      if (r.date && r.date < cutoff && r.status !== "checked-in" && !this.billMap.has(r.id)) this.reservations.splice(i, 1);
+    }
     const taken = Array.from(this.slots.values())
       .filter((s) => !s.available)
       .map((s) => s.id);

@@ -25,9 +25,44 @@ export interface RedactOptions {
   keys?: string[];
 }
 
+/** 3.13.1 (security P10): a card number by its shape (13–19 digits, spaces
+ *  and dashes allowed, Luhn-valid), wherever it is in a string. */
+const PAN_RUN = /(?<![\d])(?:\d[ -]?){12,18}\d(?![\d])/g;
+function luhn(digits: string): boolean {
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9; }
+    sum += d;
+  }
+  return sum % 10 === 0;
+}
+/** 3.13.1 (security P10): email addresses and phone numbers inside any text. */
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const PHONE = /(?<![\w])\+?\d[\d ().-]{7,}\d(?![\w])/g;
+
+/** Card numbers only, at any depth (the activity feed). */
+export function scrubCards<T>(v: T, depth = 0): T {
+  if (typeof v === "string") return v.replace(PAN_RUN, (m) => (luhn(m.replace(/[ -]/g, "")) ? "[CARD]" : m)) as T;
+  if (v === null || typeof v !== "object" || depth > 20) return v;
+  if (Array.isArray(v)) return v.map((x) => scrubCards(x, depth + 1)) as T;
+  return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, scrubCards(x, depth + 1)])) as T;
+}
+
+/** Card numbers, emails and phone numbers masked in free text, whatever its key. */
+export function scrubText(s: string): string {
+  return s
+    .replace(PAN_RUN, (m) => (luhn(m.replace(/[ -]/g, "")) ? "[CARD]" : m))
+    .replace(EMAIL, "[EMAIL]")
+    .replace(PHONE, (m) => (m.replace(/\D/g, "").length >= 9 && !/^\d{4}-\d{2}-\d{2}/.test(m) ? "[PHONE]" : m));
+}
+
 function walk(value: unknown, extra: Set<string>, depth: number): unknown {
   if (value === null || value === undefined) return value;
-  if (typeof value === "string") return value.length > MAX_STRING ? `${value.slice(0, MAX_STRING)}…[+${value.length - MAX_STRING}]` : value;
+  if (typeof value === "string") {
+    const s = scrubText(value);
+    return s.length > MAX_STRING ? `${s.slice(0, MAX_STRING)}…[+${s.length - MAX_STRING}]` : s;
+  }
   if (typeof value !== "object") return value;
   if (depth >= MAX_DEPTH) return "[…]";
   if (Array.isArray(value)) {

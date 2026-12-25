@@ -1,3 +1,4 @@
+import { auditRouteRefusal } from "@/lib/audit/refusals";
 import { readJsonOrEmpty } from "@/lib/http-limits";
 import { cookieWriteRefusal } from "@/lib/http-origin";
 import { NextRequest } from "next/server";
@@ -24,14 +25,17 @@ export async function POST(req: NextRequest) {
   const refused = cookieWriteRefusal(req);
   if (refused) return refused;
   // Off outside demo mode, and with an IdP (2.11.0: the organisation decides the role).
+  const cookieStore = await cookies();
   if (!demoEnabled()) {
+    // 3.13.1 (security P10): a signed-in person's attempt is on the record.
+    const { user: who, sid: whoSid } = await authenticateSession(cookieStore, requestInfo(req.headers));
+    if (who) await auditRouteRefusal({ action: "auth.role_switch", actor: humanActor(who, whoSid), errorCode: "ROLE_SWITCH_DISABLED", ...requestInfo(req.headers) });
     return Response.json(
       { success: false, error: { code: "FORBIDDEN", message: "Role switching is disabled." } },
       { status: 403 }
     );
   }
 
-  const cookieStore = await cookies();
   const { user, sid } = await authenticateSession(cookieStore, requestInfo(req.headers));
 
   if (!user) {

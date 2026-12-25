@@ -341,6 +341,14 @@ drift.
 | `GET /api/admin/users` | The user roster (now behind the same guard) |
 | `GET /api/admin/credits?kind=agent\|human` · `POST { kind, id, maxWindow?, refillPerSec?, frozen?, reset? }` | Every caller's credit ledger · cap, freeze or reset one caller ([credits](credits.md#12-admin-controls)) |
 
+Since 3.12.0 each route is also authorised like its operation twin, so an organisation's
+per-operation denies hold on it: `audit`, `audit/verify` and `audit/export` → `queryAudit`;
+`sessions` → `listUserSessions` / `revokeSession`; `clients` → `listAgentClients` /
+`revokeAgentClient`; `credits` → `getCreditLedgers` / `setClientCreditPolicy`; `metrics` →
+`getUsageMetrics`; a bug-report attachment download → `getBugReport`. `health`, `users` and
+the service-token and service-client routes have no twin and need the admin role. Minting a
+service token or registering a service client refuses any operation the admin is denied.
+
 **Operations for admins' agents** — module `admin.*`, discovered through `explore` /
 `search` like any other business operation:
 

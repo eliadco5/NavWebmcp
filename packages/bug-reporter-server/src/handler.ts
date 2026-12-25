@@ -30,6 +30,16 @@ export interface BugReportHandlerOptions {
   maxBodyBytes?: number;
   /** Largest single attachment upload. Default 4.5 MB (Vercel's body limit). */
   maxUploadBytes?: number;
+  /** 3.13.1: told of every attachment download, allowed or refused (to audit it).
+   *  Never given the content. Optional. */
+  onAccess?: (e: { req: Request; reportId: string; kind: string; allowed: boolean }) => Promise<void> | void;
+  /** 3.13.0: the app's own credential formats, removed from every field of a
+   *  report before it is stored or sent to a sink (on top of the defaults). */
+  secretPatterns?: readonly RegExp[];
+  /** 3.13.0: keep only the derived calls this reporter could make (the
+   *  registry and their access decide); the rest are dropped from `calls` and
+   *  `repro.invoke`. */
+  filterCalls?: BugReportDeps["filterCalls"];
 }
 
 export interface BugReportHandler {
@@ -49,6 +59,29 @@ export interface BugReportHandler {
 
 export function errorResponse(status: number, code: string, message: string): Response {
   return Response.json({ success: false, error: { code, message } }, { status });
+}
+
+/** Reads the body as bytes, stopping as soon as more than `limit` arrive (a 413
+ *  Response then), whatever length it declares. */
+export async function readBytesCapped(req: Request, limit: number, code = "PAYLOAD_TOO_LARGE", message = `Request body exceeds ${limit} bytes.`): Promise<Buffer | Response> {
+  const tooLarge = () => errorResponse(413, code, message);
+  const declared = Number(req.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) return tooLarge();
+  if (!req.body) return Buffer.alloc(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => undefined);
+      return tooLarge();
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
 }
 
 /** Reads the body as text, stopping at `limit` bytes (a 413 Response then). */
@@ -105,6 +138,8 @@ export function createBugReportHandler(opts: BugReportHandlerOptions): BugReport
   const maxUpload = opts.maxUploadBytes ?? 4_500_000;
   const deps: BugReportDeps = {
     store, attachments, tokens, maxBodyBytes: maxBody,
+    ...(opts.secretPatterns && { secretPatterns: opts.secretPatterns }),
+    ...(opts.filterCalls && { filterCalls: opts.filterCalls }),
     sinks: [storeSink(store, attachments), ...(opts.sinks ?? [])],
   };
 
@@ -120,10 +155,14 @@ export function createBugReportHandler(opts: BugReportHandlerOptions): BugReport
   };
 
   const upload = async (req: Request, id: string, kind: string) => {
-    const declared = Number(req.headers.get("content-length") ?? "0");
-    if (declared > maxUpload) return errorResponse(413, "TOO_LARGE", "Attachment too large.");
-    const data = Buffer.from(await req.arrayBuffer());
-    if (data.length > maxUpload) return errorResponse(413, "TOO_LARGE", "Attachment too large.");
+    // Who may upload, and what, is decided before any of the body is read:
+    // without a valid upload token nothing is buffered.
+    const token = req.headers.get("x-upload-token");
+    if (!token || !deps.tokens.verify(token, id)) return errorResponse(403, "FORBIDDEN", "Missing or expired upload token.");
+    if (!AttachmentKind.safeParse(kind).success) return errorResponse(400, "INVALID_INPUT", `Unknown attachment kind ${kind}.`);
+    // Then read it incrementally, stopping at the limit whatever it declares.
+    const data = await readBytesCapped(req, maxUpload, "TOO_LARGE", "Attachment too large.");
+    if (data instanceof Response) return data;
     const outcome = await addAttachment(deps, id, kind, req.headers.get("x-upload-token"), req.headers.get("content-type") ?? "", data);
     if (!outcome.ok) return errorResponse(outcome.status, outcome.code, outcome.message);
     return Response.json({ success: true, data: { kind, bytes: outcome.bytes } });
@@ -136,7 +175,9 @@ export function createBugReportHandler(opts: BugReportHandlerOptions): BugReport
   };
 
   const download = async (req: Request, id: string, kind: string) => {
-    if (!(await opts.authorize.read(req))) return errorResponse(403, "FORBIDDEN", "Not allowed to read bug reports.");
+    const allowed = Boolean(await opts.authorize.read(req));
+    await Promise.resolve(opts.onAccess?.({ req, reportId: id.slice(0, 100), kind: kind.slice(0, 40), allowed })).catch(() => undefined);
+    if (!allowed) return errorResponse(403, "FORBIDDEN", "Not allowed to read bug reports.");
     return attachmentResponse(attachments, id, kind);
   };
 

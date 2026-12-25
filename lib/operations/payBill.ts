@@ -4,6 +4,11 @@ import { store, type Bill, type Reservation } from "@/lib/store";
 import { financePayments } from "@/lib/seed";
 import { paymentsPort, paymentsProblem } from "@/lib/payments";
 import { stamp } from "@/lib/provenance";
+import { paymentClaims } from "@/lib/payments/claim";
+
+/** 3.12.1 (security P6): how long one bill's payment is claimed. Past it, a
+ *  retry reuses the same gateway idempotency key, so it can't charge twice. */
+const PAYMENT_CLAIM_MS = 15 * 60_000;
 import { Id, Money } from "./schemas";
 
 const payments = financePayments();
@@ -109,18 +114,42 @@ export const payBill = defineOperation({
     if (!p.ok) return p.failure;
     const amount = round2(p.bill.total + (tip ?? 0));
     const paymentId = `pay_${globalThis.crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    // 3.12.1 (security P6): one payment per bill at a time, on any instance,
+    // claimed before the gateway is contacted. The gateway's idempotency key is
+    // the bill and attempt, so two calls (or a retry after a timeout) can't
+    // charge twice.
+    const attempt = p.bill.paymentAttempts ?? 0;
+    const claim = `${reservationId}:${attempt}`;
+    if (!(await paymentClaims().claim(claim, PAYMENT_CLAIM_MS))) {
+      return fail("INVALID_STATE", `A payment for reservation ${reservationId}'s bill is already in progress, or its outcome isn't known yet.`, {
+        hint: "Don't pay again: check the bill (getBillSummary) in a few minutes.",
+        retryable: true,
+      });
+    }
     const charged = await paymentsPort().charge({
       method: paymentMethod,
       amount,
       currency: currency(),
       description: `Bill ${reservationId}`,
-      idempotencyKey: ctx.meta?.idempotencyKey ?? paymentId,
+      idempotencyKey: `payBill:${reservationId}:${attempt}`,
     });
     if (!charged.ok) {
+      if (charged.unknown) {
+        // The claim stays: a retry inside its window is refused, and after it
+        // reuses this attempt's key, which the gateway answers with this charge.
+        return fail("GATEWAY_ERROR", `The payment's outcome isn't known: ${charged.message} The card may have been charged.`, {
+          hint: "Don't pay again now. Tell the user the payment is being checked; look at the bill (getBillSummary) in a few minutes.",
+          retryable: false,
+        });
+      }
+      // A definite refusal: nothing was charged, the next try is a new attempt.
+      const fresh = store.bills.get(reservationId);
+      if (fresh && !fresh.paidAt) store.bills.set(reservationId, { ...fresh, paymentAttempts: attempt + 1 });
+      await paymentClaims().release(claim);
       return fail(charged.code, charged.message, {
         hint: charged.code === "CARD_DECLINED"
           ? "Tell the user the card was declined; call payBill again without paymentMethod for a new secure page to try another card."
-          : "Retry in a moment; nothing was charged.",
+          : "Nothing was charged; retry in a moment.",
         retryable: charged.code === "GATEWAY_ERROR",
       });
     }
@@ -144,6 +173,8 @@ export const payBill = defineOperation({
     p.bill.paidAt = paidAt;
     p.bill.paymentId = paymentId;
     store.bills.set(reservationId, p.bill);
+    // Paid now (ALREADY_PAID refuses the next call), so the claim can go.
+    await paymentClaims().release(claim);
     return ok({
       paymentId, reservationId, amount, currency: currency(),
       brand: paymentMethod.brand, last4: paymentMethod.last4,

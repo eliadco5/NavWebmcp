@@ -34,6 +34,8 @@ export interface SubscriberInfo {
   clientId: string;
   sid?: string;
   scope?: TokenScope;
+  /** 3.12.3: when the token that created or last refreshed it expires (ms). */
+  tokenExp?: number;
 }
 
 export interface PendingDelivery {
@@ -316,6 +318,14 @@ export async function remove(id: string): Promise<boolean> {
   await b.unreserve(id);
   await b.del(id);
   return existed;
+}
+
+/** 3.12.3 (security P8): end every subscription held under `principal` (a
+ *  revoked or deleted service's). Returns how many there were. */
+export async function removeSubscriptionsOf(principal: string): Promise<number> {
+  const ids = await (await backend()).byPrincipal(principal);
+  for (const id of ids) await remove(id);
+  return ids.length;
 }
 
 export async function getSubscription(id: string): Promise<WebhookRecord | null> {

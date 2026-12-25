@@ -27,7 +27,7 @@ import {
   type StartPoint, type Viewer,
 } from "./poll";
 import type { EventType } from "./types";
-import { currentViewer, revocation, terminationError } from "./access";
+import { currentViewer, recheck, terminationError } from "./access";
 import { onNextAppend } from "./wake";
 
 export const SUBSCRIPTION_ID_KEY = "io.modelcontextprotocol/subscriptionId";
@@ -73,26 +73,39 @@ function slots() {
   return (globalThis.__eventStreams ??= { total: 0, byClient: new Map() });
 }
 
-/** Take a stream slot for `clientKey`, or throw ResourceExhausted. Returns the release. */
-export function acquireStreamSlot(clientKey: string): () => void {
+/** 3.11.4: open streams one person may hold across all their agent clients. */
+export const maxStreamsPerUser = () => envMs("EVENTS_MAX_STREAMS_USER", 10, 1);
+
+/** Take a stream slot for `clientKey` (and its person, `userKey`), or throw ResourceExhausted. Returns the release. */
+export function acquireStreamSlot(clientKey: string, userKey?: string): () => void {
   const s = slots();
   const mine = s.byClient.get(clientKey) ?? 0;
   if (mine >= maxStreamsPerClient()) {
     throw new EventsError(EVENTS_ERRORS.ResourceExhausted, `This agent client already holds ${mine} open event streams; close one or poll instead.`, { limit: "streams", max: maxStreamsPerClient() });
   }
+  const personKey = userKey ? `user:${userKey}` : undefined;
+  const theirs = personKey ? s.byClient.get(personKey) ?? 0 : 0;
+  if (personKey && theirs >= maxStreamsPerUser()) {
+    throw new EventsError(EVENTS_ERRORS.ResourceExhausted, `This account's agents already hold ${theirs} open event streams; close one or poll instead.`, { limit: "streams", max: maxStreamsPerUser() });
+  }
   if (s.total >= maxStreamsPerInstance()) {
     throw new EventsError(EVENTS_ERRORS.ResourceExhausted, "Too many open event streams on this server; retry shortly.", { limit: "streams", retryAfterMs: 5000 });
   }
   s.byClient.set(clientKey, mine + 1);
+  if (personKey) s.byClient.set(personKey, theirs + 1);
   s.total++;
   let released = false;
+  const drop = (k: string) => {
+    const n = (s.byClient.get(k) ?? 1) - 1;
+    if (n <= 0) s.byClient.delete(k);
+    else s.byClient.set(k, n);
+  };
   return () => {
     if (released) return;
     released = true;
     s.total--;
-    const n = (s.byClient.get(clientKey) ?? 1) - 1;
-    if (n <= 0) s.byClient.delete(clientKey);
-    else s.byClient.set(clientKey, n);
+    drop(clientKey);
+    if (personKey) drop(personKey);
   };
 }
 
@@ -237,6 +250,8 @@ export async function runStream(
   }
   let lastSent = Date.now();
   let lastAuth = began;
+  // 3.12.3 (security P8): the subscriber as last re-checked (current denies).
+  let reader: Viewer = currentViewer(viewer);
   // Nothing to replay without a cursor: the log is read from the head on.
   let fromMs = start.fromMs;
 
@@ -248,14 +263,15 @@ export async function runStream(
 
       if (now - lastAuth >= reauthMs()) {
         lastAuth = now;
-        const why = await revocation(type.name, args, viewer, opts.sid);
-        if (why) {
-          await send("notifications/events/terminated", { error: terminationError(why) }).catch(() => undefined);
+        const checked = await recheck(type.name, args, viewer, opts.sid, now);
+        if ("why" in checked) {
+          await send("notifications/events/terminated", { error: terminationError(checked.why) }).catch(() => undefined);
           return { ended: "terminated", sent };
         }
+        reader = checked.viewer;
       }
 
-      const read = await readFrom(type, args, currentViewer(viewer), pos, fromMs, READ_MAX);
+      const read = await readFrom(type, args, reader, pos, fromMs, READ_MAX);
       for (let i = 0; i < read.events.length; i++) {
         if (sink.signal.aborted) return { ended: "aborted", sent };
         const p = read.positions[i];

@@ -6,7 +6,7 @@
 // heartbeat that drives "who's connected right now". Every API route and the
 // MCP endpoint authenticate through here.
 import { ACCESS_CAP_PREFIX } from "@/lib/oauth/access-cap";
-import { getRecord } from "@/lib/management/records";
+import { getRecord, StoreUnavailable } from "@/lib/management/records";
 import { SESSION_COOKIE } from "@/lib/constants";
 import {
   getOrProvisionUser, claimsForToken, COOKIE_OPTS, type TokenClaims,
@@ -14,6 +14,11 @@ import {
 import type { User } from "@/lib/auth";
 import { endRecord, getEnd, recordClient, recordSession, revokeRecord, touch } from "./sessions";
 import { auditAuth, humanActor } from "@/lib/audit";
+import { auditRouteRefusal } from "@/lib/audit/refusals";
+import { auditBounded } from "@/lib/audit/bounded";
+
+/** A control event through the bounded writer (3.13.1). */
+const auditBoundedAuth = (source: string, e: Parameters<typeof auditAuth>[0]) => auditBounded(source, e.action, () => auditAuth(e));
 import { capToGroups, resolveUser, type ResolveFailure } from "@/lib/access/resolve";
 
 type CookieStore = Parameters<typeof getOrProvisionUser>[0] & {
@@ -57,7 +62,15 @@ export async function authenticateSession(cookieStore: CookieStore, info: Reques
   let { user } = provisionedUser;
   if (!user || !sid) return { user: null, provisioned: false, reason: "NO_SESSION" };
 
-  const end = provisioned ? null : await getEnd(sid);
+  let end;
+  try {
+    end = provisioned ? null : await getEnd(sid);
+  } catch (err) {
+    // 3.12.2 (security P7): whether it was revoked can't be read: refused for
+    // now (retryable), never accepted unchecked. The cookie stays.
+    if (err instanceof StoreUnavailable) return { user: null, provisioned: false, reason: "UNAVAILABLE", message: err.message };
+    throw err;
+  }
   if (end) {
     cookieStore.delete?.(SESSION_COOKIE);
     // Use of a revoked session is a security signal; a logged-out tab still
@@ -78,6 +91,11 @@ export async function authenticateSession(cookieStore: CookieStore, info: Reques
   // 2.11.0: an IdP user's role and grants are worked out again on every request.
   const resolved = await resolveUser(user);
   if (!resolved.ok) {
+    // 3.13.1 (security P10): a session the organisation no longer gives access,
+    // on the record (bounded per session, so a stale tab can't flood the trail).
+    if (resolved.reason !== "UNAVAILABLE") {
+      await auditRouteRefusal({ action: "auth.session_rejected", actor: humanActor(user, sid), errorCode: resolved.reason, target: { type: "session", id: sid }, ...info });
+    }
     if (resolved.reason !== "UNAVAILABLE") cookieStore.delete?.(SESSION_COOKIE);
     return { user: null, provisioned: false, reason: resolved.reason, message: resolved.message };
   }
@@ -122,13 +140,22 @@ export async function authenticateAgentToken(
   const claims = claimsForToken(bearer);
   if (!claims) return null;
 
-  const [clientEnd, sessionEnd] = await Promise.all([
-    getEnd(claims.clientId),
-    claims.sid ? getEnd(claims.sid) : Promise.resolve(null),
-  ]);
+  let clientEnd, sessionEnd;
+  try {
+    [clientEnd, sessionEnd] = await Promise.all([
+      getEnd(claims.clientId),
+      claims.sid ? getEnd(claims.sid) : Promise.resolve(null),
+    ]);
+  } catch (err) {
+    // 3.12.2 (security P7): a retryable refusal, as for an unreachable
+    // permissions platform; the call never runs unchecked.
+    if (err instanceof StoreUnavailable) return { ...claims, unavailable: err.message };
+    throw err;
+  }
   if (clientEnd || sessionEnd?.reason === "revoked") {
-    // A revoked agent still trying to connect: worth seeing.
-    await auditAuth({
+    // A revoked agent still trying to connect: worth seeing. 3.13.1: bounded
+    // per client (counted past the bound, never dropped uncounted).
+    await auditBoundedAuth(`token:${claims.clientId}`, {
       action: "auth.agent_token_rejected",
       outcome: "denied",
       errorCode: "UNAUTHENTICATED",

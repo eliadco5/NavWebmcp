@@ -802,7 +802,7 @@ The protocol-level codes (`PROTOCOL_ERROR_CODES` in `packages/server/src/result.
 | `CANCELLED` | no | The caller cancelled; nothing was done |
 | `VALIDATION_FAILED` | no | A composite's write couldn't be confirmed afterwards |
 | `INSUFFICIENT_CREDITS` | yes | Out of credits; wait `credits.retryAfterMs` ([credits](credits.md)) |
-| `FANOUT_LIMIT` | no | Nested too deep (> 3) or too many operations (> 200) in one request |
+| `FANOUT_LIMIT` | no | Nested too deep (> 3), too many operations (> 200), or more than 4 MB of results (3.11.3) in one request |
 | `HANDLER_TIMEOUT` | no (yes with an `idempotencyKey`) | Didn't finish within the deadline (15 s); may still take effect |
 | `HANDLER_ERROR` | yes | Unexpected server failure; retry at most once |
 | `IDEMPOTENCY_CONFLICT` | no | The key was used with other arguments (≥ 2.1.0) |

@@ -15,7 +15,7 @@ import { creditsEnabled } from "./policy";
 
 /** "service" (3.9.0): another service on /api/service/call. It isn't metered,
  *  so its gate applies whether or not credits are on. */
-export type GateProfile = "agent" | "human" | "service";
+export type GateProfile = "agent" | "human" | "service" | "person";
 
 function envInt(name: string, fallback: number): number {
   const n = Number(process.env[name]);
@@ -26,6 +26,8 @@ function envInt(name: string, fallback: number): number {
  *  SERVICE_MAX_INFLIGHT (default 8). */
 export function gateLimit(profile: GateProfile): number {
   if (profile === "service") return envInt("SERVICE_MAX_INFLIGHT", 8);
+  // 3.11.4: all of one person's agents together (each agent client has its own 8).
+  if (profile === "person") return envInt("CREDITS_MAX_INFLIGHT_PERSON", 24);
   return profile === "agent" ? envInt("CREDITS_MAX_INFLIGHT_AGENT", 8) : envInt("CREDITS_MAX_INFLIGHT_HUMAN", 16);
 }
 

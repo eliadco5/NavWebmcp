@@ -1,4 +1,5 @@
 import { stamp } from "@/lib/provenance";
+import { LIMITS, atCapacity, newId } from "./limits";
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
 import { ok } from "@navwebmcp/server";
@@ -30,8 +31,13 @@ export const createTask = defineOperation({
   },
   outputSchema: { task: TaskSchema },
   async handler({ title, department, priority, assigneeId, reservationId }, ctx) {
-    globalThis.__tasksSeq = (globalThis.__tasksSeq ?? tasks.size) + 1;
-    const taskId = `task_${String(globalThis.__tasksSeq).padStart(3, "0")}`;
+    // 3.11.4: bounded, and a random id: a counter from the number of tasks
+    // reused a deleted task's id and overwrote the task holding it, and two
+    // instances counted to the same one.
+    const full = atCapacity(tasks.size, LIMITS.tasks, "tasks");
+    if (full) return full;
+    let taskId = newId("task");
+    while (tasks.has(taskId)) taskId = newId("task");
     const now = new Date().toISOString();
     const task: Task = {
       taskId,

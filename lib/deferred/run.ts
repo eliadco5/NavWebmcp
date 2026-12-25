@@ -13,7 +13,8 @@ import {
   announceAction, approvalsPort, executeDetailed, fail, requestMeta, secureInputPort, serviceContext, storedResult,
   type ActionKind, type ActionOutcome, type ApprovalRecord, type Result, type SecureInputRecord,
 } from "@navwebmcp/server";
-import { getUserById } from "@/lib/auth";
+import { getUserById, type User } from "@/lib/auth";
+import { resolveUser } from "@/lib/access/resolve";
 import { getEnd } from "@/lib/management/sessions";
 import { serviceTokenRevoked } from "@/lib/management/service-tokens";
 import { withSharedState } from "@/lib/shared-state";
@@ -45,8 +46,16 @@ export async function settleRefusal(kind: ActionKind, rec: Rec): Promise<void> {
   await settle(kind, rec, { status: kind === "payment" ? "cancelled" : "declined", at: new Date().toISOString() });
 }
 
+/** 3.12.1 (security P6): the person as they are now (demo mode, SSO groups,
+ *  the organisation's platform), as every other entry point resolves them. */
+async function personNow(userId: string, role: User["role"]): Promise<{ ok: true; user: User } | { ok: false; message: string }> {
+  const builtIn = getUserById(userId);
+  const resolved = await resolveUser(builtIn ?? { id: userId, username: userId, displayName: "SSO user", role });
+  return resolved.ok ? resolved : { ok: false, message: resolved.message };
+}
+
 /** Why the recorded caller may no longer act, or null. */
-async function refusal(rec: Rec): Promise<Result<unknown> | null> {
+async function refusal(rec: Rec, person: Awaited<ReturnType<typeof personNow>> | null): Promise<Result<unknown> | null> {
   const caller = rec.call!.caller;
   // 3.10.0: another service asked. Its tokens revoked since it asked: refused.
   if (caller.service) {
@@ -61,7 +70,7 @@ async function refusal(rec: Rec): Promise<Result<unknown> | null> {
     actor.sessionId ? getEnd(actor.sessionId) : Promise.resolve(null),
   ]);
   if (clientEnd || sessionEnd?.reason === "revoked") return fail("FORBIDDEN", "The agent's access was revoked since it asked; nothing was done.");
-  if (!getUserById(rec.userId)) return fail("FORBIDDEN", "This account no longer exists; nothing was done.");
+  if (!person?.ok) return fail("FORBIDDEN", `${person?.message ?? "This account no longer exists."} Nothing was done.`);
   return null;
 }
 
@@ -77,7 +86,10 @@ export const runDeferred = withSharedState(async function runDeferred(kind: Acti
   // (A payment's claim is redeeming its session, inside execute().)
   if (kind === "approval" && !(await approvalsPort().claimRun(rec.id))) return (await approvalsPort().get(rec.id))?.outcome;
 
-  const refused = await refusal(rec);
+  const person = call.caller.service ? null : await personNow(rec.userId, call.caller.role);
+  // 3.12.2 (security P7): whether the caller was revoked can't be read: nothing runs.
+  const refused = await refusal(rec, person).catch((err: unknown) =>
+    fail("HANDLER_ERROR", `Couldn't check that the caller may still act (${(err as Error)?.message ?? err}); nothing was done.`, { retryable: true }));
   if (refused) {
     const outcome: ActionOutcome = { status: "failed", at: new Date().toISOString(), result: refused };
     await settle(kind, rec, outcome);
@@ -90,11 +102,13 @@ export const runDeferred = withSharedState(async function runDeferred(kind: Acti
     const base = serviceContext(call.caller.service, "");
     ctx = { ...base, meta: { ...base.meta!, deferred } };
   } else {
-    const role = getUserById(rec.userId)?.role ?? call.caller.role;
+    const role = person?.ok ? person.user.role : call.caller.role;
+    const principalNow = (person?.ok ? person.user.principal : undefined) ?? call.caller.principal;
     ctx = {
       userId: rec.userId, role, token: "",
       ...(call.caller.scope && { scope: call.caller.scope }),
-      ...(call.caller.principal && { principal: call.caller.principal }),
+      // 3.12.1: the person's grants and denies as they are now.
+      ...(principalNow && { principal: principalNow }),
       actor: { ...call.caller.actor, role },
       meta: { ...requestMeta(call.caller.channel), deferred },
     };
@@ -104,6 +118,9 @@ export const runDeferred = withSharedState(async function runDeferred(kind: Acti
   // stopped before that (a role that no longer allows it, say) is settled here.
   const stored = (await portOf(kind).get(rec.id))?.outcome;
   if (stored) return stored;
+  // A payment stopped before its session was redeemed: the stored outcome
+  // also ends the session (checkRedeem refuses a session that has one), so
+  // the ref can't be redeemed later for a payment shown as failed.
   const outcome: ActionOutcome = { status: result.success ? "succeeded" : "failed", at: new Date().toISOString(), result: storedResult(result) };
   await settle(kind, rec, outcome);
   return outcome;

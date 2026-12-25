@@ -5,7 +5,7 @@
 import { NextRequest } from "next/server";
 import { readJsonCapped } from "@/lib/http-limits";
 import { requestInfo } from "@/lib/management/auth";
-import { loginBlockedFor, noteLoginFailure } from "@/lib/login-throttle";
+import { consumeRateLimit } from "@/lib/rate-limit";
 import { oauthEnabled } from "@/lib/oauth/config";
 import { ClientError, RegistrationRequest, registerClient } from "@/lib/oauth/clients";
 
@@ -14,15 +14,17 @@ const HEADERS = { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*
 
 export async function POST(req: NextRequest) {
   if (!oauthEnabled()) return Response.json({ error: "invalid_request", error_description: "OAuth is turned off." }, { status: 404, headers: HEADERS });
-  // The sign-in throttle's counters, under their own name: at most
-  // LOGIN_MAX_ATTEMPTS registrations per IP per window.
+  // 3.11.4: one atomic count per registration, so parallel requests from one
+  // address can't all pass a check made before counting; and a global bound,
+  // so unused registrations (which expire on their own) stay few.
   const ip = requestInfo(req.headers).ip;
-  const blocked = await loginBlockedFor(ip, "__oauth_register__");
-  if (blocked !== null) {
-    return Response.json({ error: "invalid_request", error_description: "Too many registrations; try again later." },
-      { status: 429, headers: { ...HEADERS, "Retry-After": String(Math.ceil(blocked / 1000)) } });
+  for (const [key, max] of [[`dcr:${ip ?? "unknown"}`, 10], ["dcr:all", 500]] as const) {
+    const r = await consumeRateLimit(key, max, 3600);
+    if (!r.allowed) {
+      return Response.json({ error: "invalid_request", error_description: "Too many registrations; try again later." },
+        { status: 429, headers: { ...HEADERS, "Retry-After": String(Math.ceil(r.retryAfterMs / 1000)) } });
+    }
   }
-  await noteLoginFailure(ip, "__oauth_register__");
   const raw = await readJsonCapped(req, 8 * 1024);
   if (raw instanceof Response) return raw;
   const parsed = RegistrationRequest.safeParse(raw);
