@@ -1,3 +1,4 @@
+import { auditDoorRefusal } from "@/lib/audit/refusals";
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import "@/lib/operations/server"; // populates the registry
@@ -29,7 +30,7 @@ import { AGENT_HEADER, CHANNEL_HEADER, CREDIT_HEADERS } from "@/lib/constants";
 import { readJsonCapped } from "@/lib/http-limits";
 import { cookieWriteRefusal } from "@/lib/http-origin";
 import { gateHint, withResponseGate } from "@/lib/credits/gate";
-import { quickRefusal } from "@/lib/credits";
+import { personFrozen, quickRefusal } from "@/lib/credits";
 import type { User } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -87,29 +88,48 @@ export async function POST(req: NextRequest) {
 
   const isAgent = channel === "webmcp";
   const key = isAgent ? `a:webmcp-${sid}` : `h:${user.id}`;
+  // 3.13.1 (security P10): a refusal at the door is on the record too (bounded per caller).
+  const seen = requestInfo(req.headers);
+  const opAsked = typeof (body as { name?: unknown } | undefined)?.name === "string" ? String((body as { name: string }).name) : undefined;
+  const doorActor = isAgent
+    ? { type: "agent" as const, userId: user.id, role: user.role, assurance: "asserted" as const, sessionId: sid, agent: { clientId: `webmcp-${sid}`, sessionId: sid } }
+    : { type: "human" as const, userId: user.id, role: user.role, assurance: "verified" as const, sessionId: sid };
+  const door = (errorCode = "INSUFFICIENT_CREDITS") => auditDoorRefusal({ principalKey: key, actor: doorActor, channel: isAgent ? "webmcp" : "ui", operation: opAsked, errorCode, ...seen });
   return withResponseGate(
     key,
     isAgent ? "agent" : "human",
     async () => {
       // A caller already out of credits is answered before it queues for the lock.
+      // 3.11.4: an admin's freeze of the person stops their in-page agent too.
+      if (isAgent && (await personFrozen(user.id))) {
+        await door();
+        return Response.json(fail("INSUFFICIENT_CREDITS", "An admin has paused this account's access; nothing was run."), { status: 429 });
+      }
       const refused = await quickRefusal(key, isAgent ? "agent" : "human");
       if (refused) {
+        await door();
         return Response.json(
           { ...fail("INSUFFICIENT_CREDITS", refused.hint ?? "Out of credits; retry later."), credits: refused },
           { status: 429, headers: creditHeaders(refused) }
         );
       }
+      // 3.11.4: a ui_* call waits on a browser tab and touches no shared store,
+      // so it runs outside the state lock (a wait under it stalls the instance).
+      const opName = (body as { name?: unknown } | undefined)?.name;
+      if (typeof opName === "string" && opName.startsWith("ui_")) return runCall(req, user, sid, isAgent, body);
       return runLocked(req, user, sid, isAgent, body);
     },
-    (limit) =>
-      Response.json(
+    async (limit) => {
+      await door();
+      return Response.json(
         fail("INSUFFICIENT_CREDITS", gateHint(limit)),
         { status: 429, headers: { "Retry-After": "1" } }
-      )
+      );
+    }
   );
 }
 
-const runLocked = withSharedState(async function runLocked(
+async function runCall(
   req: NextRequest,
   user: User,
   sid: string,
@@ -149,7 +169,31 @@ const runLocked = withSharedState(async function runLocked(
   // NOT_FOUND (e.g. unknown reservation id) is a normal 200 Result.
   // A key already used with other arguments, or still running, is 409 (as for
   // Idempotency-Key in HTTP APIs); a replay is a normal 200 and says so.
+  // 3.12.1 (security P6): an in-page agent gets a usable confirmation token only
+  // where the page's bridge asks the person first: a direct call of the write.
+  // In an invoke result (single or batch) or a dry run, the token is withheld,
+  // so the agent can't approve on the person's behalf by re-sending it.
+  if (isAgent) withholdTokens(result, typeof name === "string" ? name : "");
   const status = stage === "idempotency" && !result.success ? 409 : STATUS[stage] ?? 200;
   const headers = { ...creditHeaders(credits), ...(result.success && result.idempotency && { "Idempotent-Replayed": "true" }) };
   return Response.json(result, { status, headers });
-});
+}
+const runLocked = withSharedState(runCall);
+
+/** Remove `confirmation.token` from what an in-page agent couldn't get a dialog
+ *  for: everything under invoke, and a dry run's confirmation (3.12.1). */
+function withholdTokens(result: unknown, name: string): void {
+  const strip = (r: unknown) => {
+    const c = (r as { error?: { confirmation?: { token?: string } } } | null)?.error?.confirmation;
+    if (c?.token) delete c.token;
+  };
+  const r = result as { success?: boolean; data?: { dryRun?: boolean; confirmation?: { token?: string }; results?: unknown[] } } | null;
+  if (r?.success && r.data?.dryRun && r.data.confirmation?.token) delete r.data.confirmation.token;
+  if (name !== "invoke") return;
+  strip(result);
+  for (const x of r?.data?.results ?? []) {
+    strip(x);
+    const d = (x as { data?: { dryRun?: boolean; confirmation?: { token?: string } } }).data;
+    if (d?.dryRun && d.confirmation?.token) delete d.confirmation.token;
+  }
+}

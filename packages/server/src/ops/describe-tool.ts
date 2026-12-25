@@ -90,7 +90,8 @@ export const describeToolOperation = () => {
     const wrap = ctx.meta?.untrusted === "wrap";
     const access = accessOf(ctx);
     if (typeof name === "string") return ok(describeOne(name, access, ex, wrap));
-    return ok({ tools: name.map((n) => describeOne(n, access, ex, wrap)) });
+    // 3.11.3: each function once, however often the request repeats it.
+    return ok({ tools: [...new Set(name)].map((n) => describeOne(n, access, ex, wrap)) });
   },
   });
 };

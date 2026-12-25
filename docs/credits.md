@@ -698,7 +698,10 @@ A slow upload therefore never holds the instance.
   error messages; many MCP clients drop `_meta`. Programs prefer structured data. Each
   gets what it reads.
 - **Fail to per-instance, not open.** If Redis is down, limits keep working per instance
-  instead of disappearing.
+  instead of disappearing. (3.12.2) A freeze or other override an instance has read stays in
+  force there during the outage; one it never read can't be known, so that caller is metered
+  by the instance alone until Redis answers. Setting a policy while Redis is unreachable is
+  refused (`503`, audited as a failure), never reported as in force.
 
 ## 17. Known limits
 

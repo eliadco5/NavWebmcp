@@ -23,11 +23,13 @@ export interface RevokeResult {
   /** False when it was already ended (still reported as success: idempotent). */
   revoked: boolean;
   found: boolean;
+  /** 3.12.2: the shared store didn't take it; it isn't in force everywhere. Retry. */
+  unavailable?: string;
 }
 
 export interface ManagementPort {
   queryAudit(q: AuditQuery): Promise<{ events: AuditEvent[]; nextBeforeSeq?: number }>;
-  verifyAudit(): Promise<ChainVerification & { durable: boolean }>;
+  verifyAudit(fromSeq?: number): Promise<ChainVerification & { durable: boolean }>;
   usageSummary(q: UsageQuery, exclude?: UsageExclude): Promise<UsageSummary>;
   listSessions(filter: { userId?: string }): Promise<SessionView[]>;
   listClients(filter: { userId?: string }): Promise<ClientView[]>;

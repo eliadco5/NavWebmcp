@@ -23,6 +23,315 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.13.1
+
+Security phase P10 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): audit completeness
+and integrity, 12 findings. PATCH: no protocol field, code or Result shape changed
+(`verifyAuditChain` gains an optional `fromSeq` and the `problem`, `resumeFrom` and `undelivered`
+outputs).
+
+- **What wasn't recorded now is.** Refusals at the door for credits or a freeze (MCP and
+  `/api/call`; the ledger's refused count now rises once whichever path refused); rejected bearer
+  tokens at `/api/mcp` and `/api/service/*` (why, and the agent client or service when the
+  signature checks out; never the token); OAuth refreshes, revocations and every refused token or
+  revocation request, all with the caller's IP and user agent; route refusals (a non-admin
+  deciding a service's request, a role switch while it's off, an SSO session that lost access);
+  every events request (poll, stream open and close, subscribe, unsubscribe; webhook host, never
+  the secret); and every bug-report attachment download, allowed or refused (the package's new
+  `onAccess` hook).
+- **Bounded, not flooded.** Anonymous and repeated events (failed sign-ins, forged tokens,
+  refusals of one caller, empty polls) are written at most 5 a minute per source and 300 in total;
+  the rest are counted into `audit.suppressed` summary events. The first of each window is always
+  written. The bound never depends on the submitted username.
+- **One outcome mapping.** `DENIAL_CODES` and `outcomeForReason()` decide `denied` vs `failure`
+  for every route: someone who may not decide an approval or payment is denied; an expired,
+  unknown or decided item is a failure.
+- **No card numbers, emails or phone numbers in the trail.** `invoke`'s targets' secure fields are
+  `[SECURE]` at every depth; a Luhn-valid card number is masked in any string of the trail and the
+  activity feed; email addresses and phone numbers are masked in any string of an event; the guest
+  conflict errors name the field, not its value.
+- **The trail can't be cut back unnoticed.** The head is signed with its sequence number, a signed
+  high-water mark only rises, and a retention trim records a signed floor; verification fails on
+  a rolled-back or unsigned head, a deleted stream or a prefix removed outside retention. It runs
+  page by page in constant memory and resumes from `resumeFrom`.
+- **Contention never drops an event.** Appends retry with backoff far past realistic concurrency;
+  events kept in memory while Redis is down are written to the durable chain, in order, once it
+  can be, and until then counted in `/api/admin/health` (`audit.undelivered`) and in verification.
+- **CSV export:** every cell is quoted and no formula can start at a cell's beginning (after
+  whitespace or control characters) or after a comma, semicolon or tab.
+
+## 3.13.0
+
+Security phase P9 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): untrusted content and
+the integrity of what agents are shown, 12 findings. MINOR: more output fields arrive as
+`{ untrusted }` on wrapping MCP connections (a confirmation preview's data, names, audit inputs, bug
+reports), operations may declare a `previewSchema`, and `UntrustedAny` marks a field of any shape
+(SPEC 10.3.2). `/api/call`, the UI and `?untrusted=plain` keep plain strings.
+
+- **Wrapped wherever it travels.** `wrapOutput` descends into `invoke` at every depth (single and
+  batch, any mix) and wraps errors' and dry runs' `preview.data` through the operation's
+  `previewSchema` (all strings when it has none); data the server can't tie to an operation has
+  all its strings wrapped. The cancel previews now hold only what a person needs to recognise the
+  reservation (no provenance stamps).
+- **More fields marked.** Reservation names and front-desk `guestName`, `dietaryRestrictions`,
+  `seatingPreference`, task titles, communication subjects, inspection notes and adjustment
+  reasons; in the audit trail, `input` and `output` at any depth (`UntrustedAny`), `action`,
+  `reason`, `userAgent` and agents' self-declared names; session and client `userAgent`, `label`
+  and agent names; and every reporter-sent field of `getBugReport` and `listBugReports`. A
+  registry test fails when an output field named like a free-text input is left unmarked.
+- **The WebMCP hint follows the marks:** `untrustedContentHint` is true for any operation with a
+  marked field in its output, at any depth.
+- **The agent view of the audit trail decides on server-set markers** (`internal`,
+  `internalOutput`, `service`, recorded by `execute()` and the control-event writers), never on
+  names or text a caller wrote. A page's relayed `ui_*` answer is reduced to the operation's
+  declared output (or refused) and never sets an event's target.
+- **In-page audit reports** must satisfy the named operation's strict input schema (an extra
+  record-id key is a 400), get no business target, and are rate-limited (120 a minute).
+- **`getEntityHistory` names a creator only from evidence:** the record's own stamp, or a
+  server-observed, successful, non-dry-run call of an operation that creates that kind of
+  record; otherwise `createdBy` is absent. Client-reported events are kept apart (at most 50)
+  so they can't push the server's own out of the 500-event window.
+- **Bug reports.** Elements marked `data-bug-reporter-secret` (the agent token and command, a
+  new restricted token) are left out of the DOM replay and screenshots and masked in the picked
+  element (also through a parent) and in recorded steps; credential-shaped text and secret keys
+  are scrubbed from everything captured, in the browser and again on the server
+  (`secretPatterns`); the replayable `calls` and `repro.invoke` keep only reads the reporter
+  could make (`filterCalls`), and `getBugReport` presents them as the reporter's untrusted data
+  for a person to review. The page drops everything captured when the signed-in user or role
+  changes, and on sign-out (`resetDiagnostics`). Tokens that may already be in issues filed
+  before this release should be revoked.
+
+## 3.12.3
+
+Security phase P8 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): events and the
+service life cycle, 6 findings. PATCH: no field, code or Result shape changed (SPEC 13.4.7, 13.4.9,
+13.4.10 state what was always meant).
+
+- **A webhook grant never outlives its token.** `refreshBefore` is at most the expiry of the
+  token that created or last refreshed the subscription, on both control paths, and that is what
+  the client is told; delivery ends a grant whose token has expired. Refreshing with a newer token
+  extends it. So no subscription outlasts the agent client its owner sees and can revoke.
+- **Services don't hold event subscriptions.** One caller mapping (`lib/events/viewer.ts`) for
+  every events method on both control paths: a service token is refused (`-32024`) before any
+  slot, verification request or record, and delivery ends a subscription stored for a service.
+  Revoking or deleting a service also removes every subscription under its identity, so the admin
+  list no longer shows it.
+- **The experimental control path is metered.** With `EVENTS_WEBHOOK_CONTROL=experimental`,
+  `events/subscribe` and `events/unsubscribe` are admitted by credits and the freeze first
+  (`-32025` when refused, nothing sent or stored) and settled after, as on the default path.
+- **A deleted or re-minted service gets nothing at its old webhook.** Deleting a service client
+  removes its webhook; registering or minting again without `webhook` drops the previous one
+  unless `keepWebhook: true`; delivery skips a webhook set before the service was last revoked.
+  The admin listing and the register, mint and revoke responses say whether a webhook is active
+  and where (origin and path; never the secret or a query).
+- **Events follow the organisation's per-operation denies.** Each event type names the read
+  operations that expose its data; it is listed, subscribable and delivered only while the
+  caller, with their current grants, denies and token scope, may call one of them, scoped token
+  or not. Stream re-checks and the check before each webhook delivery re-resolve the person
+  (demo mode, SSO groups, the permissions platform), so a deny added later ends both.
+
+## 3.12.2
+
+Security phase P7 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): what happens when
+Redis fails, and secrets at rest, 5 findings. PATCH: no field, code or Result shape changed. With
+`REDIS_URL` set, a decision every instance must see now fails closed when Redis can't be read or
+written; without it, nothing changes.
+
+- **A revoked credential is never accepted because Redis can't be read.** Sessions, agent tokens,
+  OAuth codes and refreshes and service tokens are checked against Redis; when it doesn't answer,
+  only a credential this instance checked successfully within `REVOCATION_GRACE_SECONDS` (60) is
+  accepted, others are refused retryably (`UNAUTHENTICATED` with retry for MCP, as for an
+  unreachable permissions platform; `temporarily_unavailable` 503 for OAuth; a signed-out page for
+  a session, its cookie kept). A revocation this instance made is always refused here.
+- **A revocation Redis didn't take is never reported as done.** The admin routes and the
+  `revokeAgentClient`/`revokeSession` operations answer `503`/retryable `HANDLER_ERROR`, the audit
+  trail records a failure, and OAuth revocation answers 503 (RFC 7009 §2.2.1); this instance
+  refuses the credential meanwhile.
+- **A freeze an instance has seen stays in force while Redis is slow.** The last override read
+  from Redis is kept and used by the fallback ledger. A policy change Redis didn't take is
+  refused (`503`), audited as a failure; a lifted freeze is lifted here only once Redis has it.
+- **A used confirmation token is never accepted because Redis timed out.** A token's first use
+  needs Redis to confirm it (`SET NX`); a check that fails or is late runs nothing and answers a
+  retryable `HANDLER_ERROR`; a token this instance accepted stays refused here whatever Redis
+  does. Every approved site record, with a recorded call or not (a dry run's), runs at most once
+  through its own claim, which also refuses when the store doesn't answer.
+- **Service webhook signing secrets are sealed at rest**, as event-subscription secrets are
+  (AES-GCM, key derived from `AUTH_SECRET`); a record stored in clear before is sealed on first
+  use, with the same secret, so deliveries keep verifying.
+- `scripts/credits-stress.mjs` S12 checks that a credential never checked before an outage is
+  refused during it, retryably, without a 5xx.
+
+## 3.12.1
+
+Security phase P6 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): confirmations,
+approvals and the payment workflow, 5 findings. PATCH: no field, code or Result shape changed;
+an in-page agent's site-approved writes now wait for the site, as SPEC 9.2.5 always meant.
+
+- **An in-page agent can't approve a site-approved write itself.** Only a person's own clicks in
+  the UI (`x-navwebmcp-channel: ui`) skip the site's approval page; a call on the `webmcp`
+  channel gets `approvalUrl` like an agent on MCP, and its token runs nothing until the person
+  approved on the page. The page's bridge opens that page (its secure-input popup) instead of
+  its own dialog, then re-sends the call with the token. `/api/call` no longer hands an in-page
+  agent a confirmation token inside `invoke` results or dry runs, where no dialog asked the person.
+- **A second confirmation can't replace the dialog on screen.** The page queues requests to
+  confirm (`lib/confirm-queue.ts`); a click settles exactly the request it was shown for, an
+  agent's request says so, and its buttons wait a moment before they take a click.
+- **One service can't flood its owner's approvals.** A request identical to one still waiting
+  (service, operation, arguments) returns that same approval (`actionId`, `approvalUrl`); past
+  `SERVICE_MAX_PENDING_APPROVALS` (default 20) waiting requests, `RATE_LIMITED`; a service's dry
+  run queues nothing. Decided requests leave the owner's list and the service's count; the list
+  shows the newest 100 and, when the store can't be read, says so instead of "nothing waiting".
+- **Two `payBill` calls can't charge twice.** A bill is claimed (on every instance) before the
+  gateway is contacted, and the gateway's idempotency key is the bill and attempt, so a second
+  call is refused (`INVALID_STATE`) and a retry after a timeout can't charge again. A gateway
+  timeout or server error now says the outcome is unknown and the card may have been charged,
+  never "nothing was charged"; only a definite refusal frees the bill for a new attempt.
+- **A payment shown as failed can't be redeemed later.** A secure-input session with a stored
+  outcome is used up: its ref returns that outcome, never a new charge. The server's own run of
+  a deferred call resolves the person as every entry point does (demo mode, SSO groups and the
+  permissions platform), for the refusal and for the role and principal it runs with.
+
+## 3.12.0
+
+Security phase P5 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): who may see or
+change what, 9 findings. MINOR: the UI component contract gains an optional `operation` field
+(SPEC 4.5). No error code or Result shape changed.
+
+- **A customer reaches only their own guest record.** `getLoyaltyStatus`, `getGuestPreferences`
+  and `updateGuestPreferences` give a customer only the guest linked to them (the one whose id
+  is their user id, the link `getBillSummary` and `payBill` already use); any other id is
+  `NOT_FOUND`, the same as a guest that doesn't exist, also in a dry run and inside `invoke`.
+  Staff, services that list the operation and the `hostVipGuest` composite are unaffected.
+- **Cancelling follows the life cycle.** A checked-in, checked-out or billed reservation can't be
+  cancelled, by its owner or an admin (`INVALID_STATE`), in the preview and where the store
+  changes, so no table or unpaid bill is left pointing at a reservation that no longer exists.
+- **`review_action` and `show_dashboard`** answer an operation hidden from the caller (an
+  internal one) exactly like a name that doesn't exist, titles included.
+- **An agent's audit query** leaves hidden events out inside the query (`AuditQuery.visible`),
+  so the page fills with what it may see and `nextBeforeSeq` always points at one of them; a
+  query matching only hidden events answers like one matching nothing. `getEntityHistory` too.
+- **Admin REST routes follow per-operation denies.** Each is authorised like its operation twin
+  (`ADMIN_ROUTE_TWINS` in `lib/management/guard.ts`: role, grants, denies; a deny wins), and so is
+  a bug-report attachment download (`getBugReport`). Refusals are audited as before. Routes with
+  no twin need the admin role (docs/management.md lists them).
+- **An admin can delegate only what they may do.** Minting a service token or registering a
+  service client refuses any operation the admin is denied, and audits the refusal.
+- **UI components and token scope.** A component may name the `operation` whose data it shows
+  (the Tasks table: `searchTasks`). A caller that may not call it (a token scoped to finance,
+  say) doesn't see it in `ui_list`, and `ui_get_state`, `ui_set_state` and `ui_action` on it are
+  `FORBIDDEN` (`details[].path: "scope"`), with nothing relayed to the page.
+
+## 3.11.4
+
+Security phase P4 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): what callers
+can add to the shared stores is bounded, ids are unique across instances, merges keep both
+sides, and nothing waits on a person, a tab or a slow body while holding the instance's state
+lock. 19 findings. PATCH: no meta-op, manifest field, Result shape or error code changed;
+two admin operations are added (`releaseUserReservations`, `deleteBugReport`: `capabilityHash`
+moves).
+
+- **Booking.** A customer holds at most `MAX_ACTIVE_RESERVATIONS` (default 10) active
+  reservations, counted per user across all their agents and batches (`RESERVATION_LIMIT`).
+  A slot exists only for a real calendar date from today (`BOOKING_PAST_DAYS`, default 0) to
+  `BOOKING_HORIZON_DAYS` (default 180) ahead, so slot ids can't grow the store; `IsoDate`
+  refuses impossible dates. Reservations older than `RESERVATION_RETENTION_DAYS` (30) leave the
+  shared section; it holds at most `MAX_RESERVATIONS` (5,000). New admin op
+  `releaseUserReservations` cancels one user's pending reservations in one confirmed, audited
+  step.
+- **Staff collections** (guests, tasks, shift notes, communications, inspections, adjustments)
+  each have a maximum (`MAX_*`); past it a write is refused with `LIMIT_REACHED` naming it.
+  `logCommunication` and `updateGuestPreferences` refuse a guest that doesn't exist.
+  `GET /api/admin/health` shows each shared-state section's size.
+- **Ids.** Guests, tasks, shift notes, communications, inspections and adjustments get random
+  ids (`g_<12 hex>`…) instead of a count of the collection, which two instances (or a deletion)
+  turned into the same id. `createTask` never replaces a task.
+- **Merging.** Two instances that both added a different record under one key keep both (the
+  other under a new key), instead of mixing them. Arrays of records keyed by another field
+  (`crmCommunications` by `commId`) merge record by record, and an array with no key is never
+  replaced wholesale.
+- **Agent clients.** A person may hold at most `MAX_AGENT_CLIENTS_PER_USER` (20) live agents and
+  create `MAX_AGENT_CLIENTS_PER_HOUR` (30), on every path (the Agent tab, an OAuth code, an
+  ID-JAG). On MCP, their agents together have one in-flight bound
+  (`CREDITS_MAX_INFLIGHT_PERSON`, 24; each agent client keeps its own 8) and at most
+  `EVENTS_MAX_STREAMS_USER` (10) open streams, and an admin's freeze of the person (`h:<userId>`)
+  stops every one of them.
+- **Per-token state** (`load_tools`, which clients are Apps hosts) is stored under a one-way hash
+  of the token, never the token, at most 5,000 entries; sections saved before this, which hold
+  raw tokens, are not read back. A signed value verifies only in the exact form the server
+  issued (base64url decoding was lenient, so one token could be many strings).
+- **The state lock.** An MCP tool call runs under its own state lock, reload and save (the
+  route's lock could end before the tool ran, and another request's reload then lost its
+  write). A `ui_*` call waits on a tab outside the lock, on `/api/call` too; under a held lock a
+  relay wait doesn't wait at all; a person waits on at most `UI_RELAY_MAX_WAITS` (3) tabs at once.
+  The bug-report routes take no state lock (reports have their own keys now), and Jira requests
+  have a 10 s deadline. A section that can't be serialised no longer fails every request.
+- **UI snapshots.** At most 16 tabs per person; expired snapshots, queues and results are
+  removed from memory and Redis, not just skipped; the snapshot and relay routes are rate
+  limited per person.
+- **Bug reports** live in their own Redis keys, not in the shared state every request loads. At
+  most 50, each at most 512 kB as stored; a new report displaces only its own reporter's oldest,
+  and a reporter with none is refused (no one can push out everyone else's). Submitting (10 an
+  hour) and finalising (20) are limited per person, a report's data may nest at most 32 levels,
+  and each report is finalised (sent to Jira) once. New admin op `deleteBugReport`.
+- **Dynamic client registration.** Each registration is its own record: unused, it expires after
+  an hour; used, it is kept 30 days more each time. Registrations are counted atomically, per
+  address (10 an hour) and overall (500). Service clients are listed apart, and a store that
+  can't be read is an error, not a partial list.
+- **Events.** The count limit (`EVENTS_MAX_PER_TYPE`) trims exactly and remembers the newest
+  position it removed (`EventLog.trimmedUpTo`); a cursor before it gets `truncated: true`, and a
+  webhook its gap notice, whatever its age.
+- **Running locally:** `npm run start:demo` raises `MAX_ACTIVE_RESERVATIONS` and the agent-client
+  limits for the e2e and stress scripts, which book and connect far more as alice than one
+  person may; set them to test the limits.
+
+## 3.11.3
+
+Security phase P3 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): what one small
+request can make the server do is bounded, 11 findings. PATCH: no meta-op input schema,
+manifest field, Result shape or error code changed.
+
+- **`search` globs can't pin the event loop.** They are matched segment by segment with a
+  linear wildcard matcher (`globMatcher`), never through a backtracking regular expression; a
+  short pattern of many wildcards that can't match used to block the instance. The documented
+  globs give the same results. `globToRegExp` is kept and returns the matcher.
+- **One request, one copy of the tree.** `explore` with an array answers a repeated path once,
+  and a path a wildcard in the same request covers gets `{ path, error: "Already in '*'…" }`
+  instead of being expanded again; `describe_tool` describes each name once.
+- **A request's results have a budget.** The calls under one top-level call may produce at most
+  4 MB of results together (`FANOUT.maxResultBytes`); past it, the rest get `FANOUT_LIMIT`,
+  including parallel calls that finish past it. A nested `invoke` is charged up front like the
+  same calls sent flat.
+- **`$ref` expansion has a budget.** A dependent call's arguments, every repeated reference
+  counted, may be at most 64 KB once filled in, measured before anything is built; over it,
+  `DEPENDENCY_FAILED`.
+- **Logging does bounded work.** The activity feed and error masking measure and preview a
+  call's input and output with `jsonSize` / `jsonPreview` (new in `@navwebmcp/server`), which
+  stop at their cap and keep a fresh copy: a value that would serialise to hundreds of megabytes
+  costs no more than a small one.
+- **Caller-supplied labels are capped where they are stored.** An operation name that is not an
+  identifier of at most 128 characters is handled, audited and counted as `invalid_operation_name`
+  (`UNKNOWN_TOOL`). The MCP client's self-declared name and version are cut to 100 and 50
+  characters before the actor, records, the software register or the audit trail see them; every
+  audit event caps its action, ids, agent name, user agent and target.
+- **Metric labels can't be forged.** Every unregistered name (and an internal one the caller
+  can't see) is counted as `unknown`, so a `|` in a name no longer sets the other dimensions,
+  and the number of metric fields is bounded by the registry. The memory fallback keeps a
+  bounded number of buckets.
+- **MCP transport.** A JSON-RPC batch holds at most 20 messages (`-32600` otherwise). No method
+  reads a body beyond the cap, and only a POST's is read at all (a DELETE's never). Every request
+  that asks for something, not only `tools/call`, meets the credits door; a read of an MCP Apps
+  view is charged like a read call (`registerAppsResources({ meter })`), and the view document is built
+  once per origin.
+- **Bodies are capped by the bytes received**, whatever length is declared: the OAuth token and
+  revoke endpoints (16 KB, 413 in OAuth's error shape) and the SAML ACS (256 KB, before the form
+  is parsed). An attachment upload checks its token and kind before reading any of the body, then
+  reads it incrementally up to the limit (`@navwebmcp/bug-reporter-server`).
+- **Client metadata documents (CIMD).** The cache keeps at most 1,000 clients, least recently
+  used evicted, expired ones dropped; redirect URIs and `client_uri` are at most 500 characters;
+  and one address may cause at most 20 uncached fetches per 5 minutes across `/oauth/authorize`,
+  the token and the revoke endpoints (429). A cached client is unaffected. The window is
+  counted with a new atomic, cross-instance limiter (`lib/rate-limit.ts`).
+
 ## 3.11.2
 
 Security phase P2 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): sign-in and

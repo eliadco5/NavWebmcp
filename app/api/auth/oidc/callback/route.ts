@@ -1,6 +1,7 @@
 // GET /api/auth/oidc/callback — where the IdP sends the person back (NavWebMcp
 // 2.11.0). Checks state, nonce and PKCE against the signed cookie set by
 // /start, verifies the ID token, then starts an app session.
+import { auditSignInFailure } from "@/lib/audit/refusals";
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { verifyTransient } from "@/lib/auth-tokens";
@@ -31,14 +32,8 @@ export async function GET(req: NextRequest) {
   try {
     who = await finishOidc(req.nextUrl, txn, `${appOrigin(req)}/api/auth/oidc/callback`);
   } catch (err) {
-    await auditAuth({
-      action: "auth.login",
-      outcome: "denied",
-      errorCode: "SSO_INVALID",
-      actor: { type: "human", userId: "anonymous", role: "customer", assurance: "asserted" },
-      ...requestInfo(req.headers),
-      detail: { protocol: "oidc", why: String((err as Error)?.message ?? err).slice(0, 200) },
-    });
+    // 3.13.1 (security P10): bounded per address.
+    await auditSignInFailure({ errorCode: "SSO_INVALID", ...requestInfo(req.headers), detail: { protocol: "oidc", why: String((err as Error)?.message ?? err).slice(0, 200) } });
     return loginError(req, "sso_invalid");
   }
   return completeSignIn(req, who, txn.r);

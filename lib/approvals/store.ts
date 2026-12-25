@@ -9,6 +9,7 @@
 import { getRedis } from "@/lib/shared-state/redis";
 import {
   approvalPath, checkDecision, memoryApprovalsPort, newApprovalId, tokenHashOf,
+  ApprovalQueueFull, MAX_LISTED_APPROVALS, serviceDedupeKey, serviceMaxPending,
   type ApprovalRecord, type ApprovalsPort, type ApprovalStatus,
 } from "@navwebmcp/server";
 
@@ -20,6 +21,9 @@ const decKey = (id: string) => `webmcp:approval:${env()}:dec:${id}`;
 const runKey = (id: string) => `webmcp:approval:${env()}:run:${id}`;
 const outKey = (id: string) => `webmcp:approval:${env()}:out:${id}`;
 // 3.10.0: per approver, the ids of the requests they may decide for someone else.
+/** 3.12.1: one service's identical pending request, and all its pending ones (by expiry). */
+const dupKey = (k: string) => `webmcp:approval:${env()}:dup:${k}`;
+const svcKey = (serviceId: string) => `webmcp:approval:${env()}:svc:${serviceId}`;
 const whoKey = (userId: string) => `webmcp:approval:${env()}:who:${userId}`;
 
 function timeoutMs(): number {
@@ -70,6 +74,34 @@ export const serverApprovalsPort: ApprovalsPort = {
       ...(input.argsHash && { argsHash: input.argsHash }), ...(input.call && { call: input.call }),
       ...(input.approvers && { approvers: [...input.approvers] }), ...(input.service && { service: { ...input.service } }),
     };
+    const dedupe = serviceDedupeKey(input);
+    if (dedupe && input.service) {
+      // 3.12.1 (security P6): one pending request per (service, operation,
+      // arguments), and at most serviceMaxPending() of them per service. A
+      // store error here refuses rather than queueing without the limits.
+      const px = ttlOf(rec.expiresAt);
+      const claimed = await timed(r.set(dupKey(dedupe), id, { NX: true, PX: px }));
+      if (claimed !== "OK") {
+        const other = await timed(r.get(dupKey(dedupe)));
+        const same = other ? await this.get(other) : null;
+        if (same && same.status === "pending" && Date.parse(same.expiresAt) > Date.now()) {
+          await timed(r.set(tokKey(rec.tokenHash), same.id, { PX: ttlOf(same.expiresAt) }));
+          return { ...same, reused: true };
+        }
+        await timed(r.set(dupKey(dedupe), id, { PX: px }));
+      }
+      const now = Date.now();
+      const [, , count] = await timed(r.multi()
+        .zRemRangeByScore(svcKey(input.service.id), "-inf", now)
+        .zAdd(svcKey(input.service.id), { score: Date.parse(rec.expiresAt), value: id })
+        .zCard(svcKey(input.service.id))
+        .pExpire(svcKey(input.service.id), px)
+        .exec()) as unknown as [unknown, unknown, number];
+      if (Number(count) > serviceMaxPending()) {
+        await timed(r.multi().zRem(svcKey(input.service.id), id).del(dupKey(dedupe)).exec());
+        throw new ApprovalQueueFull(serviceMaxPending());
+      }
+    }
     try {
       const px = ttlOf(rec.expiresAt);
       const m = r.multi().set(recKey(id), JSON.stringify(rec), { PX: px }).set(tokKey(rec.tokenHash), id, { PX: px });
@@ -120,6 +152,15 @@ export const serverApprovalsPort: ApprovalsPort = {
           const d: Decision = { status: decision, at: new Date().toISOString(), by: by.userId, ...(by.sessionId && { session: by.sessionId }) };
           const set = await timed(r.set(decKey(id), JSON.stringify(d), { NX: true, PX: ttlOf(rec.expiresAt) }));
           if (set !== "OK") return { ok: false, reason: "decided", record: (await this.get(id)) ?? rec };
+          // 3.12.1: a decided request leaves its approvers' lists and its service's count.
+          const tidy = r.multi();
+          for (const a of rec.approvers ?? []) tidy.sRem(whoKey(a), id);
+          if (rec.service) {
+            tidy.zRem(svcKey(rec.service.id), id);
+            const k = serviceDedupeKey(rec);
+            if (k) tidy.del(dupKey(k));
+          }
+          await timed(tidy.exec()).catch((err) => warn("tidy", err));
           return { ok: true, record: { ...rec, status: decision, decidedAt: d.at, decidedBy: by.userId, ...(d.session && { decidedSession: d.session }) } };
         }
       } catch (err) {
@@ -138,8 +179,12 @@ export const serverApprovalsPort: ApprovalsPort = {
           return (await timed(r.set(runKey(id), new Date().toISOString(), { NX: true, PX: ttlOf(rec.expiresAt) }))) === "OK";
         }
       } catch (err) {
+        // 3.12.2 (security P7): a claim the store can't confirm runs nothing.
         warn("claim", err);
+        return false;
       }
+    } else if (process.env.REDIS_URL) {
+      return false;
     }
     return memoryApprovalsPort.claimRun(id);
   },
@@ -169,11 +214,17 @@ export const serverApprovalsPort: ApprovalsPort = {
       try {
         const ids = await timed(r.sMembers(whoKey(approverId)));
         const now = Date.now();
-        const recs = (await Promise.all(ids.map((id) => this.get(id)))).filter((x): x is ApprovalRecord =>
+        const all = await Promise.all(ids.map((id) => this.get(id)));
+        const recs = all.filter((x): x is ApprovalRecord =>
           x !== null && x.status === "pending" && Date.parse(x.expiresAt) > now && (x.approvers?.includes(approverId) ?? false));
-        return recs.sort((a, b) => b.expiresAt.localeCompare(a.expiresAt));
+        // 3.12.1: ids that are gone, decided or expired leave the set.
+        const stale = ids.filter((id, i) => !recs.includes(all[i] as ApprovalRecord));
+        if (stale.length) await timed(r.sRem(whoKey(approverId), stale)).catch((err) => warn("prune", err));
+        return recs.sort((a, b) => b.expiresAt.localeCompare(a.expiresAt)).slice(0, MAX_LISTED_APPROVALS);
       } catch (err) {
+        // 3.12.1 (security P6): a failed read is an error the page shows, not "nothing waiting".
         warn("list", err);
+        throw new Error("The approvals store is unavailable; try again shortly.");
       }
     }
     return memoryApprovalsPort.listPending(approverId);

@@ -50,7 +50,16 @@ export const exploreOperation = () => defineOperation({
       if (!node) return fail("NOT_FOUND", `Module '${path}' not found.`);
       return ok(node);
     }
-    const results = path.map((p) => {
+    // 3.11.3: each node at most once, so one call is bounded by one copy of the
+    // tree. A repeated path is answered once; a path a wildcard in the same
+    // request already covers is pointed at it instead of expanded again.
+    const unique = [...new Set(path)];
+    const wildcards = unique.filter((p) => p === "*" || p.endsWith(".*"));
+    const coveredBy = (p: string) =>
+      wildcards.find((w) => w !== p && (w === "*" || p.startsWith(w.slice(0, -1))));
+    const results = unique.map((p) => {
+      const cover = coveredBy(p);
+      if (cover) return { path: p, error: `Already in '${cover}' in this request.` };
       if (p === "*" || p.endsWith(".*")) return { path: p, nodes: expandWildcard(p, access, registry) };
       const node = getNode(p, access, registry);
       if (!node) return { path: p, error: `Module '${p}' not found.` };

@@ -1,6 +1,7 @@
 // What the rest of the app calls to write the SOC2 audit trail. Each recorder
 // builds a versioned event, redacts it, appends it to the hash-chained store,
 // then hands it to the export sinks without making the caller wait for them.
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Principal } from "@navwebmcp/server";
 import type { Actor, Channel, CallMeta, Operation } from "@navwebmcp/server";
 import { redact } from "./redact";
@@ -13,7 +14,7 @@ import {
 } from "./types";
 
 export type { AuditEvent, AuditTarget, AuditOutcome, AuditCategory } from "./types";
-export { queryAudit, verifyAuditChain, enforceRetention, isDurable, retentionDays } from "./store";
+export { queryAudit, verifyAuditChain, enforceRetention, isDurable, retentionDays, undeliveredAuditEvents } from "./store";
 
 /** Run the sinks after the response when Next can (after()), else in the background. */
 async function exportLater(event: AuditEvent) {
@@ -26,8 +27,41 @@ async function exportLater(event: AuditEvent) {
   }
 }
 
+/** 3.11.3: the longest each caller-supplied label of an event is kept, so a
+ *  stored event has a known maximum size whatever surface built it. */
+const LABEL_MAX = { short: 128, agent: 100, version: 50, userAgent: 300 } as const;
+const cut = (s: string | undefined, max: number) => (typeof s === "string" && s.length > max ? s.slice(0, max) : s);
+
+function bounded(body: AuditEventBody): AuditEventBody {
+  const agent = body.actor.agent;
+  return {
+    ...body,
+    action: cut(body.action, LABEL_MAX.short)!,
+    ...(body.errorCode !== undefined && { errorCode: cut(body.errorCode, LABEL_MAX.short) }),
+    ...(body.requestId !== undefined && { requestId: cut(body.requestId, LABEL_MAX.short) }),
+    ...(body.userAgent !== undefined && { userAgent: cut(body.userAgent, LABEL_MAX.userAgent) }),
+    ...(body.ip !== undefined && { ip: cut(body.ip, LABEL_MAX.short) }),
+    ...(body.reason !== undefined && { reason: cut(body.reason, 200) }),
+    ...(body.idempotencyKey !== undefined && { idempotencyKey: cut(body.idempotencyKey, LABEL_MAX.short) }),
+    ...(body.target && { target: { ...body.target, type: cut(body.target.type, LABEL_MAX.short)!, id: cut(body.target.id, LABEL_MAX.short)! } }),
+    actor: {
+      ...body.actor,
+      userId: cut(body.actor.userId, LABEL_MAX.short)!,
+      ...(body.actor.sessionId !== undefined && { sessionId: cut(body.actor.sessionId, LABEL_MAX.short) }),
+      ...(agent && {
+        agent: {
+          ...agent,
+          ...(agent.clientId !== undefined && { clientId: cut(agent.clientId, LABEL_MAX.short) }),
+          ...(agent.name !== undefined && { name: cut(agent.name, LABEL_MAX.agent) }),
+          ...(agent.version !== undefined && { version: cut(agent.version, LABEL_MAX.version) }),
+        },
+      }),
+    },
+  };
+}
+
 async function record(body: AuditEventBody): Promise<AuditEvent | null> {
-  const event = await appendAuditEvent(body);
+  const event = await appendAuditEvent(bounded(body));
   if (event) await exportLater(event);
   return event;
 }
@@ -105,7 +139,10 @@ export function auditOperation(a: OperationAudit): Promise<AuditEvent | null> {
     parentCallId: a.meta.parentCallId,
     ip: a.meta.ip,
     userAgent: a.meta.userAgent,
-    target: a.success ? resolveTarget(a.op, a.input, a.output) : resolveTarget(a.op, a.input, undefined),
+    // 3.13.0 (security P9): a page's relayed answer (ui_*) and a client's own
+    // report never set the target: only the declared one or the input's ids.
+    target: a.reportedBy === "client" ? undefined
+      : a.success && !a.op?.runsInPage ? resolveTarget(a.op, a.input, a.output) : resolveTarget(a.op, a.input, undefined),
     input: redact(a.input, { keys: redactKeys }),
     output: redact(a.output, { keys: redactKeys }),
     durationMs: a.durationMs,
@@ -115,6 +152,10 @@ export function auditOperation(a: OperationAudit): Promise<AuditEvent | null> {
     ...(a.meta.approvedBy && { approvedBy: a.meta.approvedBy }),
     ...(a.meta.dryRun && { dryRun: true as const }),
     ...(a.meta.reason && { reason: a.meta.reason }),
+    ...(a.internal && { internal: true as const }),
+    ...(a.internalOutput && { internalOutput: true as const }),
+    ...((a.service || a.actor.service) && { service: true as const }),
+    marked: true as const,
   });
 }
 
@@ -131,7 +172,16 @@ export interface ControlAudit {
   detail?: Record<string, unknown>;
 }
 
+/** 3.13.1 (security P10): the caller's address and user agent for every
+ *  control event written while handling one request (the OAuth endpoints),
+ *  without threading them through every function. */
+const seenStore = new AsyncLocalStorage<{ ip?: string; userAgent?: string }>();
+export function withRequestSeen<T>(seen: { ip?: string; userAgent?: string }, fn: () => Promise<T>): Promise<T> {
+  return seenStore.run(seen, fn);
+}
+
 function control(category: AuditCategory, a: ControlAudit): Promise<AuditEvent | null> {
+  const seen = seenStore.getStore();
   return record({
     v: AUDIT_EVENT_VERSION,
     id: crypto.randomUUID(),
@@ -142,10 +192,13 @@ function control(category: AuditCategory, a: ControlAudit): Promise<AuditEvent |
     errorCode: a.errorCode,
     actor: a.actor,
     channel: a.channel ?? "ui",
-    ip: a.ip,
-    userAgent: a.userAgent?.slice(0, 300),
+    ip: a.ip ?? seen?.ip,
+    userAgent: (a.userAgent ?? seen?.userAgent)?.slice(0, 300),
     target: a.target,
     output: a.detail ? redact(a.detail) : undefined,
+    // 3.13.0: service management is marked by the server (its target is the route's own).
+    ...((a.target?.type === "service" || a.actor.service) && { service: true as const }),
+    marked: true as const,
   });
 }
 

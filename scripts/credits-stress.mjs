@@ -329,9 +329,10 @@ async function main() {
     const fanout = (JSON.stringify(b.msg ?? "").match(/FANOUT_LIMIT/g) ?? []).length;
     metric("inner calls refused with FANOUT_LIMIT", fanout);
     check("50×50 bomb (2,550 ops) is admitted, then capped at 200 operations", fanout > 0, `${fanout} inner calls refused`);
-    check("…and leaves its caller in debt (the extra ops were charged)", (b.credits?.balance ?? 1) < 0, JSON.stringify(b.credits));
-    const after = await mcp(fresh.token, "explore");
-    check("…so its next call is refused until the debt is paid", after.code === "INSUFFICIENT_CREDITS", after.code);
+    // 3.11.3: the nested calls are counted up front (as if sent flat), so the
+    // bomb pays its whole window before anything runs, instead of running up a
+    // debt afterwards.
+    check("…and pays at least its whole window up front", (b.credits?.charged ?? 0) >= (b.credits?.window ?? Infinity), JSON.stringify(b.credits));
     check("…and does not 5xx", !isFiveXX(b), b.status);
     check("…charged for what it asked to run (or refused up front)", b.code === "INSUFFICIENT_CREDITS" || (b.credits?.charged ?? 0) >= 16, JSON.stringify(b.credits ?? b.code));
     const oversized = { calls: Array.from({ length: 50 }, () => ({ name: "invoke", args: { calls: Array.from({ length: 50 }, () => ({ name: "explore", args: {} })) } })) };
@@ -481,7 +482,10 @@ async function main() {
     const n = cap + 4;
     await publishSilentTab(alice.cookie);
     const par = await Promise.all(Array.from({ length: n }, () => mcp(a.token, "ui_action", { componentId: "stress.table", action: "refresh" }, { timeoutMs: 40_000 })));
-    const admitted = par.filter((r) => r.code !== "INSUFFICIENT_CREDITS").length;
+    // 3.11.4: a person waits on at most a few tabs at once (UI_RELAY_MAX_WAITS):
+    // past that a ui_* call answers at once instead of waiting. What the window
+    // must cap is the calls that actually waited.
+    const admitted = par.filter((r) => r.code !== "INSUFFICIENT_CREDITS" && r.ms > 4000).length;
     metric(`${n} parallel long calls`, { window, cap, admitted, refused: n - admitted });
     check(`the shrunk window caps long calls at once (window ${window} → ≤ ${cap} of ${n})`, admitted <= cap, `${admitted} admitted`);
     const victim = await newAgent(carol.cookie, "s7-victim");
@@ -584,6 +588,9 @@ async function main() {
       return { rs, st };
     };
     await probe("baseline (Redis up)");
+    // 3.12.2 (security P7): an agent never checked before the outage can't be
+    // checked against revocations during it: refused for now, not let in.
+    const unseen = await newAgent(alice.cookie, "s12-unseen");
     docker("pause", REDIS_CONTAINER);
     try {
       const frozen = await probe("Redis PAUSED (connected, not answering)");
@@ -598,6 +605,9 @@ async function main() {
       check("Redis down: calls still answered, no 5xx", down.rs.every((r) => !isFiveXX(r)), JSON.stringify(down.st));
       check("Redis down: p95 bounded (< 3 s)", down.st.p95 < 3000, down.st.p95);
       check("Redis down: metering still on (per-instance)", down.rs.some((r) => r.credits), "");
+      const fresh = await mcp(unseen.token, "explore", {}, { timeoutMs: 20_000 });
+      check("Redis down: a credential not checked recently is refused, retryably (never let in unchecked, no 5xx)",
+        !fresh.ok && !isFiveXX(fresh), { status: fresh.status, code: fresh.code });
     } finally {
       docker("start", REDIS_CONTAINER);
     }
@@ -662,7 +672,7 @@ async function main() {
     const ids = new Set(storm.filter((r) => r.ok).map((r) => r.result.structuredContent?.reservation?.id));
     check("every answer names the same reservation", ids.size === 1, [...ids].join(","));
     const mine = await mcp(a.token, "invoke", { name: "listReservations", args: {} });
-    const rows = (mine.result?.structuredContent?.reservations ?? []).filter((r) => r.name === name && r.status !== "cancelled");
+    const rows = (mine.result?.structuredContent?.reservations ?? []).filter((r) => (r.name?.untrusted ?? r.name) === name && r.status !== "cancelled"); // 3.13.0: names arrive wrapped
     check("0 duplicate rows: one reservation in the store", rows.length === 1, `${rows.length} rows`);
 
     // Same key, other arguments: refused, nothing written.

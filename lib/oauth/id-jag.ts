@@ -27,6 +27,7 @@
 // - Each (client, person) pair is one agent client of kind "oauth", listed and
 //   revocable on the Agent tab; the ID-JAG's scope narrows the token.
 import { createRemoteJWKSet, customFetch, decodeProtectedHeader, errors as joseErrors, jwtVerify, type JWTPayload } from "jose";
+import { clientQuotaRefusal } from "@/lib/management/client-quota";
 import { MCP_RESOURCE, issueToken, newClientId } from "@/lib/auth-tokens";
 import type { User } from "@/lib/auth";
 import { auditAuth } from "@/lib/audit";
@@ -263,7 +264,12 @@ function oauthScopeString(scope: TokenScope | undefined): string {
 async function agentClientFor(client: OAuthClient, user: User, scope: TokenScope | undefined, capped: boolean): Promise<string> {
   const key = `${client.clientId}|${user.id}${capped ? "|cap" : ""}`;
   const known = await getRecord<{ agentClientId: string; scope?: TokenScope }>("emaClients", key);
-  if (known && !(await getEnd(known.agentClientId)) && JSON.stringify(known.scope ?? null) === JSON.stringify(scope ?? null)) return known.agentClientId;
+  // 3.12.2: when it can't be read whether it was revoked, a new client (never the old one unchecked).
+  const ended = known ? await getEnd(known.agentClientId).catch(() => "unknown" as const) : null;
+  if (known && !ended && JSON.stringify(known.scope ?? null) === JSON.stringify(scope ?? null)) return known.agentClientId;
+  // 3.11.4: a new agent client: one person may hold only so many.
+  const quota = await clientQuotaRefusal(user.id);
+  if (quota) throw new OAuthError("access_denied", quota);
   const agentClientId = capped ? `${ACCESS_CAP_PREFIX}${newClientId().slice(2)}` : newClientId();
   await recordClient({
     clientId: agentClientId,

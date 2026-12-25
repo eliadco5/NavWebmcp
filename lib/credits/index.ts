@@ -11,7 +11,7 @@ import { isStateLockHeld } from "@/lib/shared-state/mutex";
 import type { Actor } from "@navwebmcp/server";
 import { installCredits, type Admission, type AdmitRequest, type CreditInfo, type CreditSnapshot, type CreditsPort } from "@navwebmcp/server";
 import { chargeFor, creditsEnabled, extraFor, principalOf, profile, REQUEST_COST, type Profile } from "./policy";
-import { effectiveProfile, freshLedger, getLedger, noteRefusal, refill, reserve, settle, updateLedger, type Ledger } from "./ledger";
+import { effectiveProfile, freshLedger, getLedger, noteRefusal, refill, reserve, settle, updateLedger, type Ledger, getOverride } from "./ledger";
 import { hintFor, needsHint } from "./hint";
 import { enter, leave, noteCall, pressureFor, startLagMonitor } from "./pressure";
 
@@ -49,10 +49,12 @@ async function refuse(
   key: string,
   a: Extract<Attempt, { ok: false }>,
   reason: "insufficient" | "frozen" | "busy",
-  charge: number
+  charge: number,
+  // Frozen refusals inside admit() are already counted by reserve(); 3.13.1
+  // (security P10): the door's (quickRefusal) never reach it, so they count here.
+  counted = a.reason === "frozen",
 ): Promise<Admission> {
-  // Frozen refusals are already counted by reserve().
-  if (a.reason !== "frozen") await updateLedger(key, (cur) => ({ next: noteRefusal(cur ?? a.ledger, Date.now()), value: undefined }));
+  if (!counted) await updateLedger(key, (cur) => ({ next: noteRefusal(cur ?? a.ledger, Date.now()), value: undefined }));
   const retryAfterMs = reason === "frozen" ? undefined : Math.min(MAX_RETRY_AFTER_MS, Number.isFinite(a.waitMs) ? Math.max(a.waitMs, 250) : MAX_RETRY_AFTER_MS);
   const base = { balance: Math.floor(a.ledger.balance), window: a.ledger.window, charged: 0, granted: 0 };
   const credits: CreditInfo = {
@@ -192,7 +194,7 @@ export async function quickRefusal(principalKey: string, profileName: "agent" | 
     if (override?.frozen) {
       noteCall(principalKey);
       const a = { ok: false as const, ledger: l, p, waitMs: 0, reason: "frozen" as const };
-      return ((await refuse(principalKey, a, "frozen", cheapest)) as { credits: CreditInfo }).credits;
+      return ((await refuse(principalKey, a, "frozen", cheapest, false)) as { credits: CreditInfo }).credits;
     }
     if (l.balance >= cheapest) return null;
     const waitMs = p.refillPerSec > 0 ? Math.ceil(((cheapest - l.balance) / p.refillPerSec) * 1000) : Number.POSITIVE_INFINITY;
@@ -203,6 +205,17 @@ export async function quickRefusal(principalKey: string, profileName: "agent" | 
   } catch (err) {
     console.error("[credits] quick check failed, letting the request in:", err);
     return null;
+  }
+}
+
+/** 3.11.4: an admin froze the person (`h:<userId>`): every agent of theirs is
+ *  refused too, however many agent clients they have. Fails open, like the rest. */
+export async function personFrozen(userId: string): Promise<boolean> {
+  if (!creditsEnabled() || !userId) return false;
+  try {
+    return Boolean((await getOverride(`h:${userId}`))?.frozen);
+  } catch {
+    return false;
   }
 }
 

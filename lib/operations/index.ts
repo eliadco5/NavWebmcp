@@ -11,6 +11,7 @@ import { listReservations } from "./listReservations";
 import { getReservation } from "./getReservation";
 import { listAllReservations } from "./listAllReservations";
 import { cancelAnyReservation } from "./cancelAnyReservation";
+import { releaseUserReservations } from "./releaseUserReservations";
 import { bookOp } from "./book-op";
 import { seatGuestOp } from "./seatGuest-op";
 import { hostVipGuestOp } from "./hostVipGuest-op";
@@ -62,6 +63,7 @@ import { logManualAdjustment } from "./logManualAdjustment";
 import { listBugReports } from "./listBugReports";
 import { getBugReport } from "./getBugReport";
 import { updateBugReportStatus } from "./updateBugReportStatus";
+import { deleteBugReport } from "./deleteBugReport";
 // Admin / management
 import {
   queryAuditOp, getEntityHistory, verifyAuditChain, getUsageMetrics,
@@ -93,7 +95,7 @@ registerOperations(
   ...alwaysOnOperations(),
   // Reservation
   searchAvailability, createReservation, cancelReservation,
-  listReservations, getReservation, listAllReservations, cancelAnyReservation, bookOp,
+  listReservations, getReservation, listAllReservations, cancelAnyReservation, releaseUserReservations, bookOp,
   // CRM
   searchGuests, getGuest, createGuest, updateGuest,
   getGuestPreferences, updateGuestPreferences,
@@ -112,7 +114,7 @@ registerOperations(
   getPaymentRecord, listPayments,
   issueRefund, applyNoShowFee, logManualAdjustment,
   // Support
-  listBugReports, getBugReport, updateBugReportStatus,
+  listBugReports, getBugReport, updateBugReportStatus, deleteBugReport,
   // Admin / management
   queryAuditOp, getEntityHistory, verifyAuditChain, getUsageMetrics,
   listUserSessions, listAgentClients, revokeAgentClient, revokeSession,

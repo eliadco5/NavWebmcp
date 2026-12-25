@@ -6,8 +6,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { experimental_registerMcpEvents, type ExperimentalMcpEventDefinition, type ExperimentalMcpEventsOptions } from "mcp-handler";
 import { z } from "zod";
-import { inputObject, type TokenScope } from "@navwebmcp/server";
-import { getUserById, roleSatisfies, type Role } from "@/lib/auth";
+import { inputObject } from "@navwebmcp/server";
+import { roleSatisfies } from "@/lib/auth";
+import { viewerFromAuth, type AuthInfoLike } from "../viewer";
 import { EVENT_TYPES } from "../types";
 import { checkSubscription, EventsError, type Viewer } from "../poll";
 import { prepare, remove, upsert, type SubscriberInfo } from "./store";
@@ -18,14 +19,11 @@ import { inBackground } from "./background";
 
 export const experimentalWebhookControl = (): boolean => process.env.EVENTS_WEBHOOK_CONTROL === "experimental";
 
-type AuthInfoLike = { clientId?: string; extra?: Record<string, unknown> };
-
+/** 3.12.3 (security P8): the same caller mapping as our own handlers
+ *  (lib/events/viewer.ts): a service or an anonymous caller is refused. */
 function viewerFrom(authInfo: AuthInfoLike): Viewer & { sid?: string } {
-  const e = authInfo.extra ?? {};
-  const userId = String(e.userId ?? "");
-  const scope = e.scope as TokenScope | undefined;
-  const sid = e.sid as string | undefined;
-  return { userId, role: e.role as Role, clientId: authInfo.clientId ?? userId, ...(scope && { scope }), ...(sid && { sid }) };
+  const { viewer, sid } = viewerFromAuth(authInfo);
+  return { ...viewer, ...(sid && { sid }) };
 }
 
 function definitions(viewer: Viewer): ExperimentalMcpEventDefinition[] {
@@ -36,10 +34,10 @@ function definitions(viewer: Viewer): ExperimentalMcpEventDefinition[] {
     payloadSchema: z.object(t.payload) as never,
     // Called at subscribe time and by delivery validation, with the principal only.
     authorize: (args: Record<string, unknown>, ctx: { principal: string }) => {
-      const userId = ctx.principal.replace(/^user:/, "");
-      const role = getUserById(userId)?.role ?? viewer.role;
+      // The caller's own viewer (role, scope, grants and denies as resolved for this request).
+      if (ctx.principal !== principalOf(viewer)) return false;
       try {
-        checkSubscription(t.name, args, { ...viewer, userId, role });
+        checkSubscription(t.name, args, viewer);
         return true;
       } catch (err) {
         if (err instanceof EventsError) return false;
@@ -62,8 +60,11 @@ export function experimentalOptions(): ExperimentalMcpEventsOptions {
         const subscriber: SubscriberInfo = {
           userId: viewer.userId, role: viewer.role, clientId: viewer.clientId,
           ...(viewer.scope && { scope: viewer.scope }), ...(viewer.sid && { sid: viewer.sid }),
+          ...(viewer.tokenExp !== undefined && { tokenExp: viewer.tokenExp }),
         };
-        const refreshBefore = sub.refreshBefore ? Date.parse(sub.refreshBefore) : now + TTL.maxMs;
+        // 3.12.3 (security P8): never past the token that asked for it.
+        const asked = sub.refreshBefore ? Date.parse(sub.refreshBefore) : now + TTL.maxMs;
+        const refreshBefore = Math.min(asked, viewer.tokenExp ?? Infinity);
         const { record, created } = await upsert({ ...sub, subscriber, refreshBefore, start }, operationId);
         inBackground(() => drainSubscription(record.id));
         return {

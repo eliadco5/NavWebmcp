@@ -7,12 +7,12 @@ import {
 import { ATTACHMENT_KINDS, type AttachmentKind } from "@navwebmcp/bug-reporter/schema";
 import { getRedis } from "@/lib/shared-state/redis";
 import { keyFor } from "@/lib/shared-state";
-import { addBugReport, findBugReport } from "@/lib/bugreports";
+import { addBugReport, findBugReport, installBugReportBackend, updateBugReport } from "@/lib/bugreports";
 import { signUploadToken, verifyUploadToken } from "@/lib/auth-tokens";
 import { chatSink } from "./sinks/chat";
 
 // This app's adapter for @navwebmcp/bug-reporter-server: the reports live in
-// the shared-state store (lib/bugreports.ts), attachments in their own Redis
+// their own Redis keys (lib/bugreports.ts, 3.11.4), attachments in their own Redis
 // keys (or memory without REDIS_URL), upload tokens are signed like the app's
 // other tokens, and the sinks are the store, Jira and the in-app chat stub.
 
@@ -35,8 +35,8 @@ export const attachments: AttachmentStore = redisAttachmentStore({
   },
 });
 
-/** Reports are mutated in place; withSharedState persists the snapshot. */
-const store: ReportStore = { add: addBugReport, get: findBugReport, update: () => undefined };
+/** 3.11.4: each report in its own key (lib/bugreports.ts), not in shared state. */
+const store: ReportStore = { add: addBugReport, get: findBugReport, update: updateBugReport };
 
 export const storeSink: BugReportSink = makeStoreSink(store, attachments);
 export const jiraSink: BugReportSink = makeJiraSink();
@@ -58,3 +58,10 @@ export const finalizeBugReport = (reportId: string, token: string | null, sinks?
 export const putAttachment = async (reportId: string, kind: AttachmentKind, att: Attachment) => attachments.put(reportId, kind, att);
 export const getAttachment = async (reportId: string, kind: AttachmentKind) => (await attachments.get(reportId, kind)) ?? null;
 export const deleteAttachments = async (reportId: string, kinds: readonly AttachmentKind[] = ATTACHMENT_KINDS) => attachments.delete(reportId, kinds);
+
+// 3.11.4: where lib/bugreports.ts keeps reports on the server: their own Redis keys.
+installBugReportBackend({
+  redis: async () => (await getRedis()) as never,
+  key: keyFor,
+  dropAttachments: (id) => deleteAttachments(id),
+});

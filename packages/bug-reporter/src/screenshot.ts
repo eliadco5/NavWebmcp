@@ -25,7 +25,8 @@ async function render(highlight?: DOMRect): Promise<string | undefined> {
       pixelRatio: ratio,
       backgroundColor: getComputedStyle(document.body).backgroundColor || "#ffffff",
       skipFonts: true,
-      filter: (node) => !(node instanceof HTMLElement && node.dataset.bugReporterUi !== undefined),
+      // 3.13.0: and every element that shows a credential.
+      filter: (node) => !(node instanceof HTMLElement && (node.dataset.bugReporterUi !== undefined || node.dataset.bugReporterSecret !== undefined)),
     });
 
     // Body is captured from its own top-left; crop to what the user was looking at.

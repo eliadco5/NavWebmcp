@@ -156,6 +156,9 @@ export function checkRedeem(rec: SecureInputRecord | null, b: RedeemBinding, now
     return { ok: false, reason: "mismatch" };
   }
   if (rec.status === "used") return { ok: false, reason: "used", record: rec };
+  // 3.12.1 (security P6): settled already (the server ran it and it stopped
+  // early, say): used up, and a retry gets that outcome, never a new charge.
+  if (rec.outcome && rec.outcome.status !== "cancelled") return { ok: false, reason: "used", record: rec };
   if (rec.status === "cancelled") return { ok: false, reason: "cancelled", record: rec };
   if (Date.parse(rec.expiresAt) <= now) return { ok: false, reason: "expired", record: rec };
   if (rec.status !== "completed" || !rec.value) return { ok: false, reason: "pending", record: rec };

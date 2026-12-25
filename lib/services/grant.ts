@@ -2,9 +2,9 @@
 // The same rules whether an admin mints a service token by hand
 // (/api/admin/service-tokens) or registers a service client that gets its
 // tokens through OAuth client credentials (/api/admin/service-clients).
-import { hasSecureField } from "@navwebmcp/server";
+import { accessOf, hasSecureField, principalRefusal } from "@navwebmcp/server";
 import { registry } from "@/lib/operations/server";
-import { getUserById } from "@/lib/auth";
+import { getUserById, type User } from "@/lib/auth";
 import { serviceTokenProblems } from "@/lib/auth-tokens";
 
 export interface ServiceGrant {
@@ -19,14 +19,18 @@ export interface ServiceGrant {
  * fine). Each name must be a registered operation without a secure field (a
  * payment, which a service never calls); the owner must be an admin.
  */
-export function serviceGrantProblems(id: unknown, operations: unknown, owner: unknown): string[] {
+export function serviceGrantProblems(id: unknown, operations: unknown, owner: unknown, creator?: Pick<User, "role" | "principal">): string[] {
   const problems = serviceTokenProblems(id, operations);
   if (problems.length === 0) {
     const byName = new Map(registry.filter((op) => !op.alwaysOn).map((op) => [op.name, op]));
+    // 3.11.4 (security P5): an admin can delegate only what they may do
+    // themselves (role, grants and denies), or a deny would be one service away.
+    const access = creator ? accessOf({ role: creator.role, principal: creator.principal }) : undefined;
     for (const name of operations as string[]) {
       const op = byName.get(name);
       if (!op) problems.push(`operations: no operation '${name}'.`);
       else if (hasSecureField(op)) problems.push(`operations: '${name}' needs a person to enter something on the site; a service can't call it.`);
+      else if (access && principalRefusal(access, op)) problems.push(`operations: '${name}' is not permitted for you, so you can't give it to a service.`);
     }
   }
   if (typeof owner !== "string" || getUserById(owner)?.role !== "admin") {

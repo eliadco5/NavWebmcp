@@ -1,3 +1,4 @@
+import { REDACTED, SECRET_ATTR, scrubSecretText } from "./secrets.js";
 import type { NetworkEntry, Scenario, ScenarioStep, StepCall } from "./types.js";
 import { selectorFor, reactComponentStack, resolveProvenance, cssEscape } from "./describeElement.js";
 import { networkCursor, networkSince, clip } from "./capture.js";
@@ -95,7 +96,8 @@ function targetOf(el: Element): NonNullable<ScenarioStep["target"]> {
   return {
     selector: clip(selectorFor(el), 1_900),
     tag: el.tagName.toLowerCase(),
-    text: text.slice(0, 300),
+    // 3.13.0: nothing from an element that shows a credential.
+    text: (el.closest(`[${SECRET_ATTR}]`) ? REDACTED : scrubSecretText(text)).slice(0, 300),
     ...(label ? { label } : {}),
     ...(el.getAttribute("role") ? { role: el.getAttribute("role")!.slice(0, 50) } : {}),
     ...(el instanceof HTMLInputElement ? { inputType: el.type } : {}),
@@ -117,7 +119,7 @@ function addStep(kind: ScenarioStep["kind"], el: Element | null, value?: string)
     startMs: now,
     kind,
     ...(el ? { target: targetOf(el) } : {}),
-    ...(value !== undefined ? { value: value.slice(0, 1_000) } : {}),
+    ...(value !== undefined ? { value: (el?.closest(`[${SECRET_ATTR}]`) ? REDACTED : scrubSecretText(value)).slice(0, 1_000) } : {}),
   });
   notify();
 }

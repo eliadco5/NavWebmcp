@@ -7,6 +7,7 @@ import type { OperationContext } from "./types.js";
 import type { Role } from "./roles.js";
 import { roleSatisfies } from "./roles.js";
 import { PROTOCOL_NAME, PROTOCOL_VERSION } from "./protocol.js";
+import { containsUntrusted } from "./untrusted.js";
 
 export interface AgentBridgeRegistration {
   name: string;
@@ -30,13 +31,14 @@ export interface AgentBridgeRegistration {
 }
 
 export function webmcpAnnotations(
-  reg: Pick<AgentBridgeRegistration, "permission" | "requiresConfirmation" | "untrustedOutput" | "dispatchesOps">
+  reg: Pick<AgentBridgeRegistration, "permission" | "requiresConfirmation" | "untrustedOutput" | "dispatchesOps"> & { outputSchema?: unknown }
 ): ToolAnnotations {
   return {
     readOnlyHint: reg.permission === "read" && !reg.dispatchesOps,
     consequentialHint: reg.requiresConfirmation === true || reg.dispatchesOps === true,
     // invoke relays whatever the called op returns, which may be user-written text.
-    untrustedContentHint: reg.untrustedOutput === true || reg.dispatchesOps === true,
+    // 3.13.0 (security P9): any marked field in the output, at any depth.
+    untrustedContentHint: reg.untrustedOutput === true || reg.dispatchesOps === true || containsUntrusted(outputObject((reg.outputSchema ?? {}) as z.ZodRawShape, true)),
   };
 }
 
@@ -238,6 +240,18 @@ export class AgentBridge {
     // that opts out (REQUIRE_CONFIRMATION_TOKEN=false) trusts it as before.
     let result = await this.dispatch(reg, args, ctx, signal);
     const asked = reg.requiresConfirmation ? confirmationAsked(result) : undefined;
+    // 3.12.1: a write approved on the site (approvalUrl): the person decides on
+    // the site's own page, in a popup, not in this page's dialog; then the call
+    // is re-sent with the token, which runs only if the server recorded "approved".
+    if (asked?.approvalUrl) {
+      await this.secureInputHandler({ field: "approval", prompt: "Approve on the site", mode: "url", url: asked.approvalUrl, ref: asked.token } as never);
+      if (signal?.aborted) return fail("CANCELLED", "The caller cancelled this call.");
+      const withToken: Record<string, unknown> = { ...args, confirmationToken: asked.token };
+      delete withToken.confirm;
+      result = await this.dispatch(reg, withToken, ctx, signal);
+      this.onCall?.(name, input, Boolean((result as { success?: boolean })?.success), result);
+      return result;
+    }
     if (asked) {
       const approved = await this.confirmationHandler(name, input, asked.preview);
       if (!approved) {

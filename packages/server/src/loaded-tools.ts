@@ -1,5 +1,13 @@
 // Per-token selection store for Path A (load_tools / unload_tools).
-// Keyed by bearer token; value is the set of loaded operation names.
+// 3.11.4: keyed by a one-way hash of the bearer token (tokenKey), never the
+// token: the store is persisted in shared state, and a stored token is a usable
+// credential. Bounded: at most MAX_ENTRIES tokens (least recently used dropped),
+// MAX_NAMES operations each.
+import { tokenKey } from "./hash.js";
+
+const MAX_ENTRIES = 5000;
+const MAX_NAMES = 200;
+const HASHED = /^t1:[0-9a-f]{32}$/;
 interface LoadedToolsEntry {
   names: Set<string>;
   touchedAt: number;
@@ -22,32 +30,31 @@ function gc() {
     if (now - entry.touchedAt > GC_TTL_MS) store.entries.delete(token);
   }
 }
-function touch(token: string): LoadedToolsEntry {
-  let entry = store.entries.get(token);
-  if (!entry) {
-    entry = { names: new Set(), touchedAt: Date.now() };
-    store.entries.set(token, entry);
-  } else {
-    entry.touchedAt = Date.now();
-  }
+function touch(key: string): LoadedToolsEntry {
+  let entry = store.entries.get(key);
+  if (entry) store.entries.delete(key); // re-inserted last: least recently used first
+  entry ??= { names: new Set(), touchedAt: Date.now() };
+  entry.touchedAt = Date.now();
+  while (store.entries.size >= MAX_ENTRIES) store.entries.delete(store.entries.keys().next().value!);
+  store.entries.set(key, entry);
   return entry;
 }
 export function getLoaded(token: string): Set<string> {
-  return store.entries.get(token)?.names ?? new Set();
+  return store.entries.get(tokenKey(token))?.names ?? new Set();
 }
 export function addLoaded(token: string, names: string[]): void {
   gc();
-  const entry = touch(token);
-  for (const n of names) entry.names.add(n);
+  const entry = touch(tokenKey(token));
+  for (const n of names) if (entry.names.size < MAX_NAMES) entry.names.add(n);
 }
 export function removeLoaded(token: string, names: string[]): void {
-  const entry = store.entries.get(token);
+  const entry = store.entries.get(tokenKey(token));
   if (!entry) return;
   for (const n of names) entry.names.delete(n);
   entry.touchedAt = Date.now();
 }
 export function clearLoaded(token: string): void {
-  store.entries.delete(token);
+  store.entries.delete(tokenKey(token));
 }
 
 export type LoadedToolsSnapshot = [string, { names: string[]; touchedAt: number }][];
@@ -66,8 +73,10 @@ export function snapshotLoaded(): LoadedToolsSnapshot {
 export function restoreLoaded(data: LoadedToolsSnapshot): void {
   store.entries.clear();
   const cutoff = Date.now() - GC_TTL_MS;
-  for (const [token, entry] of data) {
-    if (entry.touchedAt <= cutoff) continue;
-    store.entries.set(token, { names: new Set(entry.names), touchedAt: entry.touchedAt });
+  for (const [key, entry] of data ?? []) {
+    // 3.11.4: an entry stored before keys were hashed is a raw token: dropped.
+    if (entry.touchedAt <= cutoff || !HASHED.test(key)) continue;
+    if (store.entries.size >= MAX_ENTRIES) break;
+    store.entries.set(key, { names: new Set(entry.names.slice(0, MAX_NAMES)), touchedAt: entry.touchedAt });
   }
 }

@@ -1,3 +1,4 @@
+import { jsonPreview, jsonSize } from "./bounded.js";
 import { fail, invalidInput } from "./result.js";
 import { inputObject, checkOutput } from "./schema.js";
 import { sharedStateDegraded } from "./ports/degraded.js";
@@ -17,7 +18,7 @@ import {
   redeemConfirmationToken, serviceApprovalTtlMs, siteConfirmationTtlMs,
   type ApprovedBy, type ConfirmationBinding,
 } from "./ports/confirmation.js";
-import { approvalsPort, type ApprovalRecord } from "./ports/approvals.js";
+import { approvalsPort, type ApprovalRecord, ApprovalQueueFull } from "./ports/approvals.js";
 import {
   IDEMPOTENCY_KEY_FIELD, canonicalArgs, idempotencyPendingTtlMs, idempotencyStore, idempotencyTtlMs,
   isIdempotentOp, scopeKey, sha256Hex, type IdempotencyRecord,
@@ -46,9 +47,28 @@ function actionSettler(kind: ActionKind, a: { id: string; userId: string; client
 }
 
 /** The call's input for the logs, with every secure field's value hidden (3.8.0). */
-function scrubSecure(op: Parameters<typeof secureFields>[0], args: Record<string, unknown>): Record<string, unknown> {
-  const fields = secureFields(op);
-  if (fields.length === 0 || !args || typeof args !== "object") return args;
+function scrubSecure(op: Parameters<typeof secureFields>[0] | undefined, args: Record<string, unknown>, depth = 0): Record<string, unknown> {
+  if (!op || !args || typeof args !== "object") return args;
+  // 3.13.1 (security P10): an operation that carries others' arguments (invoke,
+  // single or batch, nested) has each target's secure fields scrubbed too.
+  if ((op as { dispatchesOps?: boolean }).dispatchesOps && depth < 8) {
+    const out: Record<string, unknown> = { ...args };
+    const of = (n: unknown) => (typeof n === "string" ? getOpByName().get(n) : undefined);
+    if (typeof args.name === "string" && args.args && typeof args.args === "object") {
+      out.args = scrubSecure(of(args.name), args.args as Record<string, unknown>, depth + 1);
+    }
+    if (Array.isArray(args.calls)) {
+      out.calls = args.calls.map((c) => {
+        const call = c as { name?: unknown; args?: unknown };
+        return call && typeof call === "object" && call.args && typeof call.args === "object"
+          ? { ...call, args: scrubSecure(of(call.name), call.args as Record<string, unknown>, depth + 1) }
+          : c;
+      });
+    }
+    return out;
+  }
+  const fields = secureFields(op as Parameters<typeof secureFields>[0]);
+  if (fields.length === 0) return args;
   const out = { ...args };
   for (const f of fields) if (out[f] !== undefined) out[f] = "[SECURE]";
   return out;
@@ -162,8 +182,9 @@ const KEEP_WHEN_MASKED = new Set(["FORBIDDEN", "HANDLER_TIMEOUT", "IDEMPOTENCY_I
  *  a hidden name answers exactly like a made-up one. */
 function maskInternal(result: Result<unknown>, access: Access, self: string, args: Record<string, unknown>): Result<unknown> {
   if (result.success) return result;
+  // 3.11.3: a bounded look at the arguments, never their whole serialisation.
   let given = "";
-  try { given = JSON.stringify(args ?? {}); } catch { /* unserialisable: nothing given */ }
+  try { given = jsonPreview(args ?? {}, 64 * 1024); } catch { /* unserialisable: nothing given */ }
   const names = registry
     .filter((o) => o.name !== self && hiddenFrom(access, o) && !new RegExp(`\\b${o.name}\\b`).test(given))
     .map((o) => o.name);
@@ -187,11 +208,19 @@ export type ExecuteStage =
   | "credits" | "fanout" | "lookup" | "rbac" | "scope" | "rate" | "input" | "idempotency" | "confirmation" | "handler";
 
 /** Fan-out limits for one request (invoke batches, composites, invoke inside invoke). */
+/** What an operation name can look like: an identifier of at most 128 characters. */
+const OP_NAME_SHAPE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+/** The name a call with an impossible one is handled under (3.11.3). */
+export const INVALID_OP_NAME = "invalid_operation_name";
+
 export const FANOUT = {
   /** Deepest nesting allowed: invoke(0) → invoke(1) → book(2) → createReservation(3). */
   maxDepth: 3,
   /** Most operations one top-level call may run underneath it. */
   maxNested: 200,
+  /** 3.11.3: the most result data (JSON bytes) the calls under one top-level
+   *  call may produce together; past it, the rest are refused with FANOUT_LIMIT. */
+  maxResultBytes: 4 * 1024 * 1024,
 };
 
 /** Default handler deadline (ms); OP_DEADLINE_MS overrides, op.deadlineMs per op. */
@@ -232,6 +261,10 @@ export async function executeDetailed(
   args: Record<string, unknown>,
   ctx: OperationContext
 ): Promise<ExecuteDetail> {
+  // 3.11.3: a name no operation could have (too long, or not an identifier) is
+  // looked up, suggested from, audited and counted as this fixed label instead,
+  // so whatever a caller sends, what this call does and records stays small.
+  if (typeof name !== "string" || !OP_NAME_SHAPE.test(name)) name = INVALID_OP_NAME;
   const started = performance.now();
   const startedAt = Date.now();
   const actor = ctx.actor ?? defaultActor(ctx);
@@ -311,6 +344,10 @@ export async function executeDetailed(
       // unknown name (hidden from its caller) is recorded exactly as one.
       ...(op?.visibility === "internal" && !hidden && { internal: true as const }),
       ...(op?.permission === "write" && !hidden && { write: true as const }),
+      // 3.13.0 (security P9): what an agent's view of the trail decides on,
+      // from the registry and the caller's identity, never from text.
+      ...(!result.success && !hidden && op?.uses?.some((u) => getOpByName().get(u)?.visibility === "internal") && { internalOutput: true as const }),
+      ...((ctx.service || meta.channel === "service") && { service: true as const }),
     };
     // Activity feed (the host's, if installed: ports/call-log.ts).
     logCall(call);
@@ -344,6 +381,9 @@ export async function executeDetailed(
     }
     if (fanout.count > FANOUT.maxNested) {
       return finish("fanout", fail("FANOUT_LIMIT", `One request may run at most ${FANOUT.maxNested} operations; '${name}' was not run. Split the work into several requests.`));
+    }
+    if ((fanout.bytes ?? 0) > FANOUT.maxResultBytes) {
+      return finish("fanout", fail("FANOUT_LIMIT", `This request's results already exceed ${FANOUT.maxResultBytes} bytes; '${name}' was not run. Ask for less per request (paging, fields), or split the work.`));
     }
   }
 
@@ -496,7 +536,13 @@ export async function executeDetailed(
       delete args[IDEMPOTENCY_KEY_FIELD];
       const preview = await withDeadline(previewOf(op, args, callCtx), deadlineMs);
       if (!preview.success) return finish("handler", preview);
-      const confirmation = op.requiresConfirmation ? await mintFor(op, args, actor, preview.data.summary, meta.channel, ctx.service) : undefined;
+      // 3.12.1: a service's dry run queues nothing for its owner (its token
+      // never runs anything anyway): a plain token, no approval request.
+      const confirmation = op.requiresConfirmation
+        ? ctx.service
+          ? await mintConfirmationToken(await bindingFor(op.name, args, actor))
+          : await mintFor(op, args, actor, preview.data.summary, meta.channel, ctx.service)
+        : undefined;
       return finish("handler", { success: true, data: { dryRun: true, preview: preview.data, ...(confirmation && { confirmation }) } });
     }
 
@@ -589,6 +635,16 @@ export async function executeDetailed(
     if (result.success && op.listInfo && page) {
       result = await applyPage(op.listInfo, result.data as Record<string, unknown>, page, cursorBinding(), opened);
       if (!result.success) return finish("input", result);
+    }
+    // 3.11.3: what the calls under one request produce, together, is bounded.
+    if (nested && result.success) {
+      const fanout = meta.fanout!;
+      fanout.bytes = (fanout.bytes ?? 0) + jsonSize(result.data, FANOUT.maxResultBytes + 1);
+      // Calls run in parallel all start before any finishes: one that ends past
+      // the budget is dropped too, so what the request holds stays bounded.
+      if (fanout.bytes > FANOUT.maxResultBytes) {
+        return finish("fanout", fail("FANOUT_LIMIT", `This request's results exceed ${FANOUT.maxResultBytes} bytes; the result of '${name}' was dropped. Ask for less per request (paging, fields), or split the work.`));
+      }
     }
     return finish("handler", result);
   } catch (err) {
@@ -696,7 +752,11 @@ function needsSite(op: AnyOp, channel: Channel | undefined, service?: ServiceIde
   // by the person its identity names. 3.11.0: by its identity, whatever the
   // surface (a service over MCP is on the mcp channel).
   if (service || channel === "service") return true;
-  return op.approval === "site" && channel !== "ui" && channel !== "webmcp";
+  // 3.12.1 (security P6): only a person's own clicks in the site's UI are exempt.
+  // An in-page agent (webmcp) is an agent: the server can't see whether the
+  // page's dialog was shown, so a site-approved write waits for the person's
+  // decision on the site, as on MCP.
+  return op.approval === "site" && channel !== "ui";
 }
 
 async function mintWithBinding(
@@ -705,6 +765,8 @@ async function mintWithBinding(
   if (!needsSite(op, channel, service)) return mintConfirmationToken(binding);
   // 3.10.0: a service's request waits for its owner, who may not be looking.
   const minted = await mintConfirmationToken(binding, service ? serviceApprovalTtlMs() : siteConfirmationTtlMs());
+  // 3.12.1 (security P6): a service's identical request still pending is
+  // returned again instead of queueing another (and a full queue is refused).
   const rec = await approvalsPort().create({
     token: minted.token, expiresAt: minted.expiresAt, userId: actor.userId, clientId: binding.clientId,
     ...(service ? { clientName: `Service ${service.id}` } : actor.agent?.name && { clientName: actor.agent.name }),
@@ -715,6 +777,7 @@ async function mintWithBinding(
     // 3.10.0: who decides a service's request: its owner, not the (service) caller.
     ...(service?.owner && { approvers: [service.owner], service: { id: service.id } }),
   });
+  if (rec.reused) return { token: minted.token, expiresAt: rec.expiresAt, approvalUrl: rec.path, ...(call && { actionId: rec.id }) };
   return { ...minted, approvalUrl: rec.path, ...(call && { actionId: rec.id }) };
 }
 
@@ -764,13 +827,25 @@ async function confirmationGate(
     if (rec.status === "declined") return denied();
     if (rec.status === "approved") {
       // 3.8.0: a recorded call runs once, here or from the page's route:
-      // whoever claims it. The other gets that run's outcome.
-      if (rec.call && !(await approvalsPort().claimRun(rec.id))) return ranElsewhere(rec);
-      if ((await redeemConfirmationToken(t, binding)) !== "ok") return null;
+      // whoever claims it. The other gets that run's outcome. 3.12.2 (security
+      // P7): every approved record is claimed, with a recorded call or not (a
+      // dry run's approval), so it runs once even if the token's own one-use
+      // check can't be made; a claim the store can't confirm runs nothing.
+      if (!(await approvalsPort().claimRun(rec.id))) {
+        return rec.call ? ranElsewhere(rec) : { approved: false, result: fail("CONFIRMATION_STALE",
+          `This approval was already used; nothing was done (${op.name}). Call it again without the token for a new approval.`) };
+      }
+      const redeemed = await redeemConfirmationToken(t, binding);
+      if (redeemed === "unavailable") return storeDown();
+      if (redeemed !== "ok") return null;
       return { approved: true, approvedBy: "user-site", ...(rec.call && { action: { id: rec.id, userId: rec.userId, clientId: rec.clientId } }) };
     }
     return pendingOnSite(t, rec);
   };
+  // 3.12.2 (security P7): the shared one-use store didn't confirm a first use.
+  const storeDown = (): Gate => ({ approved: false, result: fail("HANDLER_ERROR",
+    `Couldn't confirm this token hasn't been used (the shared store didn't answer); nothing was done (${op.name}).`,
+    { retryable: true, hint: "Retry the same call, with the same confirmationToken, in a few seconds." }) });
   const ranElsewhere = async (rec: ApprovalRecord): Promise<Gate> => {
     const outcome = rec.outcome ?? (await waitForOutcome(async () => (await approvalsPort().get(rec.id))?.outcome));
     if (outcome?.result) {
@@ -825,7 +900,14 @@ async function confirmationGate(
       ...(meta.idempotencyKey !== undefined && { [IDEMPOTENCY_KEY_FIELD]: meta.idempotencyKey }),
       ...(hasInjectedReason(op) && meta.reason !== undefined && { [REASON_FIELD]: meta.reason }),
     }, ctx);
-    const confirmation: ConfirmationInfo = { preview: preview.data, ...(await mintWithBinding(op, binding, actor, preview.data.summary, meta.channel, call, ctx.service)) };
+    let minted;
+    try {
+      minted = await mintWithBinding(op, binding, actor, preview.data.summary, meta.channel, call, ctx.service);
+    } catch (err) {
+      if (err instanceof ApprovalQueueFull) return { approved: false, result: fail("RATE_LIMITED", err.message, { retryable: true }) };
+      throw err;
+    }
+    const confirmation: ConfirmationInfo = { preview: preview.data, ...minted };
     const where = ctx.service
       ? ` Its owner approves it on the site, at approvalUrl; the server then runs it. Poll GET /api/service/actions/${confirmation.actionId ?? "<actionId>"} (or re-call with the confirmationToken), or wait for this service's webhook.`
       : confirmation.actionId
@@ -846,6 +928,7 @@ async function confirmationGate(
   if (typeof presentedToken === "string") {
     const check = await redeemConfirmationToken(presentedToken, binding);
     if (check === "ok") return { approved: true, approvedBy: "confirmation-token" };
+    if (check === "unavailable") return storeDown();
     const why = {
       mismatch: "The arguments changed since this token was issued.",
       expired: "This confirmationToken has expired.",

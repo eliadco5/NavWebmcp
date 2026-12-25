@@ -137,6 +137,10 @@ const CASES: Record<string, Case[]> = {
   }],
   listAllReservations: [{ args: () => ({}) }],
   cancelAnyReservation: [{ args: () => ({ reservationId: 'res_002', confirm: true }) }],
+  releaseUserReservations: [{
+    setup: [['createReservation', () => ({ slotId: `slot_${tomorrow}_1800`, name: 'Dana', partySize: 2 })]],
+    args: () => ({ userId: '$last.reservation.userId', confirm: true }),
+  }],
   book: [{ args: () => ({ date: tomorrow, time: '18:00', partySize: 2, name: 'Dana' }) }],
   // CRM
   searchGuests: [{ args: () => ({ query: 'a' }) }],
@@ -196,6 +200,7 @@ const CASES: Record<string, Case[]> = {
   listBugReports: [{ args: () => ({}) }, { args: () => ({ status: 'open' }) }],
   getBugReport: [{ args: () => ({ id: bugId }) }],
   updateBugReportStatus: [{ args: () => ({ id: bugId, status: 'triaged' }) }],
+  deleteBugReport: [{ args: () => ({ id: bugId }) }],
   // admin / management (data seeded in beforeEach)
   queryAudit: [{ args: () => ({}) }, { args: () => ({ actorType: 'agent', limit: 5 }) }],
   getEntityHistory: [{ args: () => ({ type: 'reservation', id: 'res_contract' }) }, { args: () => ({ type: 'guest', id: 'g_none' }) }],

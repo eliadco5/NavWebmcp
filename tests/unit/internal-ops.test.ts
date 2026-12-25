@@ -558,8 +558,10 @@ describe('nothing names an internal op to people and agents who cannot reach it'
     expect(trail.some((e: Any) => e.action === 'getStoreStats')).toBe(true)
     expect(trail.some((e: Any) => e.action === 'noSuchOpZz')).toBe(true)
     const ops = (await s.execute('getUsageMetrics', {}, adminAgent) as Any).data.operations.map((o: Any) => o.operation)
-    expect(ops).toContain('getStoreStats')
-    expect(ops).toContain('noSuchOpZz')
+    // 3.11.3: both are counted under the one fixed label for names the caller can't use.
+    expect(ops).toContain('unknown')
+    expect(ops).not.toContain('getStoreStats')
+    expect(ops).not.toContain('noSuchOpZz')
   })
 
   it("an admin agent sees a composite's raw internal error masked in the trail", async () => {

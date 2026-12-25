@@ -30,6 +30,9 @@ export interface EventLog {
   head(name: string): Promise<LogPosition>;
   /** Up to `count` entries after `after` (exclusive) and at or after `fromMs`, oldest first. */
   read(name: string, after: LogPosition, fromMs: number, count: number): Promise<LogEntry[]>;
+  /** 3.11.4: the newest position the count limit removed ("0-0": none). A
+   *  cursor before it may have missed events, whatever its age. */
+  trimmedUpTo?(name: string): Promise<LogPosition>;
 }
 
 /** What a write operation emits, given its input, its output and what it saw first. */
@@ -147,6 +150,11 @@ function memLog(name: string): LogEntry[] {
   return list;
 }
 
+declare global {
+  // eslint-disable-next-line no-var
+  var __eventsTrimmed: Map<string, LogPosition> | undefined;
+}
+
 export const memoryEventLog: EventLog = {
   async append(event) {
     const list = memLog(event.name);
@@ -154,8 +162,17 @@ export const memoryEventLog: EventLog = {
     const floor = Date.now() - eventsRetentionMs();
     let drop = 0;
     while (drop < list.length && posMs(list[drop].pos) < floor) drop++;
-    drop = Math.max(drop, list.length - eventsMaxPerType());
+    const byCount = list.length - eventsMaxPerType();
+    if (byCount > 0) {
+      const trimmed = (globalThis.__eventsTrimmed ??= new Map<string, LogPosition>());
+      const last = list[byCount - 1].pos;
+      if (comparePos(last, trimmed.get(event.name) ?? "0-0") > 0) trimmed.set(event.name, last);
+    }
+    drop = Math.max(drop, byCount);
     if (drop > 0) list.splice(0, drop);
+  },
+  async trimmedUpTo(name) {
+    return globalThis.__eventsTrimmed?.get(name) ?? "0-0";
   },
   async head(name) {
     const list = memLog(name);
@@ -175,4 +192,5 @@ export const memoryEventLog: EventLog = {
 /** Tests only: forget every in-memory event. */
 export function resetMemoryEvents(): void {
   globalThis.__eventsMem = new Map();
+  globalThis.__eventsTrimmed = new Map();
 }

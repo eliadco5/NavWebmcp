@@ -12,7 +12,7 @@ import { drainForTypes } from "./webhooks/deliver";
 import { inBackground } from "./webhooks/background";
 import { wakeStreams } from "./wake";
 import {
-  eventsMaxPerType, eventsRetentionMs, installEvents, memoryEventLog,
+  comparePos, eventsMaxPerType, eventsRetentionMs, installEvents, memoryEventLog,
   type EventLog, type LogEntry, type StoredEvent,
 } from "@navwebmcp/server";
 
@@ -61,6 +61,7 @@ export const serverEventLog: EventLog = {
     inBackground(() => drainForTypes([event.name]));
   },
   head: (name) => readers.head(name),
+  trimmedUpTo: (name) => readers.trimmedUpTo!(name),
   read: (name, after, fromMs, count) => readers.read(name, after, fromMs, count),
 };
 
@@ -73,10 +74,24 @@ async function appendToLog(event: StoredEvent): Promise<void> {
         await timed(
           r.multi()
             .xAdd(key, "*", { e: JSON.stringify(event) }, { TRIM: { strategy: "MINID", strategyModifier: "~", threshold: Date.now() - eventsRetentionMs() } })
-            .xTrim(key, "MAXLEN", eventsMaxPerType(), { strategyModifier: "~" })
             .pExpire(key, eventsRetentionMs())
             .exec()
         );
+        // 3.11.4: the count limit, trimmed exactly, remembering the newest
+        // position it removed, so a cursor before it is told it may have missed
+        // events (a count trim used to go unreported).
+        const over = (await timed(r.xLen(key))) - eventsMaxPerType();
+        if (over > 0) {
+          const dropped = await timed(r.xRange(key, "-", "+", { COUNT: over }));
+          const last = dropped[dropped.length - 1]?.id;
+          if (last) {
+            const [ms, seq] = last.split("-");
+            await timed(r.multi()
+              .xTrim(key, "MINID", `${ms}-${Number(seq) + 1}`)
+              .set(trimmedKey(event.name), last, { PX: eventsRetentionMs() })
+              .exec());
+          }
+        }
         return;
       } catch (err) {
         warn("append", err);
@@ -86,7 +101,22 @@ async function appendToLog(event: StoredEvent): Promise<void> {
   }
 }
 
-const readers: Pick<EventLog, "head" | "read"> = {
+const trimmedKey = (name: string) => `${streamKey(name)}:trimmed`;
+
+const readers: Pick<EventLog, "head" | "read" | "trimmedUpTo"> = {
+  async trimmedUpTo(name) {
+    const r = await getRedis().catch(() => null);
+    if (r) {
+      try {
+        const v = await timed(r.get(trimmedKey(name)));
+        const mem = await memoryEventLog.trimmedUpTo!(name);
+        return v && comparePos(v, mem) > 0 ? v : mem;
+      } catch (err) {
+        warn("trimmed", err);
+      }
+    }
+    return memoryEventLog.trimmedUpTo!(name);
+  },
   async head(name) {
     const r = await getRedis().catch(() => null);
     if (r) {
