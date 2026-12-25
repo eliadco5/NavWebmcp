@@ -392,6 +392,29 @@ describe.skipIf(!URL)('against a real Redis', () => {
     expect(await r.xLen(key)).toBe(3)
   })
 
+  it('C13 (through the log): an append that count-trims never lowers a newer watermark another instance set', async () => {
+    process.env.EVENTS_MAX_PER_TYPE = '2'
+    try {
+      const { serverEventLog } = await import('@/lib/events')
+      const { getRedis } = await import('@/lib/shared-state/redis')
+      const r = (await getRedis())!
+      globalThis.__webhookBackground = 'off'
+      const name = `c13type${NS}`
+      const ev = (i: number) => ({ eventId: `e${i}`, name, timestamp: new Date().toISOString(), data: { i } }) as never
+      for (let i = 0; i < 3; i++) await serverEventLog.append(ev(i))
+      const marks: string[] = []
+      for await (const batch of r.scanIterator({ MATCH: `*${name}*:trimmed`, COUNT: 100 })) marks.push(...(Array.isArray(batch) ? batch : [batch]))
+      expect(marks).toHaveLength(1)
+      // Another instance trimmed further meanwhile.
+      await r.set(marks[0], '99999999999999-0')
+      await serverEventLog.append(ev(3))
+      expect(await r.get(marks[0])).toBe('99999999999999-0')
+    } finally {
+      delete process.env.EVENTS_MAX_PER_TYPE
+      globalThis.__webhookBackground = undefined
+    }
+  })
+
   it('S9/L38: parallel submissions from one reporter to a full store never remove another reporter\'s', async () => {
     globalThis.__bugReports = []
     const { addBugReport, listStoredBugReports, MAX_BUG_REPORTS, MAX_REPORTS_PER_REPORTER } = await import('@/lib/bugreports')
@@ -408,8 +431,10 @@ describe.skipIf(!URL)('against a real Redis', () => {
 
   it('C1: parallel attachment entries on a Redis-backed report are all kept', async () => {
     const { submitBugReport, addAttachment } = await import('@/lib/bugreport/server')
-    const { findBugReport } = await import('@/lib/bugreports')
+    const { findBugReport, listStoredBugReports, deleteBugReport } = await import('@/lib/bugreports')
     const { BUG_REPORT_FIXTURE } = await import('@/tests/fixtures/bugReport')
+    // The test above leaves the store full of other reporters' reports.
+    for (const old of await listStoredBugReports()) await deleteBugReport(old.id)
     const r = await submitBugReport({ id: 'u_alice', role: 'customer', displayName: 'Alice' } as never, JSON.stringify({ ...BUG_REPORT_FIXTURE, screenshot: undefined }))
     if (!r.ok) throw new Error(r.message)
     globalThis.__bugReports = []
