@@ -1,4 +1,7 @@
+import { StoreUnavailable, unavailableResponse } from "@/lib/management/records";
 import { readJsonOrEmpty } from "@/lib/http-limits";
+import { clientQuotaRefusal, recordClientWithinQuota } from "@/lib/management/client-quota";
+import { cookieWriteRefusal } from "@/lib/http-origin";
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
@@ -46,8 +49,13 @@ function invalid(message: string, details?: { path: string; message: string }[])
 }
 
 export async function POST(req: NextRequest) {
+  const refused = cookieWriteRefusal(req);
+  if (refused) return refused;
   const { user, sid } = await authenticateSession(await cookies(), requestInfo(req.headers));
   if (!user) return unauthenticated();
+  // 3.11.4: a bounded number of agents per person, created at a bounded rate.
+  const quota = await clientQuotaRefusal(user.id);
+  if (quota) return Response.json({ success: false, error: { code: "RATE_LIMITED", message: quota, retryable: true } }, { status: 429, headers: { "Retry-After": "60" } });
   const parsed = CreateBody.safeParse((await readJsonOrEmpty(req)) as unknown);
   if (!parsed.success) {
     const details = parsed.error.issues.map((i) => ({ path: i.path.map(String).join("."), message: i.message }));
@@ -62,7 +70,8 @@ export async function POST(req: NextRequest) {
   const clientId = newClientId();
   const agentToken = issueToken(user, { clientId, sid, scope, expiresInS: expiresIn });
   const expiresAt = new Date(claimsForToken(agentToken)!.exp).toISOString();
-  await recordClient({
+  // The live-client cap again, inside the person's lock, around the creation.
+  const raced = await recordClientWithinQuota(user.id, () => recordClient({
     clientId,
     userId: user.id,
     role: user.role,
@@ -72,7 +81,8 @@ export async function POST(req: NextRequest) {
     createdAt: new Date().toISOString(),
     ...(scope && { scope }),
     expiresAt,
-  });
+  }));
+  if (raced) return Response.json({ success: false, error: { code: "RATE_LIMITED", message: raced, retryable: true } }, { status: 429, headers: { "Retry-After": "60" } });
   await auditAuth({
     action: "auth.agent_client_created",
     outcome: "success",
@@ -87,6 +97,8 @@ export async function POST(req: NextRequest) {
 const RevokeBody = z.object({ clientId: z.string().min(1).max(100) });
 
 export async function DELETE(req: NextRequest) {
+  const refused = cookieWriteRefusal(req);
+  if (refused) return refused;
   const { user, sid } = await authenticateSession(await cookies(), requestInfo(req.headers));
   if (!user) return unauthenticated();
   const parsed = RevokeBody.safeParse((await readJsonOrEmpty(req)) as unknown);
@@ -104,7 +116,17 @@ export async function DELETE(req: NextRequest) {
       { status: 404 }
     );
   }
-  await revokeClient(client.clientId, user.id);
+  try {
+    await revokeClient(client.clientId, user.id);
+  } catch (err) {
+    if (!(err instanceof StoreUnavailable)) throw err;
+    // 3.12.2 (security P7): not stored everywhere: told, and audited as such.
+    await auditAuth({
+      action: "auth.agent_client_revoked", outcome: "failure", errorCode: "UNAVAILABLE",
+      actor: humanActor(user, sid), ...requestInfo(req.headers), target: { type: "agentClient", id: client.clientId },
+    });
+    return unavailableResponse("Not revoked", err);
+  }
   await auditAuth({
     action: "auth.agent_client_revoked",
     outcome: "success",

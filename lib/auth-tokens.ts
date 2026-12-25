@@ -9,6 +9,8 @@ import crypto from "node:crypto";
 import { SESSION_COOKIE, AGENT_TOKEN_PREFIX } from "@/lib/constants";
 import { getUserById, type User, type Role } from "@/lib/auth";
 import { TOKEN_TTL_S, TokenScopeSchema, normaliseScope, type TokenScope } from "@navwebmcp/server";
+import { demoAutoSignIn, demoEnabled } from "@/lib/access/config";
+import { requireSecret, secretFor } from "@/lib/secrets";
 
 // The canonical resource URI this server is the audience for (RFC 8707).
 // Must match the URL callers use to reach the MCP endpoint.
@@ -32,21 +34,24 @@ function isRole(value: string): value is Role {
 // This is the deploy fix for Vercel: a session/token minted by one serverless
 // instance must verify on every other instance, since there is no shared Map.
 //
-// SECRET falls back to a hardcoded constant, deliberately — a *random* fallback
-// would silently re-introduce the exact bug this file exists to fix (a cookie
-// minted on instance A fails to verify on instance B, because each instance
-// picked its own random secret at cold start). Set AUTH_SECRET in Vercel; the
-// fallback exists so a misconfigured deploy degrades to "insecure" rather than
-// "broken", which matters more for a demo whose admin password is in the README.
-const SECRET = process.env.AUTH_SECRET ?? "agentbridge-demo-insecure-default-do-not-reuse";
+// The key is AUTH_SECRET (lib/secrets.ts). Outside production a missing one
+// falls back to a built-in development key, deterministic so every instance
+// agrees. In production it never does (3.11.1): the built-in key is in this
+// repository, so anything it signed could be forged. Without AUTH_SECRET there,
+// signing throws MissingSecretError and verifying accepts nothing.
 
 // Two independent HMAC "domains" so a session cookie can never be replayed as a
 // bearer token (or vice versa) even though both are otherwise the same scheme.
 const DOMAIN_SESSION = "s:";
 const DOMAIN_TOKEN = "t:";
 
-function sign(domain: string, payload: string): string {
-  return crypto.createHmac("sha256", SECRET).update(domain + payload).digest("base64url");
+function sign(domain: string, payload: string, secret = requireSecret("auth")): string {
+  return crypto.createHmac("sha256", secret).update(domain + payload).digest("base64url");
+}
+
+/** False in production without AUTH_SECRET: nothing can be signed or verified. */
+export function signingEnabled(): boolean {
+  return secretFor("auth") !== null;
 }
 
 /** payload -> "<base64url(payload)>.<base64url(hmac)>" */
@@ -103,6 +108,8 @@ export function verifyTransient<T extends Record<string, unknown>>(kind: Transie
 
 /** Verify + decode. Returns the original payload string, or null if malformed/tampered. */
 function verifySigned(domain: string, value: string): string | null {
+  const secret = secretFor("auth");
+  if (secret === null) return null;
   const dot = value.indexOf(".");
   if (dot === -1) return null;
   const payloadB64 = value.slice(0, dot);
@@ -114,8 +121,12 @@ function verifySigned(domain: string, value: string): string | null {
   } catch {
     return null;
   }
+  // 3.11.4: only the exact form this server issues. Base64url decoding is
+  // lenient (stray characters, changed trailing bits), so one token could be
+  // presented as many different strings, each keying its own state.
+  if (Buffer.from(payload, "utf8").toString("base64url") !== payloadB64) return null;
 
-  const expected = sign(domain, payload);
+  const expected = sign(domain, payload, secret);
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
@@ -143,13 +154,14 @@ function djb2(s: string): string {
   return h.toString(16).padStart(8, "0");
 }
 
-/** The user a signed payload names. A built-in user from the table; a person
- *  who signed in through the IdP (2.11.0) gets a stand-in here, which
+/** The user a signed payload names. A built-in user from the table, only while
+ *  demo mode is on (3.11.1: off, their sessions and tokens stop working too);
+ *  a person who signed in through the IdP (2.11.0) gets a stand-in here, which
  *  lib/access/resolve.ts replaces with their record and resolved access on
  *  every request. */
 function baseUser(userId: string, role: Role): User | null {
   const known = getUserById(userId);
-  if (known) return known;
+  if (known) return demoEnabled() ? known : null;
   if (userId.startsWith("idp_")) return { id: userId, username: userId, displayName: "SSO user", role };
   return null;
 }
@@ -350,10 +362,10 @@ export interface ServiceClaims {
   owner?: string;
 }
 
-/** False in production without AUTH_SECRET: the built-in fallback secret is
+/** False in production without AUTH_SECRET: the built-in development key is
  *  public, and a service token signed with it could list any operation. */
 export function serviceTokensEnabled(): boolean {
-  return Boolean(process.env.AUTH_SECRET) || process.env.NODE_ENV !== "production";
+  return signingEnabled();
 }
 
 /** Problems with a service id and operation list, as messages (empty: fine). */
@@ -406,12 +418,12 @@ export function claimsForServiceToken(token: string, now = Date.now()): ServiceC
 // it mints a fresh alice/customer session on the spot for a visitor with none.
 // (Doing that in middleware is impossible — Edge runtime, no node:crypto.)
 //
-// DEMO_MODE=false additionally switches off the demo shortcuts (the role switcher
-// and "Reset demo data"); see app/api/switch-role and app/api/bench/reset.
+// The other demo shortcuts (built-in users, role switcher, "Reset demo data",
+// simulated payments) follow demoEnabled() in lib/access/config.ts (3.11.1).
 
-/** True only when DEMO_MODE is explicitly "true". */
+/** True only when DEMO_MODE is explicitly "true" (and demo mode is allowed at all). */
 export function isDemoMode(): boolean {
-  return process.env.DEMO_MODE === "true";
+  return demoAutoSignIn();
 }
 
 export const COOKIE_OPTS = {
@@ -449,4 +461,44 @@ export function getOrProvisionUser(
   const sid = newSessionId();
   cookieStore.set(SESSION_COOKIE, createSession(alice, sid), COOKIE_OPTS);
   return { user: alice, provisioned: true, sid };
+}
+
+// ── Why a bearer token was refused (NavWebMcp 3.13.1, security P10) ──────────
+
+export interface TokenRejection {
+  kind: "agent" | "service" | "unknown";
+  /** invalid: no valid signature (anonymous); expired; audience: another resource;
+   *  malformed: signed by us but not a token we'd accept. */
+  reason: "invalid" | "expired" | "audience" | "malformed";
+  /** Who it names, only when the signature checks out. */
+  clientId?: string;
+  userId?: string;
+  serviceId?: string;
+}
+
+/** For the audit trail: what a refused token was, never its value. */
+export function inspectRejectedToken(token: string, now = Date.now()): TokenRejection {
+  if (token.startsWith(`${AGENT_TOKEN_PREFIX}.`)) {
+    const payload = verifySigned(DOMAIN_TOKEN, token.slice(AGENT_TOKEN_PREFIX.length + 1));
+    if (!payload) return { kind: "agent", reason: "invalid" };
+    const [userId, , expStr, audHash, cid] = payload.split(".");
+    const who = { kind: "agent" as const, ...(userId && { userId: userId.slice(0, 64) }), ...(cid && { clientId: cid.slice(0, 64) }) };
+    if (!(Number(expStr) > now)) return { ...who, reason: "expired" };
+    if (audHash !== djb2(MCP_RESOURCE)) return { ...who, reason: "audience" };
+    return { ...who, reason: "malformed" };
+  }
+  if (token.startsWith(`${SERVICE_TOKEN_PREFIX}.`)) {
+    const payload = verifySigned(DOMAIN_SERVICE, token.slice(SERVICE_TOKEN_PREFIX.length + 1));
+    if (!payload) return { kind: "service", reason: "invalid" };
+    try {
+      const { i, e, a } = JSON.parse(payload) as { i?: unknown; e?: unknown; a?: unknown };
+      const who = { kind: "service" as const, ...(typeof i === "string" && { serviceId: i.slice(0, 64) }) };
+      if (!(typeof e === "number" && e > now)) return { ...who, reason: "expired" };
+      if (a !== djb2(MCP_RESOURCE)) return { ...who, reason: "audience" };
+      return { ...who, reason: "malformed" };
+    } catch {
+      return { kind: "service", reason: "invalid" };
+    }
+  }
+  return { kind: "unknown", reason: "invalid" };
 }

@@ -1,8 +1,9 @@
 import { stamp } from "@/lib/provenance";
+import { LIMITS, atCapacity, newId } from "./limits";
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
-import { ok } from "@navwebmcp/server";
-import { crmCommunications, type CommunicationEntry } from "@/lib/seed";
+import { fail, ok } from "@navwebmcp/server";
+import { crmCommunications, crmGuests, type CommunicationEntry } from "@/lib/seed";
 import { Id, ShortText, LongText, CommunicationSchema } from "./schemas";
 
 const communications = crmCommunications();
@@ -23,7 +24,11 @@ export const logCommunication = defineOperation({
   },
   outputSchema: { communication: CommunicationSchema },
   async handler({ guestId, type, subject, body }, ctx) {
-    const commId = `comm_${String(communications.length + 1).padStart(3, "0")}`;
+    // 3.11.4: only for a guest that exists, bounded, and an id unique across instances.
+    if (!crmGuests().has(guestId)) return fail("NOT_FOUND", `Guest ${guestId} not found`);
+    const full = atCapacity(communications.length, LIMITS.communications, "guest communications");
+    if (full) return full;
+    const commId = newId("comm");
     const createdAt = new Date().toISOString();
     const entry: CommunicationEntry = {
       createdBy: stamp(ctx, createdAt),

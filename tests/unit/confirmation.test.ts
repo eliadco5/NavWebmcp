@@ -95,7 +95,7 @@ describe('CONFIRMATION_REQUIRED carries a preview and a token', () => {
     const { registry } = await import('@/lib/operations')
     const { inputObject } = await import('@navwebmcp/server')
     const ops = registry.filter((o) => o.requiresConfirmation)
-    expect(ops.length).toBe(9)
+    expect(ops.length).toBe(10)
     for (const op of ops) {
       expect(op.inputSchema, op.name).toHaveProperty('confirmationToken')
       expect(op.inputSchema, op.name).toHaveProperty('dryRun')

@@ -73,7 +73,7 @@ describe('asking for missing input over MCP (3.3.0)', () => {
     expect(time.oneOf.length).toBeGreaterThan(0)
     expect(time.oneOf[0].title).toMatch(/seats/)
     expect(r.isError).toBeFalsy()
-    expect(r.structuredContent.reservation).toMatchObject({ date, partySize: 2, name: 'Form Filler', time: time.oneOf[0].const })
+    expect(r.structuredContent.reservation).toMatchObject({ date, partySize: 2, name: { untrusted: 'Form Filler' }, time: time.oneOf[0].const })
     // Left empty, so not stored; and not offered again in the second form.
     expect(r.structuredContent.reservation.comment).toBeUndefined()
     expect(Object.keys(forms[1].requestedSchema.properties)).toEqual(['time'])
@@ -93,7 +93,7 @@ describe('asking for missing input over MCP (3.3.0)', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const r = (await client.callTool({ name: 'book', arguments: { date, partySize: 2 } })) as any
     expect(r.isError).toBeFalsy()
-    expect(r.structuredContent.reservation).toMatchObject({ date, name: 'Native' })
+    expect(r.structuredContent.reservation).toMatchObject({ date, name: { untrusted: 'Native' } })
   })
 
   it('declining the form is INPUT_DECLINED, and nothing is booked', async () => {

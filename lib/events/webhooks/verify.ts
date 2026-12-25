@@ -5,10 +5,10 @@
 // at a victim. Implements mcp-handler's ExperimentalMcpWebhookDelivery shape.
 import crypto from "node:crypto";
 import { backend, VERIFIED_MS, type SubscriptionKey, type WebhookFailure } from "./store";
-import { newWebhookId, postSigned, POST_TIMEOUT_MS } from "./sign";
+import { newWebhookId, postSigned } from "./sign";
 
-/** How long the endpoint has to answer the challenge; the lease outlasts it. */
-const VERIFY_TIMEOUT_MS = POST_TIMEOUT_MS;
+/** postSigned's timeout (5 s) + time to record the result. */
+const VERIFY_LEASE_MS = 10_000;
 
 export type VerifyResult = { verified: true } | { verified: false; reason: WebhookFailure };
 
@@ -22,16 +22,14 @@ export async function verifyEndpoint(target: SubscriptionKey & { secret: string 
   if (await b.verified(target.principal, target.url)) return { verified: true };
   // At most one verification in flight per (principal, url), a little rate limit too.
   const leaseKey = `verify:${crypto.createHash("sha256").update(`${target.principal}\n${target.url}`).digest("hex").slice(0, 24)}`;
-  // Longer than the POST's own timeout, so a second subscribe can't take the lease
-  // (and send another challenge) while this verification is still running.
-  const lease = await b.lease(leaseKey, VERIFY_TIMEOUT_MS + 3000);
+  // Outlasts the POST (postSigned's 5 s timeout) plus the cleanup after it.
+  const lease = await b.lease(leaseKey, VERIFY_LEASE_MS);
   if (!lease) return { verified: false, reason: "challenge_failed" };
   try {
     const challenge = crypto.randomBytes(24).toString("base64url");
     const out = await postSigned({
       url: target.url, secrets: [target.secret], webhookId: newWebhookId("verification"), subscriptionId: target.id,
       body: JSON.stringify({ type: "verification", challenge }),
-      timeoutMs: VERIFY_TIMEOUT_MS,
     });
     if (!out.ok) return { verified: false, reason: out.reason };
     let echoed: unknown;

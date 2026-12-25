@@ -27,7 +27,7 @@
  * Usage:
  *   node scripts/speedbase.mjs [--n=5] [--headed] [--slowmo=150] [--demo] [--verbose]
  *
- * Requires a running server (npm run build && npm start) for the Playwright side.
+ * Requires a running server (npm run build && npm run start:demo) for the Playwright side.
  */
 
 import { performance } from "perf_hooks";
@@ -94,7 +94,7 @@ async function resetFrontOffice(adminCookie) {
 async function resetBooking(adminCookie) {
   const listRes = await fetch(`${BASE}/api/call`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Cookie: adminCookie },
+    headers: { "Content-Type": "application/json", "x-navwebmcp-channel": "ui", Cookie: adminCookie },
     body: JSON.stringify({ name: "listAllReservations", params: {} }),
   });
   const listBody = await listRes.json();
@@ -102,7 +102,7 @@ async function resetBooking(adminCookie) {
   for (const r of listBody.data.reservations) {
     await fetch(`${BASE}/api/call`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      headers: { "Content-Type": "application/json", "x-navwebmcp-channel": "ui", Cookie: adminCookie },
       body: JSON.stringify({ name: "cancelAnyReservation", params: { reservationId: r.id, confirm: true } }),
     });
   }

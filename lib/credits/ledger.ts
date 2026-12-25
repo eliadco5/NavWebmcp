@@ -292,6 +292,16 @@ declare global {
     | { ledgers: Map<string, Ledger>; overrides: Map<string, Override>; queues: Map<string, Promise<unknown>> }
     | undefined;
 }
+/** 3.12.2 (security P7): the last override this instance read from Redis is
+ *  kept, so a freeze it has seen stays in force while Redis can't be read
+ *  (the fallback below uses this copy). One it never read can't be known:
+ *  then it meters on its own, as documented (docs/credits.md). */
+function rememberOverride(principal: string, o: Override | null): void {
+  const m = mem();
+  if (o) m.overrides.set(principal, o);
+  else m.overrides.delete(principal);
+}
+
 function mem() {
   const m = (globalThis.__creditLedgers ??= { ledgers: new Map(), overrides: new Map(), queues: new Map() });
   m.queues ??= new Map();
@@ -372,6 +382,7 @@ export function updateLedger<T>(
           const stored = parse(raw);
           const current = sanitizeLedger(stored);
           const override = sanitizeOverride(parse(rawOverride));
+          rememberOverride(principal, override);
           const { next, value } = fn(current, override);
           // The version guards what's actually stored, even if we discarded it as corrupt.
           const expected = isNum((stored as { v?: unknown } | null)?.v) ? (stored as { v: number }).v : 0;
@@ -404,7 +415,9 @@ export async function getLedger(principal: string): Promise<{ ledger: Ledger | n
   if (r) {
     try {
       const [raw, rawOverride] = await timed(r.mGet([ledgerKey(principal), overrideKey(principal)]));
-      return { ledger: sanitizeLedger(parse(raw)), override: sanitizeOverride(parse(rawOverride)) };
+      const override = sanitizeOverride(parse(rawOverride));
+      rememberOverride(principal, override);
+      return { ledger: sanitizeLedger(parse(raw)), override };
     } catch (err) {
       console.warn("[credits] ledger read failed, using in-process state:", (err as Error)?.message ?? err);
     }
@@ -416,7 +429,9 @@ export async function getOverride(principal: string): Promise<Override | null> {
   const r = await redis();
   if (r) {
     try {
-      return sanitizeOverride(parse(await timed(r.get(overrideKey(principal)))));
+      const override = sanitizeOverride(parse(await timed(r.get(overrideKey(principal)))));
+      rememberOverride(principal, override);
+      return override;
     } catch (err) {
       console.warn("[credits] override read failed, using in-process state:", (err as Error)?.message ?? err);
     }
@@ -424,18 +439,34 @@ export async function getOverride(principal: string): Promise<Override | null> {
   return mem().overrides.get(principal) ?? null;
 }
 
-/** Set (or with null, clear) a principal's override. */
+/** 3.12.2 (security P7): an override Redis didn't take (this instance keeps it). */
+export class OverrideNotStored extends Error {
+  constructor(cause?: unknown) {
+    super("The credit policy couldn't be stored in the shared store, so other instances don't have it; try again shortly.");
+    this.name = "OverrideNotStored";
+    if (cause !== undefined) (this as { cause?: unknown }).cause = cause;
+  }
+}
+
+/** Set (or with null, clear) a principal's override. With REDIS_URL set, throws
+ *  OverrideNotStored when Redis didn't take it (3.12.2), never "in force" silently. */
 export async function setOverride(principal: string, o: Override | null): Promise<void> {
   const m = mem();
+  // A freeze is kept here at once; lifting one only once Redis has it, so a
+  // failed lift never leaves this instance laxer than the others.
   if (o) m.overrides.set(principal, o);
-  else m.overrides.delete(principal);
   const r = await redis();
-  if (!r) return;
+  if (!r) {
+    if (process.env.REDIS_URL) throw new OverrideNotStored();
+    if (!o) m.overrides.delete(principal);
+    return;
+  }
   try {
     if (o) await timed(r.multi().set(overrideKey(principal), JSON.stringify(o)).sAdd(INDEX_KEY, principal).exec());
     else await timed(r.del(overrideKey(principal)));
+    if (!o) m.overrides.delete(principal);
   } catch (err) {
-    console.warn("[credits] override write failed (kept in-process):", (err as Error)?.message ?? err);
+    throw new OverrideNotStored(err);
   }
 }
 

@@ -4,11 +4,15 @@
 // can't recompute a consistent chain after editing it.
 import crypto from "node:crypto";
 import type { AuditEvent, AuditEventBody } from "./types";
+import { secretFor } from "@/lib/secrets";
 
-function key(): string {
-  // Same fallback philosophy as lib/auth-tokens.ts: a deterministic default so a
-  // misconfigured deploy is "weaker" rather than "every instance disagrees".
-  return process.env.AUDIT_HMAC_KEY ?? process.env.AUTH_SECRET ?? "agentbridge-demo-insecure-audit-key";
+/** AUDIT_HMAC_KEY, else AUTH_SECRET, else (outside production) the built-in
+ *  development key: lib/secrets.ts. In production without one (3.11.1) the
+ *  chain is unkeyed rather than keyed with a value from this repository: still
+ *  a chain, but whoever can write the store can recompute it.
+ *  /api/admin/health warns about it. */
+function key(): string | null {
+  return secretFor("audit");
 }
 
 /** JSON with object keys sorted at every level, and undefined fields dropped:
@@ -23,10 +27,20 @@ export function canonicalJson(value: unknown): string {
 }
 
 export function computeHash(prevHash: string, seq: number, body: AuditEventBody): string {
-  return crypto
-    .createHmac("sha256", key())
+  const k = key();
+  return (k === null ? crypto.createHash("sha256") : crypto.createHmac("sha256", k))
     .update(`${prevHash}\n${seq}\n${canonicalJson(body)}`)
     .digest("hex");
+}
+
+/** 3.13.1 (security P10): a MAC over a chain marker (the head, the retention
+ *  floor, the high-water mark), so it can't be moved without the key. */
+export function markerMac(kind: string, seq: number, hash = ""): string {
+  const k = key();
+  return (k === null ? crypto.createHash("sha256") : crypto.createHmac("sha256", k))
+    .update(`audit-${kind}\n${seq}\n${hash}`)
+    .digest("hex")
+    .slice(0, 32);
 }
 
 export function link(body: AuditEventBody, prev: { seq: number; hash: string }): AuditEvent {
@@ -47,6 +61,13 @@ export interface ChainVerification {
   lastSeq?: number;
   /** First event that doesn't verify, and why. */
   brokenAt?: { seq: number; id: string; reason: "hash_mismatch" | "link_mismatch" | "seq_gap" };
+  /** 3.13.1: the trail itself is incomplete: the head's signature, a rolled-back
+   *  head, events missing below the authorised retention floor, or none at all. */
+  problem?: "head_unsigned" | "head_mismatch" | "head_rolled_back" | "prefix_missing" | "events_missing";
+  /** 3.13.1: verification stopped at its time budget; continue from here. */
+  resumeFrom?: number;
+  /** 3.13.1: events kept in memory that the durable trail doesn't have yet. */
+  undelivered?: number;
 }
 
 /**

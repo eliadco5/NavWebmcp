@@ -18,7 +18,6 @@ import { store as bookingStore } from "@/lib/store";
 import { auditLog } from "@/lib/auditlog";
 import { snapshotLoaded, restoreLoaded } from "@navwebmcp/server";
 import { snapshotAppsHosts, restoreAppsHosts } from "@navwebmcp/server/mcp";
-import { bugReports } from "@/lib/bugreports";
 
 export interface StoreDescriptor {
   /** Redis key suffix — see lib/shared-state/index.ts for the full key. */
@@ -121,6 +120,6 @@ export const ALL_DESCRIPTORS: StoreDescriptor[] = [
   loadedToolsDescriptor,
   appsHostsDescriptor,
   // User-submitted, not seed data — kept out of SEED_DESCRIPTORS on purpose.
-  arrayDescriptor("bugReports", bugReports),
+  // 3.11.4: bug reports are no longer a section every request loads (lib/bugreports.ts).
   ...SEED_DESCRIPTORS,
 ];

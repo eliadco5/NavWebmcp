@@ -447,7 +447,7 @@ describe('HTTP', () => {
   async function serviceCall(body: unknown, token?: string) {
     const { POST } = await import('@/app/api/service/call/route')
     return POST(new Request('http://localhost/api/service/call', {
-      method: 'POST', body: JSON.stringify(body), headers: token ? { authorization: `Bearer ${token}` } : {},
+      method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
     }) as Any)
   }
 
@@ -476,7 +476,7 @@ describe('HTTP', () => {
     const { POST } = await import('@/app/api/call/route')
     for (const channel of ['ui', 'webmcp']) {
       const res = await POST(new Request('http://localhost/api/call', {
-        method: 'POST', body: JSON.stringify({ name: 'getStoreStats', params: {} }), headers: { 'x-navwebmcp-channel': channel },
+        method: 'POST', body: JSON.stringify({ name: 'getStoreStats', params: {} }), headers: { 'Content-Type': 'application/json', 'x-navwebmcp-channel': channel },
       }) as Any)
       expect(res.status).toBe(404)
       expect((await res.json()).error).toMatchObject({ code: 'UNKNOWN_TOOL', message: MISSING('getStoreStats') })
@@ -485,7 +485,7 @@ describe('HTTP', () => {
 
   it('/api/admin/service-tokens: admins mint for registered ops only', async () => {
     const route = await import('@/app/api/admin/service-tokens/route')
-    const mint = (body: unknown) => route.POST(new Request('http://localhost/api/admin/service-tokens', { method: 'POST', body: JSON.stringify(body) }) as Any)
+    const mint = (body: unknown) => route.POST(new Request('http://localhost/api/admin/service-tokens', { headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' }, method: 'POST', body: JSON.stringify(body) }) as Any)
     await signIn('u_alice')
     expect((await mint({ id: 'monitor', operations: ['getStoreStats'] })).status).toBe(403)
     await signIn('u_bob')
@@ -558,8 +558,10 @@ describe('nothing names an internal op to people and agents who cannot reach it'
     expect(trail.some((e: Any) => e.action === 'getStoreStats')).toBe(true)
     expect(trail.some((e: Any) => e.action === 'noSuchOpZz')).toBe(true)
     const ops = (await s.execute('getUsageMetrics', {}, adminAgent) as Any).data.operations.map((o: Any) => o.operation)
-    expect(ops).toContain('getStoreStats')
-    expect(ops).toContain('noSuchOpZz')
+    // 3.11.3: both are counted under the one fixed label for names the caller can't use.
+    expect(ops).toContain('unknown')
+    expect(ops).not.toContain('getStoreStats')
+    expect(ops).not.toContain('noSuchOpZz')
   })
 
   it("an admin agent sees a composite's raw internal error masked in the trail", async () => {
@@ -598,14 +600,14 @@ describe('service-token hardening', () => {
   async function serviceCall(token: string) {
     const { POST } = await import('@/app/api/service/call/route')
     return POST(new Request('http://localhost/api/service/call', {
-      method: 'POST', body: JSON.stringify({ name: 'getStoreStats', params: {} }), headers: { authorization: `Bearer ${token}` },
+      method: 'POST', body: JSON.stringify({ name: 'getStoreStats', params: {} }), headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
     }) as Any)
   }
   const tokensRoute = async () => {
     const route = await import('@/app/api/admin/service-tokens/route')
     return {
-      mint: (body: unknown) => route.POST(new Request('http://localhost/api/admin/service-tokens', { method: 'POST', body: JSON.stringify(body) }) as Any),
-      revoke: (body: unknown) => route.DELETE(new Request('http://localhost/api/admin/service-tokens', { method: 'DELETE', body: JSON.stringify(body) }) as Any),
+      mint: (body: unknown) => route.POST(new Request('http://localhost/api/admin/service-tokens', { headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' }, method: 'POST', body: JSON.stringify(body) }) as Any),
+      revoke: (body: unknown) => route.DELETE(new Request('http://localhost/api/admin/service-tokens', { headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' }, method: 'DELETE', body: JSON.stringify(body) }) as Any),
     }
   }
 
@@ -640,9 +642,14 @@ describe('service-token hardening', () => {
     try {
       expect(claimsForServiceToken(t)).toBeNull()
       expect(() => issueServiceToken('monitor', ['getStoreStats'])).toThrow(/AUTH_SECRET/)
+      // 3.11.1: nor any session to mint one with (nothing is signed or verified).
+      vi.unstubAllEnvs()
       await signIn('u_bob')
+      vi.stubEnv('NODE_ENV', 'production')
+      vi.stubEnv('AUTH_SECRET', '')
+      vi.stubEnv('DEMO_MODE', 'on')
       const { mint } = await tokensRoute()
-      expect((await mint({ id: 'monitor', operations: ['getStoreStats'] })).status).toBe(503)
+      expect((await mint({ id: 'monitor', operations: ['getStoreStats'] })).status).toBe(401)
     } finally {
       vi.unstubAllEnvs()
     }

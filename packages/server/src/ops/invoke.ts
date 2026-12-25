@@ -6,6 +6,10 @@ import type { Result } from "../result.js";
 import { runOne, effectiveParallelSafe, getOpByName } from "../dispatch.js";
 import { ShortText } from "../schemas.js";
 import { findRefs, formatAt, parseRef, resolveRef, substitute, type ParsedRef } from "../refs.js";
+import { jsonSize } from "../bounded.js";
+
+/** 3.11.3: the most a dependent call's arguments may grow to with its $refs filled in. */
+const MAX_SUBSTITUTED_BYTES = 64 * 1024;
 import type { OperationContext } from "../types.js";
 import { accessOf, hiddenFrom } from "../scope.js";
 
@@ -180,6 +184,24 @@ async function runDependentBatch(calls: Call[], ctx: OperationContext): Promise<
           return;
         }
         values.set(r.raw, res.value);
+      }
+      // 3.11.3: the arguments after substitution, every repeated reference
+      // counted, are held to the request body cap. Measured before anything
+      // is built, so a batch of thousands of references to one large result
+      // is refused quickly.
+      const sizes = new Map<string, number>();
+      let size = jsonSize(calls[i].args ?? {}, MAX_SUBSTITUTED_BYTES + 1);
+      for (const r of refs[i]) {
+        if (!sizes.has(r.raw)) sizes.set(r.raw, jsonSize(values.get(r.raw), MAX_SUBSTITUTED_BYTES + 1));
+        size += sizes.get(r.raw)!;
+        if (size > MAX_SUBSTITUTED_BYTES) break;
+      }
+      if (size > MAX_SUBSTITUTED_BYTES) {
+        results[i] = fail("DEPENDENCY_FAILED", `Call ${i} ('${calls[i].name}') was not run: its arguments would exceed ${MAX_SUBSTITUTED_BYTES} bytes once its $refs are filled in.`, {
+          details: [{ path: formatAt(["calls", i, "args"]), message: "Refer to a smaller part of the earlier result." }],
+          requestId: ctx.meta?.requestId,
+        });
+        return;
       }
       const args = substitute(calls[i].args ?? {}, values) as Record<string, unknown>;
       results[i] = await runOne(calls[i].name, args, ctx);

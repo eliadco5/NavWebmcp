@@ -7,6 +7,7 @@ import type { OperationContext } from "./types.js";
 import type { Role } from "./roles.js";
 import { roleSatisfies } from "./roles.js";
 import { PROTOCOL_NAME, PROTOCOL_VERSION } from "./protocol.js";
+import { containsUntrusted } from "./untrusted.js";
 
 export interface AgentBridgeRegistration {
   name: string;
@@ -30,13 +31,14 @@ export interface AgentBridgeRegistration {
 }
 
 export function webmcpAnnotations(
-  reg: Pick<AgentBridgeRegistration, "permission" | "requiresConfirmation" | "untrustedOutput" | "dispatchesOps">
+  reg: Pick<AgentBridgeRegistration, "permission" | "requiresConfirmation" | "untrustedOutput" | "dispatchesOps"> & { outputSchema?: unknown }
 ): ToolAnnotations {
   return {
     readOnlyHint: reg.permission === "read" && !reg.dispatchesOps,
     consequentialHint: reg.requiresConfirmation === true || reg.dispatchesOps === true,
     // invoke relays whatever the called op returns, which may be user-written text.
-    untrustedContentHint: reg.untrustedOutput === true || reg.dispatchesOps === true,
+    // 3.13.0 (security P9): any marked field in the output, at any depth.
+    untrustedContentHint: reg.untrustedOutput === true || reg.dispatchesOps === true || containsUntrusted(outputObject((reg.outputSchema ?? {}) as z.ZodRawShape, true)),
   };
 }
 
@@ -97,7 +99,14 @@ export const openSecurePopup: SecureInputHandler = (ask) =>
   });
 
 export interface AgentBridgeOptions {
-  onConfirmation?: ConfirmationHandler;
+  /**
+   * Asks the user to approve a write the server wants confirmed (it answered
+   * CONFIRMATION_REQUIRED); true re-sends the call with the server's token.
+   * This dialog is the only human check for an in-page agent, so leave it out
+   * and every such write is refused (3.11.1; before, it was approved). Tests
+   * and scripted pages that mean to approve everything say so: "auto-approve".
+   */
+  onConfirmation?: ConfirmationHandler | "auto-approve";
   /** 3.8.0: how a secure page is shown. Default: a popup window (openSecurePopup). */
   onSecureInput?: SecureInputHandler;
   getUserId?: () => string | null;
@@ -111,6 +120,8 @@ export interface AgentBridgeOptions {
   /** Called once per finished in-page call (an activity feed, say). */
   onCall?: (name: string, input: Record<string, unknown>, success: boolean, output: unknown) => void;
 }
+
+let warnedNoConfirmation = false;
 
 export class AgentBridge {
   private registrations: AgentBridgeRegistration[] = [];
@@ -127,8 +138,18 @@ export class AgentBridge {
     // getModelContext() prefers a native implementation over the polyfill and
     // only installs the polyfill as a fallback — see @navwebmcp/webmcp-polyfill (packages/webmcp-polyfill).
     this.mc = getModelContext();
-    this.confirmationHandler =
-      options.onConfirmation ?? (() => Promise.resolve(true));
+    if (options.onConfirmation === "auto-approve") {
+      this.confirmationHandler = () => Promise.resolve(true);
+    } else if (options.onConfirmation) {
+      this.confirmationHandler = options.onConfirmation;
+    } else {
+      // No handler: nobody can approve, so nothing that needs approval runs.
+      this.confirmationHandler = () => Promise.resolve(false);
+      if (!warnedNoConfirmation) {
+        warnedNoConfirmation = true;
+        console.warn("[AgentBridge] no onConfirmation handler: writes that need the user's confirmation are refused (CONFIRMATION_DENIED).");
+      }
+    }
     this.secureInputHandler = options.onSecureInput ?? openSecurePopup;
     this.getUserId = options.getUserId ?? (() => null);
     this.getUserRole = options.getUserRole ?? (() => null);
@@ -219,6 +240,18 @@ export class AgentBridge {
     // that opts out (REQUIRE_CONFIRMATION_TOKEN=false) trusts it as before.
     let result = await this.dispatch(reg, args, ctx, signal);
     const asked = reg.requiresConfirmation ? confirmationAsked(result) : undefined;
+    // 3.12.1: a write approved on the site (approvalUrl): the person decides on
+    // the site's own page, in a popup, not in this page's dialog; then the call
+    // is re-sent with the token, which runs only if the server recorded "approved".
+    if (asked?.approvalUrl) {
+      await this.secureInputHandler({ field: "approval", prompt: "Approve on the site", mode: "url", url: asked.approvalUrl, ref: asked.token } as never);
+      if (signal?.aborted) return fail("CANCELLED", "The caller cancelled this call.");
+      const withToken: Record<string, unknown> = { ...args, confirmationToken: asked.token };
+      delete withToken.confirm;
+      result = await this.dispatch(reg, withToken, ctx, signal);
+      this.onCall?.(name, input, Boolean((result as { success?: boolean })?.success), result);
+      return result;
+    }
     if (asked) {
       const approved = await this.confirmationHandler(name, input, asked.preview);
       if (!approved) {

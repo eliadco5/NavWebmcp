@@ -1,4 +1,5 @@
 import { stamp } from "@/lib/provenance";
+import { LIMITS, atCapacity, newId } from "./limits";
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
 import { ok, fail } from "@navwebmcp/server";
@@ -23,8 +24,12 @@ export const createGuest = defineOperation({
   outputSchema: { guest: GuestSchema },
   async handler({ name, email, phone }, ctx) {
     const existing = Array.from(guestsMap.values()).find((g) => g.email === email);
-    if (existing) return fail("CONFLICT", `A guest with email ${email} already exists`);
-    const guestId = `g_${String(guestsMap.size + 1).padStart(3, "0")}`;
+    // 3.13.1 (security P10): the field that collides, not its value.
+    if (existing) return fail("CONFLICT", "A guest with this email already exists.", { details: [{ path: "email", message: "Already in use" }] });
+    // 3.11.4: bounded, and an id unique across instances.
+    const full = atCapacity(guestsMap.size, LIMITS.guests, "guests");
+    if (full) return full;
+    const guestId = newId("g");
     const createdAt = new Date().toISOString();
     const guest: Guest = { guestId, name, email, phone, createdAt, createdBy: stamp(ctx, createdAt) };
     guestsMap.set(guestId, guest);

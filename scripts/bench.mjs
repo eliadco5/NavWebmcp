@@ -35,7 +35,7 @@
  *   --format: how the server writes MCP text blocks (NavWebMcp >= 2.3.0; sent as the
  *   X-NavWebMcp-Format header on the MCP lanes). Default: the server's default (pretty).
  *
- * Requires a running server (npm run build && npm start, or --dev against `npm run dev`).
+ * Requires a running server (npm run build && npm run start:demo, or --dev against `npm run dev`).
  */
 
 import { performance } from "perf_hooks";
@@ -119,7 +119,7 @@ async function resetStores(adminCookie) {
   // Booking: cancel every reservation as admin, which reopens each slot.
   const listRes = await fetch(`${BASE}/api/call`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Cookie: adminCookie },
+    headers: { "Content-Type": "application/json", "x-navwebmcp-channel": "ui", Cookie: adminCookie },
     body: JSON.stringify({ name: "listAllReservations", params: {} }),
   });
   const listBody = await listRes.json();
@@ -127,7 +127,7 @@ async function resetStores(adminCookie) {
     for (const r of listBody.data.reservations) {
       await fetch(`${BASE}/api/call`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        headers: { "Content-Type": "application/json", "x-navwebmcp-channel": "ui", Cookie: adminCookie },
         body: JSON.stringify({ name: "cancelAnyReservation", params: { reservationId: r.id, confirm: true } }),
       });
     }
@@ -561,7 +561,7 @@ async function laneCRaw(flow, loginInfo, n, adminCookie) {
           async ([n, a]) => {
             const res = await fetch("/api/call", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json", "x-navwebmcp-channel": "ui" },
               body: JSON.stringify({ name: n, params: a }),
             });
             return res.json();

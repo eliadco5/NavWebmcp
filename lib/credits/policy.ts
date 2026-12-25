@@ -128,18 +128,36 @@ export function chargeFor(
   const asking = (o: AnyOp | undefined, a: unknown) => missingAsks(o, a).length > 0 || missingOffers(o, a, actor).length > 0;
   let weight = weightOf(op);
   let estimatedOps = 0;
-  if (op?.dispatchesOps) {
-    const single = typeof args.name === "string" ? [{ name: args.name, args: args.args }] : [];
-    const batch = Array.isArray(args.calls)
-      ? (args.calls as unknown[]).map((c) => (c && typeof c === "object" ? (c as { name?: unknown; args?: unknown }) : {}))
+  // What a dispatching op (invoke) runs: each dispatched op, plus whatever a
+  // composite among them runs itself. 3.11.3: a dispatching op among them is
+  // counted the same way, so a nested batch costs at least the same calls sent flat.
+  const dispatched = (a: Record<string, unknown>, depth: number): { weight: number; ops: number } => {
+    const single = typeof a.name === "string" ? [{ name: a.name, args: a.args }] : [];
+    const batch = Array.isArray(a.calls)
+      ? (a.calls as unknown[]).map((c) => (c && typeof c === "object" ? (c as { name?: unknown; args?: unknown }) : {}))
       : [];
     const calls = [...single, ...batch].filter((c): c is { name: string; args?: unknown } => typeof c.name === "string");
-    // Each dispatched op, plus whatever a composite among them runs itself.
     // A dryRun, or a call that leaves out a field the server asks for (3.3.0),
     // runs nothing underneath and pays read weight.
     const runsNothing = (c: { name: string; args?: unknown }) => isDryRun(c.args) || asking(lookup(c.name), c.args);
-    estimatedOps = calls.reduce((sum, c) => sum + 1 + (runsNothing(c) ? 0 : lookup(c.name)?.credits?.weight ?? 0), 0);
-    weight = Math.max(weight, calls.reduce((sum, c) => sum + (runsNothing(c) ? 1 : weightOf(lookup(c.name))), 0));
+    let w = 0, ops = 0;
+    for (const c of calls) {
+      const o = lookup(c.name);
+      if (o?.dispatchesOps && depth < 4 && c.args && typeof c.args === "object") {
+        const inner = dispatched(c.args as Record<string, unknown>, depth + 1);
+        w += Math.max(weightOf(o), inner.weight);
+        ops += 1 + inner.ops;
+        continue;
+      }
+      w += runsNothing(c) ? 1 : weightOf(o);
+      ops += 1 + (runsNothing(c) ? 0 : o?.credits?.weight ?? 0);
+    }
+    return { weight: w, ops };
+  };
+  if (op?.dispatchesOps) {
+    const d = dispatched(args, 0);
+    estimatedOps = d.ops;
+    weight = Math.max(weight, d.weight);
   } else if ((isDryRun(args) || asking(op, args)) && op?.permission === "write") {
     // dryRun (2.6.0), or the server asking for missing fields (3.3.0): nothing
     // runs but the checks and the operation's own reads, charged as a read.

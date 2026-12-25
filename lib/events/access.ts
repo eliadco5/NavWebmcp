@@ -3,14 +3,10 @@
 // client and the session that authorised it must not be revoked, and the role
 // (as it is now) and the token scope must still allow the event type.
 //
-// "The role as it is now": for a person who signed in through the IdP it is
-// worked out again by the access service (lib/access/resolve.ts), so a
-// deprovisioned person, or one whose groups no longer give access, stops
-// receiving events. A built-in demo user's role is the one their signed token or
-// session carries (a demo user's role is not stored anywhere, lib/auth.ts), so it
-// is kept as it was: looking the user up by id would hand back the seeded default
-// (bob is an admin) whatever role his customer token had.
-import { isIdpUserId } from "@/lib/access/idp-users";
+// 3.12.3 (security P8): also the token's expiry (a grant never outlives it), the
+// person as they are now (demo mode, SSO groups, the permissions platform, with
+// their current grants and denies), and never a service.
+import { getUserById, type User } from "@/lib/auth";
 import { resolveUser } from "@/lib/access/resolve";
 import { getEnd } from "@/lib/management/sessions";
 import { checkSubscription, EventsError, EVENTS_ERRORS, type Viewer } from "./poll";
@@ -19,47 +15,66 @@ export interface Revocation {
   code: number;
   message: string;
   reason: string;
-  /** Access couldn't be established right now (the permissions service is down),
-   *  not withdrawn: nothing is delivered, but the subscription is kept to try again. */
-  transient?: boolean;
 }
 
-export type Access = { ok: true; viewer: Viewer } | { ok: false; why: Revocation };
-
-const REVOKED: Revocation = { code: EVENTS_ERRORS.Forbidden, message: "Forbidden", reason: "Access revoked" };
-
-/** The viewer with the user's role as it is now; or why there is none. */
-export async function currentViewer(v: Viewer): Promise<Access> {
-  if (!isIdpUserId(v.userId)) return { ok: true, viewer: v };
-  const resolved = await resolveUser({ id: v.userId, username: "", displayName: "", role: v.role });
-  if (resolved.ok) return { ok: true, viewer: resolved.user.role === v.role ? v : { ...v, role: resolved.user.role } };
-  return { ok: false, why: resolved.reason === "UNAVAILABLE" ? { ...REVOKED, reason: "Access unavailable", transient: true } : REVOKED };
+/** The viewer with the user's role as it is now, where the user still exists
+ *  (sync: built-in users only; see viewerNow for everyone). */
+export function currentViewer(v: Viewer): Viewer {
+  const role = getUserById(v.userId)?.role ?? v.role;
+  return role === v.role ? v : { ...v, role };
 }
 
-/** Whether `viewer` may still receive `name` with `args`: the viewer as it is now, or why not. */
-export async function currentAccess(name: string, args: Record<string, unknown>, viewer: Viewer, sid?: string): Promise<Access> {
+/** 3.12.3: the viewer as the person is now, or null when they no longer have
+ *  access. Throws when that can't be worked out right now (retry later). */
+export async function viewerNow(v: Viewer): Promise<Viewer | null> {
+  const builtIn = getUserById(v.userId);
+  const base: User = builtIn ?? { id: v.userId, username: v.userId, displayName: "SSO user", role: v.role };
+  const resolved = await resolveUser(base);
+  if (!resolved.ok) {
+    if (resolved.reason === "UNAVAILABLE") throw new Error(resolved.message);
+    return null;
+  }
+  const p = resolved.user.principal;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { grants: _g, denies: _d, ...rest } = v;
+  return {
+    ...rest,
+    role: resolved.user.role,
+    ...(p?.grants?.length && { grants: p.grants }),
+    ...(p?.denies?.length && { denies: p.denies }),
+  };
+}
+
+const revoked = (reason = "Access revoked"): Revocation => ({ code: EVENTS_ERRORS.Forbidden, message: "Forbidden", reason });
+
+/** Why `viewer` may no longer receive `name` with `args` (with the viewer as
+ *  it is now when it may), checked before each delivery and stream re-check. */
+export async function recheck(name: string, args: Record<string, unknown>, viewer: Viewer, sid?: string, now = Date.now()): Promise<{ why: Revocation } | { viewer: Viewer }> {
+  // 3.12.3: a service never holds a subscription (records from before end here).
+  if (viewer.userId.startsWith("service:")) return { why: revoked("Services don't receive events") };
+  // 3.12.3: the token that created or last refreshed it has expired.
+  if (viewer.tokenExp !== undefined && viewer.tokenExp <= now) return { why: revoked("Token expired") };
   const [clientEnd, sessionEnd] = await Promise.all([getEnd(viewer.clientId), sid ? getEnd(sid) : Promise.resolve(null)]);
-  if (clientEnd || sessionEnd?.reason === "revoked") return { ok: false, why: REVOKED };
-  const now = await currentViewer(viewer);
-  if (!now.ok) return now;
+  if (clientEnd || sessionEnd?.reason === "revoked") return { why: revoked() };
+  const current = await viewerNow(viewer);
+  if (!current) return { why: revoked() };
   try {
-    checkSubscription(name, args, now.viewer);
+    checkSubscription(name, args, current);
   } catch (err) {
     if (err instanceof EventsError) {
-      return {
-        ok: false,
-        why: err.code === EVENTS_ERRORS.NotFound ? { code: EVENTS_ERRORS.NotFound, message: "Event type removed", reason: "event" } : REVOKED,
-      };
+      return err.code === EVENTS_ERRORS.NotFound
+        ? { why: { code: EVENTS_ERRORS.NotFound, message: "Event type removed", reason: "event" } }
+        : { why: revoked() };
     }
     throw err;
   }
-  return now;
+  return { viewer: current };
 }
 
 /** Why `viewer` may no longer receive `name` with `args`, or null. */
 export async function revocation(name: string, args: Record<string, unknown>, viewer: Viewer, sid?: string): Promise<Revocation | null> {
-  const a = await currentAccess(name, args, viewer, sid);
-  return a.ok ? null : a.why;
+  const r = await recheck(name, args, viewer, sid);
+  return "why" in r ? r.why : null;
 }
 
 /** The spec's nested error for a termination: `data.kind` for a removed type, else `data.reason`. */

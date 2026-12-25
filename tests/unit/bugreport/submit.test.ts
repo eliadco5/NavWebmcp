@@ -29,8 +29,8 @@ describe("submitBugReport", () => {
     expect(r.report.sinks).toEqual([{ sink: "store", ok: true, ref: r.report.id }]);
     expect(r.uploadToken).toBeTruthy();
 
-    const { bugReports } = await import("@/lib/bugreports");
-    expect(bugReports()[0].id).toBe(r.report.id);
+    const { listStoredBugReports } = await import("@/lib/bugreports");
+    expect((await listStoredBugReports())[0].id).toBe(r.report.id);
   });
 
   it("moves an inline screenshot into attachments and out of the stored report", async () => {
@@ -61,14 +61,15 @@ describe("submitBugReport", () => {
     expect(await submit("x".repeat(1_600_000))).toMatchObject({ ok: false, status: 413, code: "TOO_LARGE" });
   });
 
-  it("caps the store at MAX_BUG_REPORTS, newest first, and drops evicted attachments", async () => {
-    const { MAX_BUG_REPORTS, bugReports } = await import("@/lib/bugreports");
+  it("caps the store at MAX_BUG_REPORTS, newest first, displacing the same reporter's oldest and its attachments", async () => {
+    const { MAX_BUG_REPORTS, listStoredBugReports } = await import("@/lib/bugreports");
     const { getAttachment } = await import("@/lib/bugreport/server");
     const first = await submitOk();
     let last = "";
     for (let i = 0; i < MAX_BUG_REPORTS + 2; i++) last = (await submitOk({ ...BUG_REPORT_FIXTURE, screenshot: undefined })).report.id;
-    expect(bugReports()).toHaveLength(MAX_BUG_REPORTS);
-    expect(bugReports()[0].id).toBe(last);
+    const all = await listStoredBugReports();
+    expect(all).toHaveLength(MAX_BUG_REPORTS);
+    expect(all[0].id).toBe(last);
     expect(await getAttachment(first.report.id, "screenshot")).toBeNull();
   });
 
@@ -97,7 +98,7 @@ describe("attachments + finalize", () => {
     expect(await addAttachment(r.report.id, "video", r.uploadToken, "video/webm;codecs=vp9", png(70))).toEqual({ ok: true, bytes: 70 });
     // re-upload replaces, doesn't duplicate
     await addAttachment(r.report.id, "before", r.uploadToken, "image/png", png(120));
-    expect(findBugReport(r.report.id)!.attachments.map((a) => `${a.kind}:${a.bytes}`).sort())
+    expect((await findBugReport(r.report.id))!.attachments.map((a) => `${a.kind}:${a.bytes}`).sort())
       .toEqual(["before:120", "replay:50", "screenshot:" + r.report.attachments[0].bytes, "video:70"].sort());
   });
 
@@ -200,7 +201,7 @@ describe("Jira sink", () => {
     const f = await finalizeBugReport(r.report.id, r.uploadToken);
     expect(f.ok && f.report.sinks.find((s) => s.sink === "jira")).toMatchObject({ ok: false, error: expect.stringContaining("401") });
     const { findBugReport } = await import("@/lib/bugreports");
-    expect(findBugReport(r.report.id)).toBeDefined();
+    expect(await findBugReport(r.report.id)).toBeDefined();
   });
 });
 
@@ -259,19 +260,11 @@ describe("support.bugs ops", () => {
     expect(results[1]).toMatchObject({ success: false, error: { code: "FORBIDDEN" } }); // issueRefund as customer — same as the user saw
   });
 
-  it("round-trips through the shared-state descriptor, without attachment bytes", async () => {
+  // 3.11.4: no longer in shared state: every request loaded them.
+  it("is not a shared-state section", async () => {
     await submitOk();
     const { ALL_DESCRIPTORS } = await import("@/lib/shared-state/registry");
-    const { bugReports } = await import("@/lib/bugreports");
-    const d = ALL_DESCRIPTORS.find((x) => x.key === "bugReports")!;
-    const before = bugReports();
-    const json = JSON.stringify(d.snapshot());
-    expect(json).not.toContain("base64");
-    const snap = JSON.parse(json);
-    d.restore([]);
-    expect(bugReports()).toHaveLength(0);
-    d.restore(snap);
-    expect(bugReports()).toBe(before);
-    expect(bugReports()).toHaveLength(1);
+    expect(ALL_DESCRIPTORS.some((x) => x.key === "bugReports")).toBe(false);
   });
+
 });

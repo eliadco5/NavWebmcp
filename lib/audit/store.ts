@@ -12,29 +12,50 @@
 // trail must not do. Without REDIS_URL (local dev, tests) it keeps the same
 // chain in memory, and reports itself as non-durable.
 import { getRedis } from "@/lib/shared-state/redis";
-import { link, verifyEvents, type ChainVerification } from "./chain";
+import { bodyOf, computeHash, link, markerMac, type ChainVerification } from "./chain";
 import type { AuditCategory, AuditEvent, AuditEventBody, AuditOutcome } from "./types";
 
 const NAMESPACE = process.env.VERCEL_ENV ?? "dev";
 const STREAM_KEY = `webmcp:audit:${NAMESPACE}:v1`;
 const HEAD_KEY = `${STREAM_KEY}:head`;
-const MAX_CAS_RETRIES = 8;
+/** 3.13.1 (security P10): the highest seq ever appended (only rises), and the
+ *  seq below which a recorded retention trim removed events, both signed. */
+const HWM_KEY = `${STREAM_KEY}:hwm`;
+const FLOOR_KEY = `${STREAM_KEY}:floor`;
+/** 3.13.1: contention between healthy instances is retried with backoff, far
+ *  past what realistic concurrency reaches, before it's treated as a failure. */
+const MAX_CAS_RETRIES = 60;
 
 export function retentionDays(): number {
   const n = Number(process.env.AUDIT_RETENTION_DAYS);
   return Number.isFinite(n) && n > 0 ? n : 365;
 }
 
-interface Head { seq: number; hash: string }
+/** `raw` is the stored form (what a compare-and-set compares); `signed`
+ *  whether it carried a MAC (3.13.1), `valid` whether that MAC checks out. */
+interface Head { seq: number; hash: string; raw?: string; signed?: boolean; valid?: boolean }
 const EMPTY: Head = { seq: 0, hash: "" };
 
+/** 3.13.1 (security P10): "<seq>:<hash>:<mac>", the MAC over both. */
 function encodeHead(h: Head): string {
-  return h.seq === 0 ? "" : `${h.seq}:${h.hash}`;
+  return h.seq === 0 ? "" : `${h.seq}:${h.hash}:${markerMac("head", h.seq, h.hash)}`;
 }
 function decodeHead(raw: string | null | undefined): Head {
   if (!raw) return EMPTY;
-  const i = raw.indexOf(":");
-  return { seq: Number(raw.slice(0, i)), hash: raw.slice(i + 1) };
+  const [seq, hash, mac] = raw.split(":");
+  const h: Head = { seq: Number(seq), hash: hash ?? "", raw };
+  if (mac === undefined) return { ...h, signed: false, valid: false }; // before 3.13.1
+  return { ...h, signed: true, valid: mac === markerMac("head", h.seq, h.hash) };
+}
+const rawOf = (h: Head) => h.raw ?? encodeHead(h);
+
+/** A signed seq marker: "<seq>:<mac>". */
+const encodeMark = (kind: string, seq: number) => `${seq}:${markerMac(kind, seq)}`;
+function decodeMark(kind: string, raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const [seq, mac] = raw.split(":");
+  const n = Number(seq);
+  return Number.isFinite(n) && mac === markerMac(kind, n) ? n : -1;
 }
 
 // ── Backends ─────────────────────────────────────────────────────────────────
@@ -48,15 +69,33 @@ interface Backend {
   range(fromSeq: number, toSeq: number, count: number, reverse: boolean): Promise<AuditEvent[]>;
   /** Drop every event with seq < minSeq. Returns how many were dropped. */
   trimBelow(minSeq: number): Promise<number>;
+  /** 3.13.1: the signed high-water mark and retention floor (null: none; -1: bad signature). */
+  highWater(): Promise<number | null>;
+  floor(): Promise<number | null>;
+  setFloor(seq: number): Promise<void>;
 }
 
 declare global {
   // eslint-disable-next-line no-var
-  var __auditStore: { events: AuditEvent[]; head: Head; appendsSinceTrim: number } | undefined;
+  var __auditStore: { events: AuditEvent[]; head: Head; appendsSinceTrim: number; hwm?: string; floor?: string } | undefined;
+  // eslint-disable-next-line no-var
+  var __auditPending: AuditEventBody[] | undefined;
+  // eslint-disable-next-line no-var
+  var __auditSeen: number | undefined;
 }
 
 function mem() {
   return (globalThis.__auditStore ??= { events: [], head: EMPTY, appendsSinceTrim: 0 });
+}
+
+/** 3.13.1: events the durable trail doesn't have yet (Redis was down), in order. */
+function pending(): AuditEventBody[] {
+  return (globalThis.__auditPending ??= []);
+}
+const MAX_PENDING = 10_000;
+
+export function undeliveredAuditEvents(): number {
+  return globalThis.__auditPending?.length ?? 0;
 }
 
 const memoryBackend: Backend = {
@@ -66,10 +105,21 @@ const memoryBackend: Backend = {
   },
   async casAppend(expected, event) {
     const m = mem();
-    if (encodeHead(m.head) !== encodeHead(expected)) return { ok: false, head: m.head };
+    if (rawOf(m.head) !== rawOf(expected)) return { ok: false, head: m.head };
     m.events.push(event);
-    m.head = { seq: event.seq, hash: event.hash };
+    m.head = decodeHead(encodeHead({ seq: event.seq, hash: event.hash }));
+    const hw = decodeMark("hwm", m.hwm) ?? 0;
+    if (event.seq > hw) m.hwm = encodeMark("hwm", event.seq);
     return { ok: true };
+  },
+  async highWater() {
+    return decodeMark("hwm", mem().hwm);
+  },
+  async floor() {
+    return decodeMark("floor", mem().floor);
+  },
+  async setFloor(seq) {
+    mem().floor = encodeMark("floor", seq);
   },
   async range(fromSeq, toSeq, count, reverse) {
     const inRange = mem().events.filter((e) => e.seq >= fromSeq && e.seq <= toSeq);
@@ -89,6 +139,10 @@ if not head then head = '' end
 if head ~= ARGV[1] then return head end
 redis.call('XADD', KEYS[1], ARGV[3] .. '-0', 'e', ARGV[4])
 redis.call('SET', KEYS[2], ARGV[2])
+local hw = redis.call('GET', KEYS[3])
+local hwSeq = 0
+if hw then hwSeq = tonumber(string.match(hw, '^(%d+)')) or 0 end
+if tonumber(ARGV[3]) > hwSeq then redis.call('SET', KEYS[3], ARGV[5]) end
 return 'OK'
 `;
 
@@ -104,8 +158,8 @@ function redisBackend(redis: RedisClient): Backend {
     },
     async casAppend(expected, event) {
       const res = await redis.eval(CAS_APPEND, {
-        keys: [STREAM_KEY, HEAD_KEY],
-        arguments: [encodeHead(expected), encodeHead({ seq: event.seq, hash: event.hash }), String(event.seq), JSON.stringify(event)],
+        keys: [STREAM_KEY, HEAD_KEY, HWM_KEY],
+        arguments: [rawOf(expected), encodeHead({ seq: event.seq, hash: event.hash }), String(event.seq), JSON.stringify(event), encodeMark("hwm", event.seq)],
       });
       return res === "OK" ? { ok: true } : { ok: false, head: decodeHead(String(res ?? "")) };
     },
@@ -119,6 +173,15 @@ function redisBackend(redis: RedisClient): Backend {
     },
     async trimBelow(minSeq) {
       return Number(await redis.xTrim(STREAM_KEY, "MINID", `${minSeq}-0`));
+    },
+    async highWater() {
+      return decodeMark("hwm", await redis.get(HWM_KEY));
+    },
+    async floor() {
+      return decodeMark("floor", await redis.get(FLOOR_KEY));
+    },
+    async setFloor(seq) {
+      await redis.set(FLOOR_KEY, encodeMark("floor", seq));
     },
   };
 }
@@ -143,8 +206,13 @@ async function appendTo(b: Backend, body: AuditEventBody): Promise<AuditEvent> {
   for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
     const event = link(body, head);
     const res = await b.casAppend(head, event);
-    if (res.ok) return event;
+    if (res.ok) {
+      globalThis.__auditSeen = Math.max(globalThis.__auditSeen ?? 0, event.seq);
+      return event;
+    }
     head = res.head; // another instance appended first: re-link on top of it
+    // 3.13.1: back off, with jitter, so racing instances spread out.
+    await new Promise((r) => setTimeout(r, Math.random() * Math.min(100, 2 ** Math.min(attempt, 7))));
   }
   throw new Error("audit append: too much contention");
 }
@@ -159,12 +227,24 @@ export function appendAuditEvent(body: AuditEventBody): Promise<AuditEvent | nul
   const run = tail.then(async () => {
     const b = await backend();
     try {
+      // 3.13.1 (security P10): what the durable trail missed goes first, in order.
+      if (b.durable) {
+        const queue = pending();
+        while (queue.length) {
+          await appendTo(b, queue[0]);
+          queue.shift();
+        }
+      }
       const event = await appendTo(b, body);
       maybeEnforceRetention(b);
       return event;
     } catch (err) {
       console.error("[audit] durable append failed, keeping event in memory:", err);
       if (b === memoryBackend) return null;
+      // Kept for the durable trail (written once it can be), and in memory meanwhile.
+      const queue = pending();
+      if (!queue.includes(body)) queue.push(body);
+      if (queue.length > MAX_PENDING) queue.splice(0, queue.length - MAX_PENDING);
       try {
         return await appendTo(memoryBackend, body);
       } catch {
@@ -220,6 +300,9 @@ async function enforceRetentionOn(b: Backend, now = Date.now()): Promise<{ trimm
   // Everything is expired: keep the newest event so the chain keeps an anchor.
   const minSeq = firstKeep ?? head.seq;
   const trimmed = minSeq > 0 ? await b.trimBelow(minSeq) : 0;
+  // 3.13.1: the authorised floor, signed: anything missing below the head and
+  // above it is an unauthorised removal.
+  if (minSeq > 0) await b.setFloor(minSeq);
   return { trimmed, oldestSeq: minSeq || undefined };
 }
 
@@ -246,10 +329,14 @@ export interface AuditQuery {
   /** Page backwards from just below this seq (cursor). */
   beforeSeq?: number;
   limit?: number;
+  /** 3.11.4: only events this caller may see count: they fill the page and the
+   *  cursor points at one of them, so hidden events change nothing in the answer. */
+  visible?: (e: AuditEvent) => boolean;
 }
 
 function matches(e: AuditEvent, q: AuditQuery): boolean {
   return (
+    (!q.visible || q.visible(e)) &&
     (!q.userId || e.actor.userId === q.userId) &&
     (!q.actorType || e.actor.type === q.actorType) &&
     (!q.channel || e.channel === q.channel) &&
@@ -293,24 +380,62 @@ export async function queryAudit(q: AuditQuery = {}): Promise<{ events: AuditEve
   return { events: out, nextBeforeSeq: to >= 1 && scanned >= SCAN_MAX ? to + 1 : undefined };
 }
 
-/** Verify the chain over [fromSeq, toSeq] (defaults: everything retained). */
-export async function verifyAuditChain(fromSeq = 0, toSeq?: number): Promise<ChainVerification & { durable: boolean }> {
+/**
+ * Verify the chain over [fromSeq, toSeq] (defaults: everything retained).
+ * 3.13.1 (security P10): page by page in constant memory, stopping at
+ * `budgetMs` with `resumeFrom` to continue; and the trail as a whole: a signed
+ * head that matches the newest event and was never rolled back, no events
+ * missing above the authorised retention floor, none missing at all.
+ */
+export async function verifyAuditChain(fromSeq = 0, toSeq?: number, opts: { budgetMs?: number } = {}): Promise<ChainVerification & { durable: boolean }> {
   const b = await backend();
   const head = await b.head();
+  const durable = b.durable;
+  const undelivered = undeliveredAuditEvents();
+  const base = { durable, ...(undelivered && { undelivered }) };
+  const full = fromSeq === 0 && toSeq === undefined;
+  const fail = (problem: NonNullable<ChainVerification["problem"]>, checked = 0) => ({ ok: false, checked, problem, ...base });
+  if (full && head.seq > 0) {
+    const hwm = await b.highWater();
+    if (head.signed && !head.valid) return fail("head_mismatch");
+    // Once a signed mark exists, an unsigned head is a replacement.
+    if (!head.signed && hwm !== null) return fail("head_unsigned");
+    if (hwm === -1) return fail("head_mismatch");
+    if ((hwm !== null && head.seq < hwm) || head.seq < (globalThis.__auditSeen ?? 0)) return fail("head_rolled_back");
+  }
   const end = Math.min(toSeq ?? head.seq, head.seq);
-  const events: AuditEvent[] = [];
+  const floor = full ? await b.floor() : null;
+  if (floor === -1) return fail("prefix_missing");
+  const deadline = opts.budgetMs ? Date.now() + opts.budgetMs : Infinity;
+  let prev: AuditEvent | undefined;
+  let first: AuditEvent | undefined;
+  let checked = 0;
   let from = fromSeq;
   while (from <= end) {
+    if (Date.now() > deadline) {
+      return { ok: true, checked, ...(first && { firstSeq: first.seq }), ...(prev && { lastSeq: prev.seq }), resumeFrom: from, ...base };
+    }
     const page = await b.range(from, end, SCAN_PAGE, false);
     if (page.length === 0) break;
-    events.push(...page);
+    for (const e of page) {
+      if (!first) {
+        first = e;
+        // Everything below the oldest retained event must have been trimmed with authority.
+        if (full && e.seq > (floor ?? 1)) return fail("prefix_missing");
+      }
+      if (prev && e.seq !== prev.seq + 1) return { ok: false, checked, brokenAt: { seq: e.seq, id: e.id, reason: "seq_gap" }, ...base };
+      if (prev && e.prevHash !== prev.hash) return { ok: false, checked, brokenAt: { seq: e.seq, id: e.id, reason: "link_mismatch" }, ...base };
+      if (computeHash(e.prevHash, e.seq, bodyOf(e)) !== e.hash) return { ok: false, checked, brokenAt: { seq: e.seq, id: e.id, reason: "hash_mismatch" }, ...base };
+      prev = e;
+      checked++;
+    }
     from = page[page.length - 1].seq + 1;
   }
-  const result = verifyEvents(events);
+  // A head above zero with nothing stored: the trail was deleted.
+  if (full && head.seq > 0 && checked === 0) return fail("events_missing");
   // The newest stored event must be the head, or something was cut off the end.
-  if (result.ok && toSeq === undefined && events.length > 0 && events[events.length - 1].hash !== head.hash) {
-    const last = events[events.length - 1];
-    return { ok: false, checked: events.length, brokenAt: { seq: last.seq, id: last.id, reason: "link_mismatch" }, durable: b.durable };
+  if (toSeq === undefined && prev && prev.hash !== head.hash) {
+    return { ok: false, checked, brokenAt: { seq: prev.seq, id: prev.id, reason: "link_mismatch" }, ...base };
   }
-  return { ...result, durable: b.durable };
+  return { ok: true, checked, ...(first && { firstSeq: first.seq }), ...(prev && { lastSeq: prev.seq }), ...base };
 }

@@ -26,6 +26,30 @@ const isPairs = (v: unknown): v is [string, unknown][] =>
   Array.isArray(v) && v.every((x) => Array.isArray(x) && x.length === 2 && typeof x[0] === "string");
 const isIdList = (v: unknown): v is { id: string }[] =>
   Array.isArray(v) && v.every((x) => isObj(x) && typeof x.id === "string");
+
+/** 3.11.4: the field an array of records is keyed by: `id`, else the first
+ *  `…Id` field (commId, taskId…) that every record has as a string, unique in
+ *  each list. Undefined when there is none. */
+export function recordKeyOf(...lists: unknown[][]): string | undefined {
+  const all = lists.flat();
+  if (!all.length || !all.every(isObj)) return undefined;
+  const first = all[0] as Record<string, unknown>;
+  const candidates = ["id", ...Object.keys(first).filter((k) => k !== "id" && /Id$/.test(k))];
+  return candidates.find((k) =>
+    all.every((x) => typeof (x as Record<string, unknown>)[k] === "string") &&
+    lists.every((l) => new Set(l.map((x) => (x as Record<string, unknown>)[k])).size === l.length));
+}
+
+/** 3.11.4: a record both sides added under one key, kept under a new key
+ *  (its own fields that held the key follow it), so neither is lost. */
+function rekeyed<T>(k: string, v: T, taken: Set<string>): [string, T] {
+  let n = 2;
+  while (taken.has(`${k}_${n}`)) n++;
+  const nk = `${k}_${n}`;
+  console.warn(`[shared-state] two instances added different records under "${k}"; keeping both (the other is now "${nk}")`);
+  if (!isObj(v)) return [nk, v];
+  return [nk, Object.fromEntries(Object.entries(v).map(([f, x]) => [f, x === k ? nk : x])) as T];
+}
 const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
 
 /** Merge keyed records: remote's order, then the keys only local added. */
@@ -36,8 +60,15 @@ function mergeKeyed<T>(base: [string, T][], local: [string, T][], remote: [strin
     const inB = b.has(k), inL = l.has(k), inR = r.has(k);
     if (inL && inR) {
       const lv = l.get(k)!, rv = r.get(k)!;
-      // Both have it: merged when both changed it (or both added it).
-      out.push([k, (inB ? merge3(b.get(k), lv, rv) : same(lv, rv) ? rv : merge3(undefined, lv, rv)) as T]);
+      // Both have it: merged when both changed it.
+      if (inB || same(lv, rv)) {
+        out.push([k, (inB ? merge3(b.get(k), lv, rv) : rv) as T]);
+      } else {
+        // 3.11.4: both added a different record under the same key: two
+        // records, not two versions of one. Keep both (they used to be mixed).
+        out.push([k, rv]);
+        out.push(rekeyed(k, lv, new Set([...r.keys(), ...l.keys()])));
+      }
     } else if (inL) {
       // Only local: added here, or deleted remotely (kept only if local changed it since).
       if (!inB || !same(l.get(k), b.get(k))) out.push([k, l.get(k)!]);
@@ -64,6 +95,22 @@ export function merge3(base: unknown, local: unknown, remote: unknown): unknown 
     const added = local.filter((x) => !b.has(x));
     const removed = new Set([...b].filter((x) => !l.has(x)));
     return [...new Set([...remote, ...added])].filter((x) => !removed.has(x));
+  }
+  // 3.11.4: records keyed by another field (crmCommunications by commId):
+  // merged record by record too, so entries two instances added both survive.
+  if (Array.isArray(local) && Array.isArray(remote) && (base === undefined || Array.isArray(base))) {
+    const b = (base as unknown[] | undefined) ?? [];
+    const field = recordKeyOf(b, local, remote);
+    if (field) {
+      const keyed = (xs: unknown[]) => xs.map((x) => [String((x as Record<string, unknown>)[field]), x] as [string, unknown]);
+      return mergeKeyed(keyed(b), keyed(local), keyed(remote)).map(([, v]) => v);
+    }
+    // No key to merge by: never a silent replace. Keep remote and add what
+    // only local added (a set union of the records).
+    console.warn("[shared-state] merging an array with no record key; keeping the records of both sides");
+    const seen = new Set(remote.map((x) => JSON.stringify(x)));
+    const baseSet = new Set(b.map((x) => JSON.stringify(x)));
+    return [...remote, ...local.filter((x) => { const j = JSON.stringify(x); return !seen.has(j) && !baseSet.has(j); })];
   }
   if (isObj(local) && isObj(remote) && (base === undefined || isObj(base))) {
     const b = (base ?? {}) as Record<string, unknown>;

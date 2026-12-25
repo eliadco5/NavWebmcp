@@ -284,7 +284,7 @@ describe('/api/agent-clients mints scoped tokens', () => {
   async function post(body: unknown) {
     const route = await import('@/app/api/agent-clients/route')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const res = await route.POST(new Request('http://localhost/api/agent-clients', { method: 'POST', body: JSON.stringify(body) }) as any)
+    const res = await route.POST(new Request('http://localhost/api/agent-clients', { headers: { 'Content-Type': 'application/json' }, method: 'POST', body: JSON.stringify(body) }) as any)
     return { status: res.status, body: await res.json() }
   }
 
@@ -314,7 +314,7 @@ describe('/api/agent-clients mints scoped tokens', () => {
     const { body } = await post({ label: 'Short', scope: { permissions: ['read'] }, expiresIn: 900 })
     const route = await import('@/app/api/agent-clients/route')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await route.DELETE(new Request('http://localhost/api/agent-clients', { method: 'DELETE', body: JSON.stringify({ clientId: body.clientId }) }) as any)
+    await route.DELETE(new Request('http://localhost/api/agent-clients', { headers: { 'Content-Type': 'application/json' }, method: 'DELETE', body: JSON.stringify({ clientId: body.clientId }) }) as any)
     const { authenticateAgentToken } = await import('@/lib/management/auth')
     expect(await authenticateAgentToken(body.agentToken)).toBeNull()
   })

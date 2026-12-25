@@ -100,16 +100,16 @@ describe("clearLoaded", () => {
 
 describe("GC (garbage collection)", () => {
   it("entries touched more than 24h ago are removed on next addLoaded call", async () => {
-    const { addLoaded, getLoaded } = await import("@navwebmcp/server");
+    const { addLoaded, getLoaded, tokenKey } = await import("@navwebmcp/server");
 
-    // Create an entry for 'old-token'
+    // Create an entry for 'old-token' (3.11.4: stored under the token's hash)
     addLoaded("old-token", ["staleOp"]);
 
     // Backdate its touchedAt to 25 hours ago
     const storeRef = (globalThis as Record<string, unknown>).__loadedToolsStore as {
       entries: Map<string, { names: Set<string>; touchedAt: number }>;
     };
-    const entry = storeRef.entries.get("old-token");
+    const entry = storeRef.entries.get(tokenKey("old-token"));
     expect(entry).toBeDefined();
     entry!.touchedAt = Date.now() - 25 * 60 * 60 * 1000;
 
@@ -117,7 +117,7 @@ describe("GC (garbage collection)", () => {
     addLoaded("new-token", ["freshOp"]);
 
     // The stale entry should now be gone
-    expect(storeRef.entries.has("old-token")).toBe(false);
+    expect(storeRef.entries.has(tokenKey("old-token"))).toBe(false);
     expect(getLoaded("old-token").size).toBe(0);
   });
 

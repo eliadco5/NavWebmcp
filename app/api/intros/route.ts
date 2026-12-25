@@ -1,4 +1,5 @@
 import { readJsonOrEmpty } from "@/lib/http-limits";
+import { cookieWriteRefusal } from "@/lib/http-origin";
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
@@ -30,6 +31,8 @@ export async function GET() {
 const Body = z.object({ key: z.string().refine(isKnownIntroKey, "Unknown intro key.") });
 
 export async function POST(req: NextRequest) {
+  const refused = cookieWriteRefusal(req);
+  if (refused) return refused;
   const user = await currentUser();
   if (!user) return unauthenticated();
   const parsed = Body.safeParse((await readJsonOrEmpty(req)) as unknown);
@@ -43,7 +46,9 @@ export async function POST(req: NextRequest) {
   return Response.json({ success: true });
 }
 
-export async function DELETE() {
+export async function DELETE(req: Request) {
+  const refused = cookieWriteRefusal(req);
+  if (refused) return refused;
   const user = await currentUser();
   if (!user) return unauthenticated();
   await resetSeen(user.id);

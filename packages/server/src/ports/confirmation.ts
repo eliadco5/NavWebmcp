@@ -42,13 +42,15 @@ export interface ConfirmationBinding {
   argsHash: string;
 }
 
-export type TokenCheck = "ok" | "invalid" | "mismatch" | "expired" | "used";
+/** "unavailable" (3.12.2): the shared one-use store didn't confirm a first use; nothing may run. */
+export type TokenCheck = "ok" | "invalid" | "mismatch" | "expired" | "used" | "unavailable";
 
 export interface ConfirmationPort {
   /** HMAC-SHA256 of `payload`, base64url. */
   sign(payload: string): Promise<string>;
-  /** True the first time a nonce is seen within `ttlMs`; false after. */
-  consumeOnce(nonce: string, ttlMs: number): Promise<boolean>;
+  /** True the first time a nonce is seen within `ttlMs`; false after.
+   *  "unavailable" (3.12.2): a shared store that should have answered didn't. */
+  consumeOnce(nonce: string, ttlMs: number): Promise<boolean | "unavailable">;
 }
 
 declare global {
@@ -199,5 +201,6 @@ export async function redeemConfirmationToken(token: string, b: ConfirmationBind
   const check = await checkConfirmationToken(token, b);
   if (check !== "ok") return check;
   const body = decode(token)!.body;
-  return (await confirmationPort().consumeOnce(body.n, Math.max(1, body.exp - Date.now()))) ? "ok" : "used";
+  const first = await confirmationPort().consumeOnce(body.n, Math.max(1, body.exp - Date.now()));
+  return first === "unavailable" ? "unavailable" : first ? "ok" : "used";
 }

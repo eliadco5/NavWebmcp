@@ -1,3 +1,4 @@
+import { REDACTED, SECRET_ATTR, scrubSecretText, scrubSecretValue } from "./secrets.js";
 import type { ElementInfo, Provenance } from "./types.js";
 import { valueAtPath } from "./annotate.js";
 import { findLastCall, lastDataFor, clip } from "./capture.js";
@@ -103,10 +104,10 @@ export function resolveProvenance(el: Element): Provenance | undefined {
     op,
     ...(field ? { field } : {}),
     ...(entity ? { entity } : {}),
-    ...(last?.op ? { params: last.op.params } : {}),
-    ...(apiValueFound ? { apiValue } : {}),
+    ...(last?.op ? { params: scrubSecretValue(last.op.params) } : {}),
+    ...(apiValueFound ? { apiValue: scrubSecretValue(apiValue) } : {}),
     apiValueFound,
-    uiText: clip(visibleText(host), 1_900),
+    uiText: clip(host.closest(`[${SECRET_ATTR}]`) ? REDACTED : maskedText(host), 1_900),
   };
 }
 
@@ -118,22 +119,24 @@ export function describeElement(el: Element): ElementInfo {
     const v = cs.getPropertyValue(p);
     if (v) styles[p] = v.slice(0, 400);
   }
+  // 3.13.0 (security P9): an element that shows a credential (or sits inside
+  // one) gives nothing away; a picked parent has them masked in its HTML.
+  const secret = el.closest(`[${SECRET_ATTR}]`) !== null;
   const isPassword = el instanceof HTMLInputElement && el.type === "password";
   const value = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement
-    ? (isPassword ? "[redacted]" : el.value) : undefined;
+    ? (isPassword || secret ? REDACTED : scrubSecretText(el.value)) : undefined;
   const componentStack = reactComponentStack(el);
   const component = el.closest("[data-bug-component]")?.getAttribute("data-bug-component") ?? componentStack[0];
   const provenance = resolveProvenance(el);
 
-  let outerHTML = el.outerHTML;
-  if (isPassword) outerHTML = outerHTML.replace(/value="[^"]*"/, 'value="[redacted]"');
+  const outerHTML = secret ? `<${el.tagName.toLowerCase()} ${SECRET_ATTR}>${REDACTED}</${el.tagName.toLowerCase()}>` : maskedHTML(el);
 
   return {
     selector: clip(selectorFor(el), 1_900),
     tag: el.tagName.toLowerCase(),
     ...(el.id ? { id: el.id.slice(0, 200) } : {}),
     classes: Array.from(el.classList).slice(0, 50).map((c) => c.slice(0, 200)),
-    text: clip(visibleText(el), 1_900),
+    text: clip(secret ? REDACTED : maskedText(el), 1_900),
     outerHTML: clip(outerHTML, 3_900),
     rect: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) },
     styles,
@@ -148,6 +151,24 @@ export function describeElement(el: Element): ElementInfo {
     ...(component ? { component: component.slice(0, 200) } : {}),
     ...(provenance ? { provenance } : {}),
   };
+}
+
+/** `el`'s HTML with every secret descendant emptied, password values and
+ *  credential-shaped text removed. */
+function maskedHTML(el: Element): string {
+  const copy = el.cloneNode(true) as Element;
+  for (const s of Array.from(copy.querySelectorAll(`[${SECRET_ATTR}]`))) s.textContent = REDACTED;
+  const inputs = [copy, ...Array.from(copy.querySelectorAll("input"))].filter((n): n is HTMLInputElement => n instanceof HTMLInputElement);
+  for (const i of inputs) if (i.type === "password" || i.hasAttribute("value")) i.setAttribute("value", i.type === "password" ? REDACTED : scrubSecretText(i.getAttribute("value") ?? ""));
+  return scrubSecretText(copy.outerHTML);
+}
+
+/** `el`'s visible text with secret descendants left out and credential-shaped text removed. */
+function maskedText(el: Element): string {
+  if (!el.querySelector(`[${SECRET_ATTR}]`)) return scrubSecretText(visibleText(el));
+  const copy = el.cloneNode(true) as Element;
+  for (const s of Array.from(copy.querySelectorAll(`[${SECRET_ATTR}]`))) s.textContent = REDACTED;
+  return scrubSecretText((copy.textContent ?? "").replace(/\s+/g, " ").trim());
 }
 
 /** One-line hover label, DevTools style. */

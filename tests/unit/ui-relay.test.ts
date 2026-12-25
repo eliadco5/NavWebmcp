@@ -175,7 +175,7 @@ describe("relay routes", () => {
     jar.set(SESSION_COOKIE, createSession(getUserById("u_bob")!));
   });
 
-  const post = (body: unknown) => new Request("http://localhost/x", { method: "POST", body: JSON.stringify(body) });
+  const post = (body: unknown) => new Request("http://localhost/x", { headers: { 'Content-Type': 'application/json' }, method: "POST", body: JSON.stringify(body) });
 
   it("snapshot → relay → result, scoped to the session's user", async () => {
     const snapshotRoute = await import("@/app/api/ui/snapshot/route");

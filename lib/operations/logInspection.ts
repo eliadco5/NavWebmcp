@@ -1,4 +1,5 @@
 import { stamp } from "@/lib/provenance";
+import { LIMITS, atCapacity, newId } from "./limits";
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
 import { ok, fail } from "@navwebmcp/server";
@@ -26,7 +27,10 @@ export const logInspection = defineOperation({
     if (!tableId.trim()) {
       return fail("INVALID_INPUT", "tableId must not be empty.");
     }
-    const id = `insp_${String(inspections.length + 1).padStart(3, "0")}`;
+    // 3.11.4: bounded, and an id unique across instances.
+    const full = atCapacity(inspections.length, LIMITS.inspections, "inspections");
+    if (full) return full;
+    const id = newId("insp");
     const timestamp = new Date().toISOString();
     const record: InspectionRecord = {
       id,

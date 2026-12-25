@@ -25,6 +25,9 @@ import { uiRelay, type UiRelayPort } from "../ports/ui-relay.js";
 // an in-page agent acts on the live registry with no round trip.
 
 import { roles } from "../roles.js";
+import { accessOf, canAccess } from "../scope.js";
+import { getOpByName } from "../registry.js";
+import type { OperationContext } from "../types.js";
 
 const noPage = () =>
   fail(UI_ERROR.NO_PAGE, "The user has no open app tab to operate. Ask them to open the app, then retry.");
@@ -38,17 +41,38 @@ function port(): UiRelayPort | Result<never> {
 }
 const isFailure = (x: UiRelayPort | Result<never>): x is Result<never> => "success" in x;
 
-async function relay<T>(userId: string, tabId: string | undefined, cmd: UiCommand): Promise<Result<T>> {
+/** 3.12.0 (security P5): a component shows the data of its `operation`; a
+ *  caller (a scoped token, say) that may not call it can't use the component. */
+function blocked(c: { operation?: string }, ctx: OperationContext): boolean {
+  if (!c.operation) return false;
+  const op = getOpByName().get(c.operation);
+  return op !== undefined && !canAccess(accessOf(ctx), op);
+}
+const outOfScope = (id: string) =>
+  fail("FORBIDDEN", `Component '${id}' shows data this token may not read.`, { details: [{ path: "scope", message: "outside the token's scope" }] });
+
+async function relay<T>(userId: string, tabId: string | undefined, cmd: UiCommand, ctx?: OperationContext, shape?: z.ZodRawShape): Promise<Result<T>> {
   const r = port();
   if (isFailure(r)) return r;
   const page = await r.pickPage(userId, tabId);
   if (!page) return noPage();
+  const target = page.components.find((c) => c.id === cmd.componentId);
+  if (ctx && target && blocked(target, ctx)) return outOfScope(target.id);
   await r.enqueueCommand(userId, page.tabId, cmd);
   const result = await r.awaitResult(userId, cmd.cmdId);
   if (!result) {
     return fail(UI_ERROR.TIMEOUT, "The user's tab did not respond in time (it may be closed or asleep). Nothing is known to have changed; check with ui_get_state.");
   }
-  return result as Result<T>;
+  // 3.13.0 (security P9): the page's answer is only what the operation
+  // declares (unknown keys dropped), for the component that was asked;
+  // anything else is refused, so a page can't put words in the record.
+  const answered = result as Result<T>;
+  if (!shape || !answered.success) return answered;
+  const parsed = z.object(shape).safeParse(answered.data);
+  if (!parsed.success || (parsed.data as { componentId?: unknown }).componentId !== cmd.componentId) {
+    return fail(UI_ERROR.INVALID_PATCH, "The page's answer didn't match what this operation returns; nothing is known to have changed. Check with ui_get_state.");
+  }
+  return { success: true, data: parsed.data as T };
 }
 
 const newCmdId = () => `cmd_${crypto.randomUUID()}`;
@@ -86,7 +110,7 @@ export const uiListOperation = () => defineOperation({
       tabId: page.tabId,
       activeTab: page.activeTab,
       openTabs,
-      components: page.components.filter((c) => !kind || c.kind === kind),
+      components: page.components.filter((c) => (!kind || c.kind === kind) && !blocked(c, ctx)),
     });
   },
 });
@@ -123,6 +147,7 @@ export const uiGetStateOperation = () => defineOperation({
       const ids = page.components.map((x) => x.id).join(", ") || "none";
       return fail(UI_ERROR.NOT_FOUND, `No mounted component '${componentId}'. Mounted: ${ids}. It may be on another tab: switch tabs via app.nav first.`);
     }
+    if (blocked(c, ctx)) return outOfScope(c.id);
     return ok({ componentId: c.id, kind: c.kind, state: c.state, version: c.version, ...(c.view && { view: c.view }) });
   },
 });
@@ -152,7 +177,7 @@ export const uiSetStateOperation = () => defineOperation({
     return relay<UiSetStateResult>(ctx.userId, tabId, {
       cmdId: newCmdId(), type: "set_state", componentId, patch,
       ...(expectedVersion !== undefined && { expectedVersion }),
-    });
+    }, ctx, UiSetStateResultSchema);
   },
 });
 
@@ -178,7 +203,7 @@ export const uiActionOperation = () => defineOperation({
   async handler({ componentId, action, args, tabId }, ctx) {
     return relay<UiActionResult>(ctx.userId, tabId, {
       cmdId: newCmdId(), type: "action", componentId, action, ...(args && { args }),
-    });
+    }, ctx, UiActionResultSchema);
   },
 });
 

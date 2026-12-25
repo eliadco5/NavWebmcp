@@ -46,6 +46,7 @@ export const UiComponentContractSchema = z.object({
   version: z.number().int().describe("Bumped on every state change, by the user or an agent"),
   actions: z.array(UiActionInfoSchema),
   view: UiViewSchema.optional(),
+  operation: z.string().optional().describe("3.12.0: the operation whose data it shows; a caller that may not call it can't use the component"),
 });
 export type UiComponentContract = z.infer<typeof UiComponentContractSchema>;
 

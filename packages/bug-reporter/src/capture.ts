@@ -1,4 +1,5 @@
 import type { ConsoleEntry, NetworkEntry } from "./types.js";
+import { scrubSecretText, scrubSecretValue } from "./secrets.js";
 
 // Browser-side ring buffers that run from page load, so that when a user hits
 // "Report a bug" the last few minutes of console output and network traffic
@@ -16,8 +17,6 @@ export const MAX_BODY_CHARS = 20_000;
 export const DEFAULT_IGNORED_URLS: readonly RegExp[] = [/\/api\/bug-report/, /\/__nextjs/, /\/_next\/static\/webpack\//];
 /** NavWebMcp's call endpoint: POST { name, params } → { success, data | error }. */
 export const DEFAULT_OPERATION_URL = /\/api\/call(\?|$)/;
-/** Response keys whose values are secrets the bundle must never carry. */
-const SECRET_KEYS = new Set(["agentToken", "token", "access_token", "refresh_token", "password"]);
 
 interface CaptureState {
   console: ConsoleEntry[];
@@ -27,6 +26,9 @@ interface CaptureState {
   lastData: Map<string, unknown>;
   /** Total network entries ever pushed — a cursor that survives ring-buffer trimming. */
   networkTotal: number;
+  /** Bumped by resetCapture: a request that started in an earlier generation
+   *  (before a sign-out) must not record its response into the next one. */
+  generation: number;
   installed: boolean;
   ignore: readonly RegExp[];
   operationUrl: RegExp | null;
@@ -34,7 +36,7 @@ interface CaptureState {
 
 function state(): CaptureState {
   const g = globalThis as unknown as { __bugCapture?: CaptureState };
-  return (g.__bugCapture ??= { console: [], network: [], lastData: new Map(), networkTotal: 0, installed: false, ignore: DEFAULT_IGNORED_URLS, operationUrl: DEFAULT_OPERATION_URL });
+  return (g.__bugCapture ??= { console: [], network: [], lastData: new Map(), networkTotal: 0, generation: 0, installed: false, ignore: DEFAULT_IGNORED_URLS, operationUrl: DEFAULT_OPERATION_URL });
 }
 
 function push<T>(arr: T[], item: T, max: number) {
@@ -74,30 +76,22 @@ export function safeStringify(value: unknown): string {
   }
 }
 
-/** Replaces secret-looking keys anywhere in a JSON string. Non-JSON is returned as-is. */
+/** Replaces secret keys and credential-shaped text anywhere in a JSON string
+ *  (3.13.0: the text too). Non-JSON has its credential-shaped text scrubbed. */
 export function redactJson(text: string): string {
   try {
-    const parsed = JSON.parse(text);
-    const walk = (v: unknown): unknown => {
-      if (Array.isArray(v)) return v.map(walk);
-      if (v && typeof v === "object") {
-        return Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).map(([k, val]) => [k, SECRET_KEYS.has(k) ? "[redacted]" : walk(val)]),
-        );
-      }
-      return v;
-    };
-    return JSON.stringify(walk(parsed));
+    return JSON.stringify(scrubSecretValue(JSON.parse(text)));
   } catch {
-    return text;
+    return scrubSecretText(text);
   }
 }
+
 
 export function recordConsole(level: ConsoleEntry["level"], args: unknown[], stack?: string) {
   push(state().console, {
     level,
     ts: new Date().toISOString(),
-    message: clip(args.map(safeStringify).join(" "), MAX_ARG_CHARS),
+    message: clip(scrubSecretText(args.map(safeStringify).join(" ")), MAX_ARG_CHARS),
     ...(stack ? { stack: clip(stack, MAX_ARG_CHARS) } : {}),
   }, MAX_CONSOLE);
 }
@@ -123,7 +117,8 @@ function parseOp(url: string, method: string, reqBody: string | undefined, resBo
         errorCode = r.error?.code;
       } catch { /* truncated/non-JSON body */ }
     }
-    return { name, params: params ?? {}, success, ...(errorCode ? { errorCode } : {}) };
+    // 3.13.0: the raw request's params go through the same secret filter.
+    return { name, params: scrubSecretValue(params ?? {}), success, ...(errorCode ? { errorCode } : {}) };
   } catch {
     return undefined;
   }
@@ -173,10 +168,12 @@ export function installCapture(opts: CaptureOptions = {}): void {
     const reqBody = typeof init?.body === "string" ? clip(redactJson(init.body), MAX_BODY_CHARS) : undefined;
     const started = performance.now();
     const ts = new Date().toISOString();
+    const generation = s.generation;
     try {
       const res = await originalFetch(input, init);
       // Read a clone so the caller still gets an unconsumed body.
       res.clone().text().then((text) => {
+        if (s.generation !== generation) return;
         const op = parseOp(url, method, init?.body as string | undefined, text);
         if (op?.success) {
           try { s.lastData.set(op.name, (JSON.parse(text) as { data?: unknown }).data); } catch { /* non-JSON */ }
@@ -190,6 +187,7 @@ export function installCapture(opts: CaptureOptions = {}): void {
       }).catch(() => {});
       return res;
     } catch (err) {
+      if (s.generation !== generation) throw err;
       pushNetwork({
         method, url, status: null, durationMs: Math.round(performance.now() - started), ts,
         ...(reqBody !== undefined ? { requestBody: reqBody } : {}),
@@ -240,11 +238,13 @@ export function noteResponse(opName: string, data: unknown): void {
   state().lastData.set(opName, data);
 }
 
-/** Tests only. */
+/** Forget the captured console, network and last responses (3.13.0: also
+ *  on sign-out and role changes; see resetDiagnostics). */
 export function resetCapture(): void {
   const s = state();
   s.console.length = 0;
   s.network.length = 0;
   s.networkTotal = 0;
   s.lastData.clear();
+  s.generation++;
 }

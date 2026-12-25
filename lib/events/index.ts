@@ -12,7 +12,7 @@ import { drainForTypes } from "./webhooks/deliver";
 import { inBackground } from "./webhooks/background";
 import { wakeStreams } from "./wake";
 import {
-  eventsMaxPerType, eventsRetentionMs, installEvents, memoryEventLog,
+  comparePos, eventsMaxPerType, eventsRetentionMs, installEvents, memoryEventLog,
   type EventLog, type LogEntry, type StoredEvent,
 } from "@navwebmcp/server";
 
@@ -61,6 +61,7 @@ export const serverEventLog: EventLog = {
     inBackground(() => drainForTypes([event.name]));
   },
   head: (name) => readers.head(name),
+  trimmedUpTo: (name) => readers.trimmedUpTo!(name),
   read: (name, after, fromMs, count) => readers.read(name, after, fromMs, count),
 };
 
@@ -73,10 +74,18 @@ async function appendToLog(event: StoredEvent): Promise<void> {
         await timed(
           r.multi()
             .xAdd(key, "*", { e: JSON.stringify(event) }, { TRIM: { strategy: "MINID", strategyModifier: "~", threshold: Date.now() - eventsRetentionMs() } })
-            .xTrim(key, "MAXLEN", eventsMaxPerType(), { strategyModifier: "~" })
             .pExpire(key, eventsRetentionMs())
             .exec()
         );
+        // 3.11.4: the count limit, trimmed exactly, remembering the newest
+        // position it removed, so a cursor before it is told it may have missed
+        // events (a count trim used to go unreported).
+        // One atomic script: the count trim and the watermark, which only moves
+        // forward, so a slow writer can't set it back past a newer trim.
+        await timed(r.eval(TRIM_SCRIPT, {
+          keys: [key, trimmedKey(event.name)],
+          arguments: [String(eventsMaxPerType()), String(eventsRetentionMs())],
+        }));
         return;
       } catch (err) {
         warn("append", err);
@@ -86,7 +95,40 @@ async function appendToLog(event: StoredEvent): Promise<void> {
   }
 }
 
-const readers: Pick<EventLog, "head" | "read"> = {
+const trimmedKey = (name: string) => `${streamKey(name)}:trimmed`;
+
+// KEYS: stream, trimmed marker. ARGV: max entries, marker TTL (ms).
+const TRIM_SCRIPT = `
+local over = redis.call('XLEN', KEYS[1]) - tonumber(ARGV[1])
+if over <= 0 then return 0 end
+local dropped = redis.call('XRANGE', KEYS[1], '-', '+', 'COUNT', over)
+local last = dropped[#dropped][1]
+local ms, seq = string.match(last, '^(%d+)-(%d+)$')
+redis.call('XTRIM', KEYS[1], 'MINID', ms .. '-' .. string.format('%d', tonumber(seq) + 1))
+local cur = redis.call('GET', KEYS[2])
+local advance = true
+if cur then
+  local cms, cseq = string.match(cur, '^(%d+)-(%d+)$')
+  if cms and (tonumber(cms) > tonumber(ms) or (tonumber(cms) == tonumber(ms) and tonumber(cseq) >= tonumber(seq))) then advance = false end
+end
+if advance then redis.call('SET', KEYS[2], last, 'PX', ARGV[2]) end
+return over
+`;
+
+const readers: Pick<EventLog, "head" | "read" | "trimmedUpTo"> = {
+  async trimmedUpTo(name) {
+    const r = await getRedis().catch(() => null);
+    if (r) {
+      try {
+        const v = await timed(r.get(trimmedKey(name)));
+        const mem = await memoryEventLog.trimmedUpTo!(name);
+        return v && comparePos(v, mem) > 0 ? v : mem;
+      } catch (err) {
+        warn("trimmed", err);
+      }
+    }
+    return memoryEventLog.trimmedUpTo!(name);
+  },
   async head(name) {
     const r = await getRedis().catch(() => null);
     if (r) {

@@ -11,7 +11,7 @@ import { z } from "zod";
 import { eventLog, eventsRetentionMs, issueDetails } from "@navwebmcp/server";
 import { checkUrl, GuardedFetchError } from "@/lib/net/guarded-fetch";
 import { argsHash, checkSubscription, EventsError, EVENTS_ERRORS, openCursor, type Viewer } from "../poll";
-import { prepare, release, remove, StaleOperationError, SubscriptionLimitError, subscriptionId, upsert, getSubscription, type SubscriberInfo } from "./store";
+import { prepare, remove, StaleOperationError, SubscriptionLimitError, subscriptionId, upsert, getSubscription, type SubscriberInfo } from "./store";
 import { secretBytes } from "./sign";
 import { verifyEndpoint } from "./verify";
 import { WEBHOOK_CURSOR_CLIENT, drainSubscription, watermarkCursor } from "./deliver";
@@ -101,23 +101,25 @@ export async function subscribe(raw: unknown, viewer: Viewer, subscriber: Omit<S
     if (err instanceof SubscriptionLimitError) throw new EventsError(EVENTS_ERRORS.ResourceExhausted, err.message, { limit: "subscriptions", max: err.max });
     throw err;
   }
+  const verified = await verifyEndpoint({ ...key, secret: secret! });
+  if (!verified.verified) {
+    throw new EventsError(EVENTS_ERRORS.CallbackEndpointError, "The callback endpoint failed verification.", { reason: verified.reason });
+  }
+  const start = await startOf(params.name, args, viewer, params.cursor, params.maxAgeMs, now);
+  // 3.12.3 (security P8): the grant never outlives the token that asked for it;
+  // refreshing with a newer token extends it.
+  const refreshBefore = Math.min(now + grantTtl(params.ttlMs), viewer.tokenExp ?? Infinity);
   let out;
-  let start;
   try {
-    const verified = await verifyEndpoint({ ...key, secret: secret! });
-    if (!verified.verified) {
-      throw new EventsError(EVENTS_ERRORS.CallbackEndpointError, "The callback endpoint failed verification.", { reason: verified.reason });
-    }
-    start = await startOf(params.name, args, viewer, params.cursor, params.maxAgeMs, now);
-    const refreshBefore = now + grantTtl(params.ttlMs);
     out = await upsert({
       ...key,
-      subscriber: { userId: viewer.userId, role: viewer.role, clientId: viewer.clientId, ...(viewer.scope && { scope: viewer.scope }), ...subscriber },
+      subscriber: {
+        userId: viewer.userId, role: viewer.role, clientId: viewer.clientId, ...(viewer.scope && { scope: viewer.scope }),
+        ...(viewer.tokenExp !== undefined && { tokenExp: viewer.tokenExp }), ...subscriber,
+      },
       secret: secret!, refreshBefore, start,
     }, op);
   } catch (err) {
-    // The attempt is over: give back its slot in the limit (only this attempt's reservation).
-    await release(key, op).catch(() => undefined);
     if (err instanceof StaleOperationError) throw new EventsError(EVENTS_ERRORS.InvalidParams, "Another subscribe for this subscription superseded this one; retry.", { reason: "superseded" });
     throw err;
   }
