@@ -57,3 +57,13 @@ export function accessFromGroups(
   for (const d of denies) grants.delete(d);
   return { role, grants: [...grants].sort(), denies: [...denies].sort() };
 }
+
+/** 3.11.2: the narrower of two accesses: the lower role, only grants both
+ *  give, every deny of either. For an identity whose IdP asserted fewer groups
+ *  than the account it is linked to has (an ID-JAG): never more than either. */
+export function narrowerAccess(a: ResolvedAccess, b: ResolvedAccess): ResolvedAccess {
+  const role = RANK[a.role] <= RANK[b.role] ? a.role : b.role;
+  const denies = [...new Set([...a.denies, ...b.denies])].sort();
+  const grants = a.grants.filter((g) => b.grants.includes(g) && !denies.includes(g)).sort();
+  return { role, grants, denies };
+}

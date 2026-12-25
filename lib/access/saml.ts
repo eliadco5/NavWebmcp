@@ -6,16 +6,39 @@
 // - The IdP's POST is cross-site, so it carries no Lax cookie: the round trip's
 //   state rides in RelayState, signed by us and expiring.
 // - Each assertion is accepted once (its ID is recorded in shared state with
-//   SET NX), so a captured POST can't be replayed, on any instance.
+//   SET NX, 3.11.2: for as long as the assertion itself could be accepted), so
+//   a captured POST can't be replayed, on any instance.
+// - 3.11.2: the round trip is bound to the browser that started it: /start sets
+//   a random nonce in a cookie (SameSite=None, so the IdP's cross-site POST
+//   carries it) and its hash in the RelayState; the ACS requires both to match.
 // - InResponseTo isn't checked against a stored request (that needs a store
 //   shared by every instance); the signed RelayState and the one-use assertion
 //   cover what it would.
+import crypto from "node:crypto";
 import { SAML, ValidateInResponseTo, type Profile } from "@node-saml/node-saml";
 import { DOMParser } from "@xmldom/xmldom";
 import { markOnce } from "@/lib/one-use";
 import { samlSettings, type SamlSettings } from "./config";
 import { normaliseGroups } from "./policy";
 import type { SignedInIdentity } from "./signin";
+
+/** 3.11.2: the cookie that binds a SAML sign-in to the browser that started it. */
+export const SAML_BROWSER_COOKIE = "nwm_saml";
+
+const sha256 = (s: string) => crypto.createHash("sha256").update(s).digest("base64url");
+
+/** A random nonce for the browser's cookie, and its hash for the RelayState. */
+export function newBrowserNonce(): { nonce: string; hash: string } {
+  const nonce = crypto.randomBytes(24).toString("base64url");
+  return { nonce, hash: sha256(nonce) };
+}
+
+/** True when the posting browser holds the nonce the RelayState was minted for. */
+export function sameBrowser(nonce: string | undefined, hash: string | undefined): boolean {
+  if (!nonce || !hash) return false;
+  const a = Buffer.from(sha256(nonce)), b = Buffer.from(hash);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 function settingsOrThrow(): SamlSettings {
   const s = samlSettings();
@@ -41,13 +64,47 @@ export function samlClient(origin: string): SAML {
     identifierFormat: null,
     disableRequestedAuthnContext: true,
     validateInResponseTo: ValidateInResponseTo.never,
-    acceptedClockSkewMs: 5000,
+    acceptedClockSkewMs: CLOCK_SKEW_MS,
   });
 }
 
-/** True the first time an assertion id is seen (for 10 minutes), on any instance. */
-export function firstUse(id: string, ttlMs = 10 * 60 * 1000, now = Date.now()): Promise<boolean> {
+const CLOCK_SKEW_MS = 5000;
+/** The least time an assertion id is remembered. */
+const MIN_RECORD_MS = 10 * 60 * 1000;
+/** 3.11.2: an assertion acceptable for longer than this is refused outright. */
+const MAX_ASSERTION_LIFETIME_MS = 24 * 60 * 60 * 1000;
+
+/** True the first time an assertion id is seen (for `ttlMs`), on any instance. */
+export function firstUse(id: string, ttlMs = MIN_RECORD_MS, now = Date.now()): Promise<boolean> {
   return markOnce("saml", id, ttlMs, now);
+}
+
+/** The last moment the assertion could still be accepted: the later of its
+ *  Conditions and bearer SubjectConfirmationData NotOnOrAfter (ms), or null
+ *  when it names neither. Read from the signed assertion itself. */
+export function assertionNotOnOrAfter(profile: Profile): number | null {
+  const xml = profile.getAssertionXml?.();
+  if (!xml) return null;
+  const doc = new DOMParser().parseFromString(xml, "text/xml");
+  let latest: number | null = null;
+  for (const tag of ["Conditions", "SubjectConfirmationData"]) {
+    const nodes = doc.getElementsByTagNameNS(SAML_NS, tag);
+    for (let i = 0; i < nodes.length; i++) {
+      const t = Date.parse(nodes.item(i)!.getAttribute("NotOnOrAfter") ?? "");
+      if (Number.isFinite(t)) latest = latest === null ? t : Math.max(latest, t);
+    }
+  }
+  return latest;
+}
+
+/** How long to remember an assertion id: at least as long as it could still be
+ *  accepted (3.11.2; it was a fixed 10 minutes, so a longer-lived assertion
+ *  could be replayed once the record lapsed). Null: it lives too long to accept. */
+export function recordLifetimeMs(profile: Profile, now = Date.now()): number | null {
+  const until = assertionNotOnOrAfter(profile);
+  const left = until === null ? 0 : until - now + CLOCK_SKEW_MS;
+  if (left > MAX_ASSERTION_LIFETIME_MS) return null;
+  return Math.max(MIN_RECORD_MS, left);
 }
 
 function attr(profile: Profile, name: string): unknown {
@@ -97,10 +154,12 @@ export function identityFromProfile(profile: Profile): SignedInIdentity {
   };
 }
 
-export async function finishSaml(origin: string, samlResponse: string): Promise<SignedInIdentity> {
+export async function finishSaml(origin: string, samlResponse: string, now = Date.now()): Promise<SignedInIdentity> {
   const { profile } = await samlClient(origin).validatePostResponseAsync({ SAMLResponse: samlResponse });
   if (!profile?.nameID) throw new Error("The SAML response names nobody.");
   const id = String((profile as Record<string, unknown>).ID ?? profile.sessionIndex ?? `${profile.nameID}@${(profile as Record<string, unknown>).issueInstant ?? ""}`);
-  if (!(await firstUse(id))) throw new Error("This SAML assertion was already used.");
+  const ttlMs = recordLifetimeMs(profile, now);
+  if (ttlMs === null) throw new Error("This SAML assertion is valid for longer than 24 hours; shorten its lifetime at the IdP.");
+  if (!(await firstUse(id, ttlMs, now))) throw new Error("This SAML assertion was already used.");
   return identityFromProfile(profile);
 }

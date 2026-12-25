@@ -82,7 +82,8 @@ const env = {
   SAML_ENTRY_POINT: `${REALM}/protocol/saml`,
   SAML_IDP_CERT: samlCert,
   SAML_IDP_ISSUER: REALM,
-  EMA_TRUSTED_ISSUERS: JSON.stringify([{ issuer: XCHG, jwks_uri: `${XCHG}/jwks`, algorithms: ["ES256"] }]),
+  // 3.11.2: linking by email needs the operator's permission for the domain.
+  EMA_TRUSTED_ISSUERS: JSON.stringify([{ issuer: XCHG, jwks_uri: `${XCHG}/jwks`, algorithms: ["ES256"], link_email_domains: ["hotel.test"] }]),
 };
 
 // The ID-JAG issuer: RFC 8693 token exchange of a Keycloak ID token for an ID-JAG.
@@ -100,7 +101,7 @@ const exchange = http.createServer(async (rq, rs) => {
   try {
     const { payload: id } = await jose.jwtVerify(f.get("subject_token") ?? "", kcKeys, { issuer: REALM, audience: "mcp-agent" });
     const now = Math.floor(Date.now() / 1000);
-    const jag = await new jose.SignJWT({ sub: id.sub, email: id.email, groups: id.groups, client_id: f.get("client_id_at_as"), ...(f.get("resource") && { resource: f.get("resource") }), ...(f.get("scope") && { scope: f.get("scope") }), jti: crypto.randomUUID() })
+    const jag = await new jose.SignJWT({ sub: id.sub, email: id.email, email_verified: id.email_verified, groups: id.groups, client_id: f.get("client_id_at_as"), ...(f.get("resource") && { resource: f.get("resource") }), ...(f.get("scope") && { scope: f.get("scope") }), jti: crypto.randomUUID() })
       .setProtectedHeader({ alg: "ES256", kid: "x1", typ: "oauth-id-jag+jwt" })
       .setIssuer(XCHG).setAudience(f.get("audience")).setIssuedAt(now).setExpirationTime(now + 300).sign(xKeys.privateKey);
     send(200, { access_token: jag, issued_token_type: "urn:ietf:params:oauth:token-type:id-jag", token_type: "N_A", expires_in: 300 });
@@ -136,7 +137,7 @@ try {
       return { status: r.status, body: await r.json().catch(() => null) };
     });
     const call = (name, params = {}) => page.evaluate(async ([n, p]) => (await fetch("/api/call", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: n, params: p }),
+      method: "POST", headers: { "Content-Type": "application/json", "x-navwebmcp-channel": "ui" }, body: JSON.stringify({ name: n, params: p }),
     })).json(), [name, params]);
     return { context, page, me, url: page.url(), call };
   }

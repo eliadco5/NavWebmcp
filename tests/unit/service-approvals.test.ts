@@ -54,14 +54,14 @@ async function signIn(userId: string) {
 async function mint(body: Record<string, unknown>) {
   await signIn('u_bob')
   const route = await import('@/app/api/admin/service-tokens/route')
-  const res = await route.POST(new Request('http://localhost/api/admin/service-tokens', { method: 'POST', body: JSON.stringify(body) }) as Any)
+  const res = await route.POST(new Request('http://localhost/api/admin/service-tokens', { headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' }, method: 'POST', body: JSON.stringify(body) }) as Any)
   return { status: res.status, body: await res.json() }
 }
 
 async function call(token: string, name: string, params: Record<string, unknown>) {
   const { POST } = await import('@/app/api/service/call/route')
   const res = await POST(new Request('http://localhost/api/service/call', {
-    method: 'POST', body: JSON.stringify({ name, params }), headers: { authorization: `Bearer ${token}` },
+    method: 'POST', body: JSON.stringify({ name, params }), headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
   }) as Any)
   return { status: res.status, body: await res.json() }
 }
@@ -181,7 +181,7 @@ describe('deciding', () => {
     const c = (await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_001' })).body.error.confirmation
     await new Promise((r) => setTimeout(r, 5))
     const route = await import('@/app/api/admin/service-tokens/route')
-    await route.DELETE(new Request('http://localhost/api/admin/service-tokens', { method: 'DELETE', body: JSON.stringify({ id: 'ops' }) }) as Any)
+    await route.DELETE(new Request('http://localhost/api/admin/service-tokens', { headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' }, method: 'DELETE', body: JSON.stringify({ id: 'ops' }) }) as Any)
     const ok = await decide('u_bob', c.actionId, 'approved')
     expect(ok.body.outcome).toMatchObject({ status: 'failed', error: { code: 'FORBIDDEN' } })
     expect((await reservation('res_001'))?.status).toBe('checked-in')

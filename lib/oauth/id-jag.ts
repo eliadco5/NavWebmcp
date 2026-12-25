@@ -17,9 +17,13 @@
 // - Each ID-JAG is accepted once (by jti, on any instance); the client asks the
 //   IdP for a new one when its access token expires, so the IdP's policy is
 //   applied again every time. No refresh token is issued (draft: SHOULD NOT).
-// - The person: matched by (iss, sub); on first contact, linked by email to an
-//   existing SSO account (spec: account linking), else recorded new. Their role
-//   and grants come from lib/access exactly as for SSO sign-in.
+// - The person: matched by (iss, sub). On first contact, linked to an existing
+//   SSO account by email (spec: account linking) only when 3.11.2: the issuer
+//   says the email is verified, the operator lets this issuer link that email's
+//   domain (link_email_domains), and the account is another issuer's (the same
+//   issuer with another subject is another person). Else recorded new. Their
+//   role and grants come from lib/access exactly as for SSO sign-in, and when
+//   the ID-JAG carries groups, never more than those groups give (3.11.2).
 // - Each (client, person) pair is one agent client of kind "oauth", listed and
 //   revocable on the Agent tab; the ID-JAG's scope narrows the token.
 import { createRemoteJWKSet, customFetch, decodeProtectedHeader, errors as joseErrors, jwtVerify, type JWTPayload } from "jose";
@@ -32,7 +36,8 @@ import { markOnce } from "@/lib/one-use";
 import { oidcSettings } from "@/lib/access/config";
 import { normaliseGroups } from "@/lib/access/policy";
 import { getIdpUser, idpUserId, upsertIdpUser, type IdpUser } from "@/lib/access/idp-users";
-import { resolveUser } from "@/lib/access/resolve";
+import { capToGroups, resolveUser } from "@/lib/access/resolve";
+import { ACCESS_CAP_PREFIX } from "./access-cap";
 import { normaliseScope, type TokenScope } from "@navwebmcp/server";
 import { accessTokenTtlS, issuer, oauthEnabled } from "./config";
 import type { OAuthClient } from "./clients";
@@ -56,6 +61,9 @@ export interface TrustedIssuer {
   groupsClaim: string;
   /** For a multi-tenant issuer: the tenant that is this organisation. */
   tenant?: string;
+  /** 3.11.2: the email domains this issuer may link a new identity to an
+   *  existing account by (a verified email only). Empty: it never links. */
+  linkEmailDomains: string[];
 }
 
 declare global {
@@ -71,14 +79,14 @@ function plainHttpAllowed(url: string): boolean {
 
 /**
  * EMA_TRUSTED_ISSUERS: a JSON array of issuers (strings) or objects
- * { issuer, jwks_uri?, algorithms?, groups_claim?, tenant? }. The sign-in IdP
+ * { issuer, jwks_uri?, algorithms?, groups_claim?, tenant?, link_email_domains? }. The sign-in IdP
  * (IDP_ISSUER) is always trusted when configured. EMA_ENABLED=false turns it off.
  */
 export function trustedIssuers(): TrustedIssuer[] {
   if (process.env.EMA_ENABLED === "false" || !oauthEnabled()) return [];
   const out = new Map<string, TrustedIssuer>();
   const oidc = oidcSettings();
-  if (oidc) out.set(oidc.issuer, { issuer: oidc.issuer, algorithms: ASYMMETRIC, groupsClaim: oidc.groupsClaim });
+  if (oidc) out.set(oidc.issuer, { issuer: oidc.issuer, algorithms: ASYMMETRIC, groupsClaim: oidc.groupsClaim, linkEmailDomains: [] });
   const raw = process.env.EMA_TRUSTED_ISSUERS;
   if (raw) {
     let list: unknown;
@@ -98,6 +106,9 @@ export function trustedIssuers(): TrustedIssuer[] {
         algorithms: algs.length ? algs : ASYMMETRIC,
         groupsClaim: typeof o.groups_claim === "string" ? o.groups_claim : process.env.IDP_ROLES_CLAIM || "groups",
         ...(typeof o.tenant === "string" && { tenant: o.tenant }),
+        linkEmailDomains: Array.isArray(o.link_email_domains)
+          ? o.link_email_domains.filter((d): d is string => typeof d === "string" && /^[a-z0-9.-]+$/i.test(d)).map((d) => d.toLowerCase())
+          : [],
       });
     }
   }
@@ -210,8 +221,10 @@ export async function verifyAssertion(assertion: string, client: OAuthClient, no
   return { issuer: trusted, claims };
 }
 
-/** The person behind an ID-JAG: by (iss, sub); on first contact, an SSO account with the same email. */
-async function personFor(v: VerifiedAssertion): Promise<{ record: IdpUser; linkedBy: "subject" | "email" | "new" }> {
+/** The person behind an ID-JAG: by (iss, sub); on first contact, an SSO account
+ *  this issuer may link to by verified email (3.11.2). `groups`: what the
+ *  ID-JAG asserts, when it carries a groups claim. */
+async function personFor(v: VerifiedAssertion): Promise<{ record: IdpUser; linkedBy: "subject" | "email" | "new"; groups?: string[] }> {
   const { issuer: t, claims } = v;
   const email = typeof claims.email === "string" ? claims.email : undefined;
   const raw = (claims as Record<string, unknown>)[t.groupsClaim];
@@ -223,31 +236,35 @@ async function personFor(v: VerifiedAssertion): Promise<{ record: IdpUser; linke
   if (existing) {
     // Groups in the ID-JAG are the IdP's current word; without them, keep the last sign-in's.
     if (groups && existing.userId === ownId) {
-      return { record: await upsertIdpUser({ protocol: existing.protocol, issuer: existing.issuer, subject: existing.subject, ...(existing.email && { email: existing.email }), displayName: existing.displayName, groups }), linkedBy: "subject" };
+      return { record: await upsertIdpUser({ protocol: existing.protocol, issuer: existing.issuer, subject: existing.subject, ...(existing.email && { email: existing.email }), displayName: existing.displayName, groups }), linkedBy: "subject", groups };
     }
-    return { record: existing, linkedBy: link ? "email" : "subject" };
+    return { record: existing, linkedBy: link ? "email" : "subject", ...(groups && { groups }) };
   }
-  if (email) {
-    const matches = (await listRecords<IdpUser>("idpUsers")).filter((u) => u.email?.toLowerCase() === email.toLowerCase());
+  const domain = email?.split("@")[1]?.toLowerCase();
+  if (email && claims.email_verified === true && domain && t.linkEmailDomains.includes(domain)) {
+    // Another issuer's account only: the same issuer with another subject is another person.
+    const matches = (await listRecords<IdpUser>("idpUsers")).filter((u) => u.email?.toLowerCase() === email.toLowerCase() && u.issuer !== t.issuer);
     if (matches.length === 1) {
       await putRecord("idpLinks", ownId, { userId: matches[0].userId, issuer: t.issuer, subject: claims.sub, at: new Date().toISOString() });
-      return { record: matches[0], linkedBy: "email" };
+      return { record: matches[0], linkedBy: "email", ...(groups && { groups }) };
     }
   }
   const record = await upsertIdpUser({ protocol: "id-jag", issuer: t.issuer, subject: claims.sub, ...(email && { email }), displayName: email ?? claims.sub, groups: groups ?? [] });
-  return { record, linkedBy: "new" };
+  return { record, linkedBy: "new", ...(groups && { groups }) };
 }
 
 function oauthScopeString(scope: TokenScope | undefined): string {
   return scope?.permissions && !scope.permissions.includes("write") ? "booking:read" : "booking:read booking:write";
 }
 
-/** One agent client per (OAuth client, person), until it is revoked. */
-async function agentClientFor(client: OAuthClient, user: User, scope: TokenScope | undefined): Promise<string> {
-  const key = `${client.clientId}|${user.id}`;
+/** One agent client per (OAuth client, person, cap), until it is revoked. A
+ *  capped one (3.11.2) gets an id with ACCESS_CAP_PREFIX, so only its requests
+ *  look the cap up. */
+async function agentClientFor(client: OAuthClient, user: User, scope: TokenScope | undefined, capped: boolean): Promise<string> {
+  const key = `${client.clientId}|${user.id}${capped ? "|cap" : ""}`;
   const known = await getRecord<{ agentClientId: string; scope?: TokenScope }>("emaClients", key);
   if (known && !(await getEnd(known.agentClientId)) && JSON.stringify(known.scope ?? null) === JSON.stringify(scope ?? null)) return known.agentClientId;
-  const agentClientId = newClientId();
+  const agentClientId = capped ? `${ACCESS_CAP_PREFIX}${newClientId().slice(2)}` : newClientId();
   await recordClient({
     clientId: agentClientId,
     userId: user.id,
@@ -278,8 +295,16 @@ export async function redeemAssertion(assertion: string, client: OAuthClient, re
     throw new OAuthError("invalid_grant", "This assertion was already used; ask the identity provider for a new one.");
   }
 
-  const { record, linkedBy } = await personFor(v);
-  const resolved = await resolveUser({ id: record.userId, username: record.email ?? record.subject, displayName: record.displayName, role: "customer" });
+  const { record, linkedBy, groups } = await personFor(v);
+  let resolved = await resolveUser({ id: record.userId, username: record.email ?? record.subject, displayName: record.displayName, role: "customer" });
+  // 3.11.2: the groups this ID-JAG carries are the IdP's word now. For a linked
+  // account (whose stored groups may be another sign-in's, and higher), they cap
+  // what the token may do, here and on every later request (accessCaps).
+  const capped = Boolean(groups) && linkedBy === "email";
+  if (resolved.ok && capped) {
+    const user = capToGroups(resolved.user, groups!);
+    resolved = user ? { ok: true, user } : { ok: false, reason: "NO_ACCESS", message: "None of the groups in this assertion gives access to this app." };
+  }
   const actorBase = { type: "agent" as const, userId: record.userId, assurance: "verified" as const };
   const detail = { issuer: v.issuer.issuer, subject: claims.sub, oauthClientId: client.clientId, linkedBy };
   if (!resolved.ok) {
@@ -291,7 +316,8 @@ export async function redeemAssertion(assertion: string, client: OAuthClient, re
   // The ID-JAG's scope (the IdP's decision), narrowed further by the request's.
   const granted = scopeFromOAuth(typeof claims.scope === "string" ? claims.scope : undefined);
   const scope = normaliseScope(granted ?? scopeFromOAuth(requestedScope));
-  const agentClientId = await agentClientFor(client, user, scope);
+  const agentClientId = await agentClientFor(client, user, scope, capped);
+  if (capped) await putRecord("accessCaps", agentClientId, { groups, at: new Date(now).toISOString() });
   await auditAuth({
     action: "auth.ema_token_issued",
     outcome: "success",

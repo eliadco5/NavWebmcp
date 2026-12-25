@@ -13,7 +13,7 @@ without the fix.
 | Phase | Theme | Findings | Status |
 |---|---|---|---|
 | P1 | Deployment posture: demo mode opt-in, no repository keys in production | 6 | Fixed in 3.11.1 |
-| P2 | Identity, sign-in and CSRF | 8 | Open |
+| P2 | Identity, sign-in and CSRF | 8 | Fixed in 3.11.2 |
 | P3 | Request bounds and amplification | 11 | Open |
 | P4 | Shared state: quotas, growth, locking, merge | 19 | Open |
 | P5 | Object-level authorization and deny enforcement | 9 | Open |
@@ -29,13 +29,13 @@ In the report's order (severity, then as found).
 
 | # | Severity | Finding | Category | Phase | Status | Test |
 |---|---|---|---|---|---|---|
-| 1 | Critical | SAML one-use record expires after 10 minutes while the assertion can still be valid | Capture-replay · CWE-294 | P2 | Open |  |
+| 1 | Critical | SAML one-use record expires after 10 minutes while the assertion can still be valid | Capture-replay · CWE-294 | P2 | Fixed | identity-csrf: "SAML: an assertion is remembered as long as it could be accepted" |
 | 2 | Critical | Seeded admin account with a published password still signs in when DEMO_MODE=false | Default credentials · CWE-1392 | P1 | Fixed | deployment-posture: "the published bob/password signs in only in demo mode" |
 | 3 | Critical | Session and token signing falls back to a published secret in production without AUTH_SECRET | Hard-coded Cryptographic Key · CWE-321 | P1 | Fixed | deployment-posture: "no key from the repository in production" |
 | 4 | High | One customer can book every slot; createReservation has no per-user limit | Missing booking limit · CWE-799 | P4 | Open |  |
 | 5 | High | createReservation accepts impossible and unlimited dates, growing shared booking state for everyone | Uncontrolled resource consumption · CWE-770 | P4 | Open |  |
 | 6 | High | Support role can grow communications, shift notes, tasks and guests in shared state without limit | Uncontrolled resource consumption · CWE-770 | P4 | Open |  |
-| 7 | High | Forged same-site POST to admin routes registers an attacker-controlled service client | Cross-site request forgery · CWE-352 | P2 | Open |  |
+| 7 | High | Forged same-site POST to admin routes registers an attacker-controlled service client | Cross-site request forgery · CWE-352 | P2 | Fixed | identity-csrf: "admin routes refuse forged same-site requests" |
 | 8 | High | Unlimited self-service agent clients multiply every per-client gate, credit and stream limit | Uncontrolled resource consumption · CWE-770 | P4 | Open |  |
 | 9 | High | Repeated wildcard paths in explore multiply one small request into a huge response | Resource amplification · CWE-405 | P3 | Open |  |
 | 10 | High | OAuth token, OAuth revoke and SAML ACS routes buffer request bodies of any size | Uncontrolled resource consumption · CWE-770 | P3 | Open |  |
@@ -44,9 +44,9 @@ In the report's order (severity, then as found).
 | 13 | High | Unbounded load_tools state keyed by raw bearer token slows every request for all users | Uncontrolled resource consumption · CWE-770 | P4 | Open |  |
 | 14 | High | In-page agent self-approves site-approval writes such as refunds by replaying confirmation tokens | Client-side enforcement · CWE-602 | P6 | Open |  |
 | 15 | High | updateGuestPreferences stores records for nonexistent guests, growing shared state without limit | Uncontrolled resource allocation · CWE-770 | P4 | Open |  |
-| 16 | High | ID-JAG grant links a new IdP identity to another person's account by unverified email | Authentication bypass · CWE-290 | P2 | Open |  |
+| 16 | High | ID-JAG grant links a new IdP identity to another person's account by unverified email | Authentication bypass · CWE-290 | P2 | Fixed | ema: "account linking is earned" |
 | 17 | High | UI relay wait inside /api/call holds the instance-wide state lock for seconds | Denial of service · CWE-412 | P4 | Open |  |
-| 18 | High | ID-JAG groups are ignored for email-linked people, so revoked roles stay in force | Incorrect authorization · CWE-863 | P2 | Open |  |
+| 18 | High | ID-JAG groups are ignored for email-linked people, so revoked roles stay in force | Incorrect authorization · CWE-863 | P2 | Fixed | ema: "a linked account's token never exceeds the ID-JAG's groups" |
 | 19 | High | $ref expansion lets a small batch serialise gigabytes of repeated results | Resource amplification · CWE-405 | P3 | Open |  |
 | 20 | High | Attachment upload buffers an unbounded request body before checking the upload token | Uncontrolled Resource Consumption · CWE-770 | P3 | Open |  |
 | 21 | High | Bug reports capture live agent bearer tokens shown on the Agent tab | Sensitive Data Exposure · CWE-200 | P9 | Open |  |
@@ -55,7 +55,7 @@ In the report's order (severity, then as found).
 | 24 | High | updateGuestPreferences lets a customer overwrite any guest's allergy and preference record | Missing object-level authorization · CWE-639 | P5 | Open |  |
 | 25 | High | Built-in demo accounts keep minting admin tokens by refresh after switching to SSO | Insufficient session expiration · CWE-613 | P1 | Fixed | oauth: "a built-in user's refresh and access token are refused once …" |
 | 26 | High | Unauthenticated bench reset wipes business data when AUTH_MODE=idp and DEMO_MODE is unset | Missing Authentication · CWE-306 | P1 | Fixed | deployment-posture: "POST /api/bench/reset" |
-| 27 | High | OAuth refresh chains never hit an absolute lifetime, so removed SSO users keep access | Insufficient session expiration · CWE-613 | P2 | Open |  |
+| 27 | High | OAuth refresh chains never hit an absolute lifetime, so removed SSO users keep access | Insufficient session expiration · CWE-613 | P2 | Fixed | oauth: "a chain refreshed regularly stops at OAUTH_REFRESH_CHAIN_MAX_SECONDS", "claims source: … IDP_CLAIMS_MAX_AGE_SECONDS" |
 | 28 | Medium | Agent audit view trusts caller-written text, hiding events and revealing internal operations | Reliance on untrusted input · CWE-807 | P9 | Open |  |
 | 29 | Medium | Downloads of bug report screenshots, replays and video are not audited | Insufficient logging · CWE-778 | P10 | Open |  |
 | 30 | Medium | Frozen or out-of-credit callers are refused at the door without an audit event | Insufficient logging · CWE-778 | P10 | Open |  |
@@ -72,11 +72,11 @@ In the report's order (severity, then as found).
 | 41 | Medium | Unlimited operation name is broadcast to all users' activity feed and kept in audit and metrics | Uncontrolled resource consumption · CWE-770 | P3 | Open |  |
 | 42 | Medium | review_action and show_dashboard reveal hidden internal operations to public callers | Information disclosure · CWE-204 | P5 | Open |  |
 | 43 | Medium | getEntityHistory names whoever first touched a record id as its creator | Audit attribution spoofing · CWE-345 | P9 | Open |  |
-| 44 | Medium | /api/call accepts same-site cross-origin requests and treats them as a person's confirmed action | Cross-site request forgery · CWE-352 | P2 | Open |  |
+| 44 | Medium | /api/call accepts same-site cross-origin requests and treats them as a person's confirmed action | Cross-site request forgery · CWE-352 | P2 | Fixed | identity-csrf: "/api/call: only the site, and only its own UI is a person" |
 | 45 | Medium | Concurrent agent call can replace the open confirmation dialog, redirecting the user's approval | Race condition · CWE-362 | P6 | Open |  |
 | 46 | Medium | UI snapshots are stored without a per-user limit and never evicted from memory | Uncontrolled resource consumption · CWE-770 | P4 | Open |  |
 | 47 | Medium | In-page audit reports can be attached to arbitrary business records' history | Insufficient data authenticity · CWE-345 | P9 | Open |  |
-| 48 | Medium | SAML sign-in is not bound to the browser that started it, allowing login CSRF | Login CSRF · CWE-352 | P2 | Open |  |
+| 48 | Medium | SAML sign-in is not bound to the browser that started it, allowing login CSRF | Login CSRF · CWE-352 | P2 | Fixed | identity-csrf: "SAML: bound to the browser that started it" |
 | 49 | Medium | queryAudit paging cursor reveals internal operation and service activity hidden from agents | Observable discrepancy · CWE-203 | P5 | Open |  |
 | 50 | Medium | Webhook event subscriptions keep delivering after the authorising agent token expires | Insufficient session expiration · CWE-613 | P8 | Open |  |
 | 51 | Medium | Attacker-written repro.invoke calls are presented to admin agents as ready to run | Confused Deputy · CWE-441 | P9 | Open |  |
@@ -92,7 +92,7 @@ In the report's order (severity, then as found).
 | 61 | Medium | Audit chain verification does not detect removal of the oldest or all events | Insufficient Integrity Check · CWE-354 | P10 | Open |  |
 | 62 | Medium | Confirmation previews send guests' free text to agents without the untrusted wrapper | Prompt Injection · CWE-1427 | P9 | Open |  |
 | 63 | Medium | Event reads and refused subscriptions leave no audit record | Insufficient logging · CWE-778 | P10 | Open |  |
-| 64 | Medium | Unauthenticated open redirect through /oauth/authorize error responses | Open redirect · CWE-601 | P2 | Open |  |
+| 64 | Medium | Unauthenticated open redirect through /oauth/authorize error responses | Open redirect · CWE-601 | P2 | Fixed | oauth: "a self-registered external redirect gets the error on our page" |
 | 65 | Medium | Unbounded client metadata cache lets anonymous callers exhaust server memory | Uncontrolled resource consumption · CWE-770 | P3 | Open |  |
 | 66 | Low | Event-log overflow is not reported as truncated, so flooding silently hides others' events | Silent event loss · CWE-223 | P4 | Open |  |
 | 67 | Low | Guests, tasks and shift notes created on two instances share ids and get overwritten | Identifier collision · CWE-694 | P4 | Open |  |

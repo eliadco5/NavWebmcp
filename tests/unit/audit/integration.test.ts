@@ -30,7 +30,7 @@ async function signIn(userId: string) {
 async function call(name: string, params: unknown, headers: Record<string, string> = {}) {
   const { POST } = await import('@/app/api/call/route')
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return POST(new Request('http://localhost/api/call', { method: 'POST', body: JSON.stringify({ name, params }), headers }) as any)
+  return POST(new Request('http://localhost/api/call', { method: 'POST', body: JSON.stringify({ name, params }), headers: { 'Content-Type': 'application/json', 'x-navwebmcp-channel': 'ui', ...headers } }) as any)
 }
 
 async function trail(q = {}) {
@@ -87,7 +87,7 @@ describe('auth events', () => {
   async function login(username: string, password: string) {
     const { POST } = await import('@/app/api/login/route')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return POST(new Request('http://localhost/api/login', { method: 'POST', body: JSON.stringify({ username, password }), headers: { 'x-forwarded-for': '203.0.113.9' } }) as any)
+    return POST(new Request('http://localhost/api/login', { method: 'POST', body: JSON.stringify({ username, password }), headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.9' } }) as any)
   }
 
   it('records failed and successful sign-ins, logout and role switch', async () => {
@@ -97,7 +97,7 @@ describe('auth events', () => {
 
     const { POST: switchRole } = await import('@/app/api/switch-role/route')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await switchRole(new Request('http://localhost/api/switch-role', { method: 'POST', body: JSON.stringify({ role: 'admin' }) }) as any)
+    await switchRole(new Request('http://localhost/api/switch-role', { headers: { 'Content-Type': 'application/json' }, method: 'POST', body: JSON.stringify({ role: 'admin' }) }) as any)
     const { POST: logout } = await import('@/app/api/logout/route')
     await logout(new Request('http://localhost/api/logout', { method: 'POST' }))
 
@@ -115,7 +115,7 @@ describe('in-page ui_* reports', () => {
   async function report(body: unknown) {
     const { POST } = await import('@/app/api/audit/report/route')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return POST(new Request('http://localhost/api/audit/report', { method: 'POST', body: JSON.stringify(body) }) as any)
+    return POST(new Request('http://localhost/api/audit/report', { headers: { 'Content-Type': 'application/json' }, method: 'POST', body: JSON.stringify(body) }) as any)
   }
 
   it('records an in-page UI write as a client-reported agent action', async () => {

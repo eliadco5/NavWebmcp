@@ -82,7 +82,7 @@ describe('no key from the repository in production', () => {
     expect(() => signTransient('oidc', {})).toThrow(MissingSecretError)
     const login = await import('@/app/api/login/route')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const r = await login.POST(new NextRequest('http://localhost/api/login', { method: 'POST', body: JSON.stringify({ username: 'bob', password: 'password' }) }) as any)
+    const r = await login.POST(new NextRequest('http://localhost/api/login', { headers: { 'Content-Type': 'application/json' }, method: 'POST', body: JSON.stringify({ username: 'bob', password: 'password' }) }) as any)
     expect(r.status).toBe(503)
     expect(jar.size).toBe(0)
   })
@@ -184,7 +184,7 @@ describe('demo mode is opt-in', () => {
     setMode(a, d, p)
     const login = await import('@/app/api/login/route')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const r = await login.POST(new NextRequest('http://localhost/api/login', { method: 'POST', body: JSON.stringify({ username: 'bob', password: 'password' }) }) as any)
+    const r = await login.POST(new NextRequest('http://localhost/api/login', { headers: { 'Content-Type': 'application/json' }, method: 'POST', body: JSON.stringify({ username: 'bob', password: 'password' }) }) as any)
     expect(r.status, label(a, d, p)).toBe(demo ? 200 : 403)
     const body = await r.json()
     if (!demo) expect(body.error.code).toBe(a === 'idp' ? 'SSO_REQUIRED' : 'PASSWORD_SIGN_IN_OFF')
@@ -219,7 +219,7 @@ describe('demo mode is opt-in', () => {
     await signIn('u_alice')
     const sw = await import('@/app/api/switch-role/route')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const r = await sw.POST(new NextRequest('http://localhost/api/switch-role', { method: 'POST', body: '{"role":"admin"}' }) as any)
+    const r = await sw.POST(new NextRequest('http://localhost/api/switch-role', { headers: { 'Content-Type': 'application/json' }, method: 'POST', body: '{"role":"admin"}' }) as any)
     expect(r.status, label(a, d, p)).toBe(demo ? 200 : 403)
   })
 })

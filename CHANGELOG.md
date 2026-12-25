@@ -23,6 +23,50 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.11.2
+
+Security phase P2 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): sign-in and
+cross-site requests, 8 findings. PATCH: no meta-op, manifest field, Result shape or error
+code changed.
+
+- **SAML assertions can't be replayed once their record lapses.** An assertion id is
+  remembered for as long as the assertion itself could be accepted: the later of its
+  `Conditions` and bearer `SubjectConfirmationData` `NotOnOrAfter`, plus the skew, and at
+  least 10 minutes (it was always 10). One valid for more than 24 hours is refused.
+- **SAML sign-in is bound to the browser that started it** (login CSRF). `/api/auth/saml/start`
+  sets a random nonce in a `SameSite=None` cookie and its hash in the signed RelayState; the
+  ACS finishes the sign-in only when they match, and each RelayState once. Each OIDC
+  transaction also finishes once, even if its cookie is replayed.
+- **ID-JAG account linking is earned.** A new identity is linked to an existing SSO account by
+  email only when the ID-JAG says `email_verified: true`, the email's domain is in that
+  issuer's new `link_email_domains` (`EMA_TRUSTED_ISSUERS`; none by default), and the account
+  is another issuer's: the same issuer with another subject is another person. Links made
+  before 3.11.2 stay (`idpLinks` records, which an operator can review and delete), and are
+  capped like new ones whenever the ID-JAG carries groups.
+- **An ID-JAG's groups cap the token**, for a linked account too, on every request: the role
+  is the lower, grants only those both give, denies all of either. The cap is kept per agent
+  client (`accessCaps`). An empty groups claim is `access_denied`.
+- **OAuth refresh chains have an absolute lifetime**, `OAUTH_REFRESH_CHAIN_MAX_SECONDS`
+  (default 90 days) from the consent, carried through every rotation; a record from before
+  this counts from when it was written. With the `claims` permissions source, a refresh needs
+  an SSO sign-in within `IDP_CLAIMS_MAX_AGE_SECONDS` (default 7 days).
+- **No open redirect from `/oauth/authorize`.** Anyone can register a client, so an
+  authorization error goes back to the client automatically only for a loopback redirect or
+  a CIMD client under `OAUTH_TRUSTED_CLIENT_HOSTS`; otherwise it is shown on this server's page.
+- **Cross-site requests are refused** (`lib/http-origin.ts`). Every cookie-authenticated
+  `POST`, `PUT`, `PATCH` and `DELETE` refuses an `Origin` other than the app's (403) and a JSON
+  body not sent as `application/json` (415), so a sibling subdomain's page can't forge one.
+  `requireAdmin` also refuses a missing `Origin` and audits the refusal (`CROSS_ORIGIN`), so
+  no admin route can leave it out. The tab-closing beacon to `/api/ui/snapshot` (text/plain)
+  still works from the app's own origin.
+- **`/api/call` needs `x-navwebmcp-channel`**: `ui` (the site's own page, a person) or
+  `webmcp` (an in-page agent); anything else is 400. A call that doesn't say it is the UI is
+  never a person's approval, so a bare `confirm: true` can't come from a forged request. The
+  app's pages always sent it; scripts calling `/api/call` must too.
+- **A 413 closes the connection** (`Connection: close`): the rest of the body is never read,
+  so the connection couldn't carry another request, and a client reusing it waited ~6 s for
+  a reset.
+
 ## 3.11.1
 
 Security phase P1 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): demo mode is

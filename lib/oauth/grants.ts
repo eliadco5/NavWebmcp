@@ -21,8 +21,10 @@ import { getRecord, putRecord, putRecordIfAbsent } from "@/lib/management/record
 import { getEnd, recordClient, revokeRecord } from "@/lib/management/sessions";
 import { markOnce } from "@/lib/one-use";
 import { resolveUser } from "@/lib/access/resolve";
+import { permissionsSource } from "@/lib/access/config";
+import { getIdpUser, isIdpUserId } from "@/lib/access/idp-users";
 import { normaliseScope, type TokenScope } from "@navwebmcp/server";
-import { accessTokenTtlS, refreshTokenTtlS, refreshTokensEnabled } from "./config";
+import { accessTokenTtlS, claimsMaxAgeS, refreshChainMaxS, refreshTokenTtlS, refreshTokensEnabled, trustedClientHosts } from "./config";
 import { ClientError, getOAuthClient, redirectUriMatches, type OAuthClient } from "./clients";
 
 export const SUPPORTED_SCOPES = ["booking:read", "booking:write"] as const;
@@ -79,6 +81,20 @@ export function errorRedirect(redirectUri: string, error: string, description: s
   return u.href;
 }
 
+function isLoopback(uri: string): boolean {
+  try {
+    const h = new URL(uri).hostname;
+    return h === "127.0.0.1" || h === "localhost" || h === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+/** Whether an authorization error may be redirected to the client unasked (3.11.2). */
+export function mayRedirectErrors(client: OAuthClient, redirectUri: string): boolean {
+  return isLoopback(redirectUri) || (client.kind === "cimd" && trustedClientHosts() !== null);
+}
+
 /** Validate GET /oauth/authorize's parameters (OAuth 2.1 §4.1.1, RFC 8707). */
 export async function checkAuthorizeRequest(params: URLSearchParams, iss: string): Promise<AuthorizeCheck> {
   const clientId = params.get("client_id") ?? "";
@@ -94,8 +110,13 @@ export async function checkAuthorizeRequest(params: URLSearchParams, iss: string
     return { ok: false, error: "invalid_request", description: "redirect_uri is not one this client registered." };
   }
   const state = params.get("state") ?? undefined;
+  // 3.11.2: an error goes back to the client automatically only where that
+  // can't send a visitor somewhere untrusted: a loopback redirect, or a client
+  // an operator vouched for (a CIMD client under OAUTH_TRUSTED_CLIENT_HOSTS).
+  // Anyone can register a client, so otherwise the error stays on our page.
+  const back = mayRedirectErrors(client, redirectUri);
   const fail = (error: string, description: string): AuthorizeCheck =>
-    ({ ok: false, error, description, redirect: errorRedirect(redirectUri, error, description, state, iss) });
+    ({ ok: false, error, description, ...(back && { redirect: errorRedirect(redirectUri, error, description, state, iss) }) });
   if (params.get("response_type") !== "code") return fail("unsupported_response_type", "Only response_type=code is supported.");
   const challenge = params.get("code_challenge") ?? "";
   if (params.get("code_challenge_method") !== "S256" || !/^[A-Za-z0-9_-]{43,128}$/.test(challenge)) {
@@ -153,6 +174,19 @@ export interface TokenResponse {
   scope: string;
 }
 
+/** 3.11.2: with the claims source, the groups behind an SSO user's refresh
+ *  were sent at their last sign-in; past claimsMaxAgeS() they no longer count,
+ *  and the person signs in through the IdP again. The platform source asks the
+ *  organisation on every request, so it needs no limit. */
+async function requireFreshClaims(userId: string, now: number): Promise<void> {
+  if (!isIdpUserId(userId) || permissionsSource() !== "claims") return;
+  const record = await getIdpUser(userId);
+  const at = record ? Date.parse(record.lastSignInAt) : NaN;
+  if (!Number.isFinite(at) || now - at > claimsMaxAgeS() * 1000) {
+    throw new OAuthError("invalid_grant", "Your organisation's sign-in is too old to renew this connection; sign in again.");
+  }
+}
+
 /** The person behind a grant, as they are now. */
 async function currentUser(userId: string, role: Role): Promise<User> {
   const base: User = getUserById(userId) ? { ...getUserById(userId)!, role } : { id: userId, username: userId, displayName: "SSO user", role };
@@ -175,6 +209,9 @@ interface RefreshRecord {
   sid?: string;
   scope?: TokenScope;
   exp: number;
+  /** 3.11.2: when the chain began (ms): the consent behind it. Carried through
+   *  every rotation; past refreshChainMaxS() the chain ends. */
+  chainStartedAt?: number;
 }
 
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
@@ -186,11 +223,11 @@ async function newRefreshToken(base: Omit<RefreshRecord, "id" | "secretHash" | "
   return `rt1.${id}.${secret}`;
 }
 
-async function issue(user: User, agentClientId: string, oauthClientId: string, sid: string | undefined, scope: TokenScope | undefined): Promise<TokenResponse> {
+async function issue(user: User, agentClientId: string, oauthClientId: string, sid: string | undefined, scope: TokenScope | undefined, chainStartedAt = Date.now()): Promise<TokenResponse> {
   const ttl = accessTokenTtlS();
   const access = issueToken(user, { clientId: agentClientId, sid, scope, expiresInS: ttl });
   const refresh = refreshTokensEnabled()
-    ? await newRefreshToken({ agentClientId, oauthClientId, userId: user.id, role: user.role, ...(sid && { sid }), ...(scope && { scope }) })
+    ? await newRefreshToken({ agentClientId, oauthClientId, userId: user.id, role: user.role, ...(sid && { sid }), ...(scope && { scope }), chainStartedAt })
     : undefined;
   return { access_token: access, token_type: "Bearer", expires_in: ttl, ...(refresh && { refresh_token: refresh }), scope: oauthScopeString(scope) };
 }
@@ -261,8 +298,15 @@ export async function refresh(token: string, client: OAuthClient, now = Date.now
   const [clientEnd, sessionEnd] = await Promise.all([getEnd(rec.agentClientId), rec.sid ? getEnd(rec.sid) : Promise.resolve(null)]);
   if (clientEnd) throw new OAuthError("invalid_grant", "This connection was revoked.");
   if (sessionEnd?.reason === "revoked") throw new OAuthError("invalid_grant", "The session that approved this was revoked.");
+  // 3.11.2: an absolute lifetime. A record from before it has no start: count
+  // from when it was written (its expiry less the idle lifetime), never unlimited.
+  const chainStartedAt = rec.chainStartedAt ?? rec.exp - refreshTokenTtlS() * 1000;
+  if (now - chainStartedAt > refreshChainMaxS() * 1000) {
+    throw new OAuthError("invalid_grant", "This connection has reached its maximum age; sign in again.");
+  }
+  await requireFreshClaims(rec.userId, now);
   const user = await currentUser(rec.userId, rec.role);
-  return issue(user, rec.agentClientId, rec.oauthClientId, rec.sid, rec.scope);
+  return issue(user, rec.agentClientId, rec.oauthClientId, rec.sid, rec.scope, chainStartedAt);
 }
 
 /** RFC 7009: revoke a refresh or access token; the agent client behind it ends. */

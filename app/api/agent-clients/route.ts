@@ -1,4 +1,5 @@
 import { readJsonOrEmpty } from "@/lib/http-limits";
+import { cookieWriteRefusal } from "@/lib/http-origin";
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
@@ -46,6 +47,8 @@ function invalid(message: string, details?: { path: string; message: string }[])
 }
 
 export async function POST(req: NextRequest) {
+  const refused = cookieWriteRefusal(req);
+  if (refused) return refused;
   const { user, sid } = await authenticateSession(await cookies(), requestInfo(req.headers));
   if (!user) return unauthenticated();
   const parsed = CreateBody.safeParse((await readJsonOrEmpty(req)) as unknown);
@@ -87,6 +90,8 @@ export async function POST(req: NextRequest) {
 const RevokeBody = z.object({ clientId: z.string().min(1).max(100) });
 
 export async function DELETE(req: NextRequest) {
+  const refused = cookieWriteRefusal(req);
+  if (refused) return refused;
   const { user, sid } = await authenticateSession(await cookies(), requestInfo(req.headers));
   if (!user) return unauthenticated();
   const parsed = RevokeBody.safeParse((await readJsonOrEmpty(req)) as unknown);

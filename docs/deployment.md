@@ -64,16 +64,17 @@ Without Stripe, the simulated gateway runs only in demo mode or with `PAYMENTS_G
 | `OAUTH_ACCESS_TOKEN_TTL_SECONDS` | `3600` | Access token lifetime, 900 to 28800 |
 | `OAUTH_REFRESH_TOKENS` | on | `false`: no refresh tokens; clients sign the person in again when the access token expires |
 | `OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `2592000` (30 days) | How long a refresh token lives unused, 1 hour to 90 days. Each use issues a new one; reusing an old one revokes the connection |
-| `OAUTH_TRUSTED_CLIENT_HOSTS` | unset (any public https host) | Comma-separated hosts allowed as Client ID Metadata Document client_ids |
+| `OAUTH_REFRESH_CHAIN_MAX_SECONDS` | `7776000` (90 days) | 3.11.2: how long a connection lives at most, from its consent, however often it refreshes; then the person signs in again. 1 hour to 365 days |
+| `OAUTH_TRUSTED_CLIENT_HOSTS` | unset (any public https host) | Comma-separated hosts allowed as Client ID Metadata Document client_ids. 3.11.2: an authorization error is redirected back to the client only for these (and loopback redirects); otherwise it is shown on this server's page |
 
 **Enterprise-managed authorization** (2.13.0). An MCP client that signed the person in at the organisation's IdP sends an ID-JAG (an identity assertion the IdP issues for this app, after applying its own policy) to `/api/oauth/token` with the JWT bearer grant, and gets an access token with no browser and no consent screen here. On when at least one IdP is trusted and OAuth is on.
 
 | Variable | Default | What it does |
 |---|---|---|
 | `EMA_ENABLED` | on | `false`: the ID-JAG grant is refused and not advertised |
-| `EMA_TRUSTED_ISSUERS` | unset | JSON array of extra ID-JAG issuers: a string, or `{ "issuer", "jwks_uri"?, "algorithms"?, "groups_claim"?, "tenant"? }`. Without `jwks_uri` the keys come from the issuer's discovery document. Asymmetric algorithms only. The sign-in IdP (`IDP_ISSUER`) is always trusted |
+| `EMA_TRUSTED_ISSUERS` | unset | JSON array of extra ID-JAG issuers: a string, or `{ "issuer", "jwks_uri"?, "algorithms"?, "groups_claim"?, "tenant"?, "link_email_domains"? }`. Without `jwks_uri` the keys come from the issuer's discovery document. Asymmetric algorithms only. The sign-in IdP (`IDP_ISSUER`) is always trusted; list it here to set its `link_email_domains` |
 
-The person's role and grants come from the same `IDP_ROLE_MAP`, `IDP_PERMISSION_MAP` or permissions platform as SSO sign-in. Only confidential OAuth clients (registered with a client secret) may use the grant. Each ID-JAG is accepted once and may live at most 15 minutes; no refresh token is issued, so the client asks the IdP for a new ID-JAG when its access token expires.
+The person's role and grants come from the same `IDP_ROLE_MAP`, `IDP_PERMISSION_MAP` or permissions platform as SSO sign-in. A new identity is linked to an existing SSO account by email only when (3.11.2) the ID-JAG says `email_verified: true`, the email's domain is in that issuer's `link_email_domains`, and the account belongs to another issuer; otherwise it is a new person. When the ID-JAG carries groups, the token never does more than those groups give, also for a linked account, on every request; an empty groups claim is `access_denied`. Only confidential OAuth clients (registered with a client secret) may use the grant. Each ID-JAG is accepted once and may live at most 15 minutes; no refresh token is issued, so the client asks the IdP for a new ID-JAG when its access token expires.
 
 **Organisation sign-in** (2.11.0). With `AUTH_MODE=idp`, people sign in with the organisation's IdP and there are no app passwords or role switcher. Configure OIDC, SAML or both; the login page offers whichever is set.
 
@@ -94,6 +95,7 @@ The person's role and grants come from the same `IDP_ROLE_MAP`, `IDP_PERMISSION_
 | `IDP_PERMISSIONS_SOURCE` | `claims` | `claims`: the groups the IdP sent at the last sign-in. `platform`: ask `IDP_PERMISSIONS_URL` on every request (cached) |
 | `IDP_PERMISSIONS_URL`, `IDP_PERMISSIONS_TOKEN` | unset | The organisation's permissions service and its bearer token: `GET ?issuer=&subject=&email=` → `{ active, groups }` or `{ active, role, grants, denies }`; 404 or `active: false` deprovisions the person |
 | `IDP_PERMISSIONS_CACHE_SECONDS`, `IDP_PERMISSIONS_TIMEOUT_MS` | `60`, `2000` | How long an answer is reused, and how long to wait for one. Unreachable: the call is refused as retryable, never widened |
+| `IDP_CLAIMS_MAX_AGE_SECONDS` | `604800` (7 days) | 3.11.2, `claims` source: an OAuth refresh needs an SSO sign-in no older than this, so a person removed at the IdP keeps an agent connection at most this long (plus one access token lifetime). 1 hour to 90 days |
 
 **Shared state.**
 
@@ -151,6 +153,8 @@ The person's role and grants come from the same `IDP_ROLE_MAP`, `IDP_PERMISSION_
 | Control | Implementation |
 |---|---|
 | Browser authentication | HMAC-signed session cookie carrying a session id; ended server-side on logout or admin revocation |
+| Cross-site requests (3.11.2) | Every cookie-authenticated `POST`/`PUT`/`PATCH`/`DELETE` refuses an `Origin` other than the app's (403) and a JSON body not sent as `application/json` (415). `/api/admin/*` also refuses a missing `Origin`, and `/api/call` requires `x-navwebmcp-channel: ui` or `webmcp` (400 otherwise): only `ui` is a person |
+| SSO sign-in binding (3.11.2) | A SAML sign-in finishes only in the browser that started it (a nonce cookie bound to the RelayState), and each assertion is remembered for as long as it could be accepted (refused outright beyond 24 h). Each OIDC and SAML transaction finishes once |
 | MCP HTTP authentication | RFC 8707 audience-bound Bearer token, 8-hour TTL, naming an agent client that can be revoked on its own |
 | Single execution path | `execute()` — every call from every surface gets the same RBAC, validation, audit and metrics |
 | Input validation | Zod schema on every call |

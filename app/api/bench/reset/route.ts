@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { crossSiteRefusal } from "@/lib/http-origin";
 import { resetAllSeedStores } from "@/lib/seed";
 import { withSharedState } from "@/lib/shared-state";
 import { demoEnabled } from "@/lib/access/config";
@@ -20,6 +21,8 @@ export const POST = withSharedState(async function POST(req: Request) {
   if (!demoEnabled()) {
     return Response.json({ success: false, error: { code: "FORBIDDEN", message: "Disabled." } }, { status: 404 });
   }
+  const crossSite = crossSiteRefusal(req);
+  if (crossSite) return crossSite;
   const info = requestInfo(req.headers);
   // An existing session: not one DEMO_MODE=true would provision for this request.
   const { user, sid, provisioned } = await authenticateSession(await cookies(), info);

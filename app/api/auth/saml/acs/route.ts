@@ -1,12 +1,15 @@
 // POST /api/auth/saml/acs — the assertion consumer service (NavWebMcp 2.11.0).
 // The IdP posts the signed SAMLResponse and our RelayState here; a valid,
-// first-use assertion starts an app session.
+// first-use assertion starts an app session, in the browser that started the
+// sign-in (3.11.2).
 import { NextRequest } from "next/server";
+import { cookies } from "next/headers";
 import { verifyTransient } from "@/lib/auth-tokens";
 import { auditAuth } from "@/lib/audit";
 import { requestInfo } from "@/lib/management/auth";
 import { authMode } from "@/lib/access/config";
-import { finishSaml } from "@/lib/access/saml";
+import { SAML_BROWSER_COOKIE, finishSaml, sameBrowser } from "@/lib/access/saml";
+import { markOnce } from "@/lib/one-use";
 import { appOrigin, completeSignIn, loginError } from "@/lib/access/signin";
 
 export const dynamic = "force-dynamic";
@@ -21,8 +24,15 @@ export async function POST(req: NextRequest) {
   } catch {
     return loginError(req, "sso_invalid");
   }
-  const relay = verifyTransient<{ r: string }>("saml", String(form.get("RelayState") ?? ""));
+  const relay = verifyTransient<{ r: string; n?: string }>("saml", String(form.get("RelayState") ?? ""));
   if (!relay) return loginError(req, "sso_expired");
+  // 3.11.2: only the browser that started this sign-in may finish it (login
+  // CSRF), and each RelayState finishes one sign-in.
+  const store = await cookies();
+  const nonce = store.get(SAML_BROWSER_COOKIE)?.value;
+  store.delete(SAML_BROWSER_COOKIE);
+  if (!sameBrowser(nonce, relay.n)) return loginError(req, "sso_expired");
+  if (!(await markOnce("saml-relay", relay.n!, 20 * 60 * 1000))) return loginError(req, "sso_expired");
   const samlResponse = form.get("SAMLResponse");
   if (typeof samlResponse !== "string" || !samlResponse || samlResponse.length > MAX_FORM_BYTES) return loginError(req, "sso_invalid");
   let who;

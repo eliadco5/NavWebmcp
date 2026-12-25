@@ -241,7 +241,7 @@ describe('money and access: approval on the site', { timeout: 20_000 }, () => {
     await signIn('u_bob')
     const { POST } = await import('@/app/api/call/route')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const res = await POST(new Request('http://localhost/api/call', { method: 'POST', body: JSON.stringify({ name: 'issueRefund', params: { ...refund, confirm: true } }) }) as any)
+    const res = await POST(new Request('http://localhost/api/call', { headers: { 'Content-Type': 'application/json', 'x-navwebmcp-channel': 'ui' }, method: 'POST', body: JSON.stringify({ name: 'issueRefund', params: { ...refund, confirm: true } }) }) as any)
     const r = await res.json()
     expect(r.success).toBe(true)
   })

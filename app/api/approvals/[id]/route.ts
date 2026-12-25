@@ -7,6 +7,7 @@
 // besides the SameSite session cookie). The agent's retry then runs the write,
 // audited as approvedBy "user-site", or answers CONFIRMATION_DENIED.
 import { cookies } from "next/headers";
+import { nonJsonRefusal } from "@/lib/http-origin";
 import { z } from "zod";
 import { readJsonOrEmpty } from "@/lib/http-limits";
 import { authenticateSession, requestInfo } from "@/lib/management/auth";
@@ -35,6 +36,10 @@ export async function POST(req: Request, route: { params: Promise<{ id: string }
   if (!origin || origin !== appOrigin(req)) {
     return Response.json({ error: "FORBIDDEN", message: "Decide on this site's approval page." }, { status: 403 });
   }
+  // 3.11.2: a JSON body only, so a cross-origin sender can't skip the preflight.
+  const notJson = nonJsonRefusal(req);
+  if (notJson) return notJson;
+
   const info = requestInfo(req.headers);
   const { user, sid } = await authenticateSession(await cookies(), info);
   if (!user) return Response.json({ error: "UNAUTHENTICATED", message: "Sign in first." }, { status: 401 });

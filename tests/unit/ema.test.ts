@@ -39,7 +39,7 @@ afterEach(() => {
 async function confidentialClient() {
   const route = await import('@/app/api/oauth/register/route')
   const res = await route.POST(new NextRequest(`${ORIGIN}/api/oauth/register`, {
-    method: 'POST', body: JSON.stringify({ client_name: 'Org agent', redirect_uris: ['https://agent.example/cb'], token_endpoint_auth_method: 'client_secret_post' }),
+    headers: { 'Content-Type': 'application/json' }, method: 'POST', body: JSON.stringify({ client_name: 'Org agent', redirect_uris: ['https://agent.example/cb'], token_endpoint_auth_method: 'client_secret_post' }),
   }))
   return (await res.json()) as { client_id: string; client_secret: string }
 }
@@ -104,7 +104,7 @@ describe('the JWT bearer grant', () => {
 
   it('refuses public clients, a wrong secret, and the grant when no IdP is trusted', async () => {
     const reg = await import('@/app/api/oauth/register/route')
-    const pub = await (await reg.POST(new NextRequest(`${ORIGIN}/api/oauth/register`, { method: 'POST', body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:1/cb'] }) }))).json()
+    const pub = await (await reg.POST(new NextRequest(`${ORIGIN}/api/oauth/register`, { headers: { 'Content-Type': 'application/json' }, method: 'POST', body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:1/cb'] }) }))).json()
     const t = await token({ grant_type: GRANT, assertion: await jag(pub.client_id), client_id: pub.client_id })
     expect(t).toMatchObject({ status: 401, body: { error: 'invalid_client' } })
     const c = await confidentialClient()
@@ -159,12 +159,17 @@ describe('the JWT bearer grant', () => {
 })
 
 describe('account linking', () => {
+  // 3.11.2: linking needs the operator's permission for the issuer and domain,
+  // and an email the issuer says it verified.
+  const allowLinking = () => { process.env.EMA_TRUSTED_ISSUERS = JSON.stringify([{ issuer: OIDC_ISSUER, link_email_domains: ['hotel.example'] }]) }
+
   it('links by email to an existing SSO account on first contact, then by subject', async () => {
+    allowLinking()
     const { upsertIdpUser } = await import('@/lib/access/idp-users')
     const existing = await upsertIdpUser({ protocol: 'saml', issuer: 'https://saml.hotel.example', subject: 'ana-nameid', email: 'Ana@Hotel.example', displayName: 'Ana', groups: ['hotel-managers'] })
     const c = await confidentialClient()
     // No groups in the ID-JAG: the linked account's groups decide.
-    const t = await redeem(c, await jag(c.client_id, { sub: 'emp-9', groups: undefined }))
+    const t = await redeem(c, await jag(c.client_id, { sub: 'emp-9', groups: undefined, email_verified: true }))
     const { authenticateAgentToken } = await import('@/lib/management/auth')
     const claims = await authenticateAgentToken(t.body.access_token)
     expect(claims?.user.id).toBe(existing.userId)
@@ -172,6 +177,68 @@ describe('account linking', () => {
     // Next time the email isn't needed: the link is by subject.
     const again = await redeem(c, await jag(c.client_id, { sub: 'emp-9', email: undefined, groups: undefined }))
     expect((await authenticateAgentToken(again.body.access_token))?.user.id).toBe(existing.userId)
+  })
+})
+
+describe('account linking is earned (3.11.2, security P2)', () => {
+  const SAML_ISS = 'https://saml.hotel.example'
+  async function adminAccount(email = 'boss@hotel.example', issuer = SAML_ISS, subject = 'boss-nameid') {
+    const { upsertIdpUser } = await import('@/lib/access/idp-users')
+    return upsertIdpUser({ protocol: 'saml', issuer, subject, email, displayName: 'Boss', groups: ['hotel-managers'] })
+  }
+  async function links(id: string) {
+    const { getRecord } = await import('@/lib/management/records')
+    const { idpUserId } = await import('@/lib/access/idp-users')
+    return getRecord('idpLinks', idpUserId(OIDC_ISSUER, id))
+  }
+  const allow = (domains = ['hotel.example']) => { process.env.EMA_TRUSTED_ISSUERS = JSON.stringify([{ issuer: OIDC_ISSUER, link_email_domains: domains }]) }
+
+  it.each([
+    ['email_verified absent', {}, true],
+    ['email_verified false', { email_verified: false }, true],
+    ['the issuer may not link that domain', { email_verified: true }, false],
+  ])('%s: a new person with only their own groups, no link', async (_why, claims, allowed) => {
+    if (allowed) allow(); else allow(['partner.example'])
+    const boss = await adminAccount()
+    const c = await confidentialClient()
+    const t = await redeem(c, await jag(c.client_id, { sub: `att-${Math.random()}`, email: 'boss@hotel.example', groups: ['hotel-front-desk'], ...claims }))
+    expect(t.status).toBe(200)
+    const { authenticateAgentToken } = await import('@/lib/management/auth')
+    const who = await authenticateAgentToken(t.body.access_token)
+    expect(who?.user.id).not.toBe(boss.userId)
+    expect(who?.user.role).toBe('support')
+  })
+
+  it('the same issuer with another subject is another person, never linked', async () => {
+    allow()
+    const boss = await adminAccount('boss@hotel.example', OIDC_ISSUER, 'boss-sub')
+    const c = await confidentialClient()
+    const t = await redeem(c, await jag(c.client_id, { sub: 'impostor', email: 'boss@hotel.example', email_verified: true, groups: ['hotel-front-desk'] }))
+    const { authenticateAgentToken } = await import('@/lib/management/auth')
+    const who = await authenticateAgentToken(t.body.access_token)
+    expect(who?.user.id).not.toBe(boss.userId)
+    expect(who?.user.role).toBe('support')
+    expect(await links('impostor')).toBeNull()
+  })
+
+  it("a linked account's token never exceeds the ID-JAG's groups, on first contact and later", async () => {
+    allow()
+    const boss = await adminAccount()
+    const c = await confidentialClient()
+    const { authenticateAgentToken } = await import('@/lib/management/auth')
+    const first = await redeem(c, await jag(c.client_id, { sub: 'boss-oidc', email: 'boss@hotel.example', email_verified: true, groups: ['hotel-front-desk'] }))
+    expect(first.status).toBe(200)
+    const a = await authenticateAgentToken(first.body.access_token)
+    expect(a?.user.id).toBe(boss.userId) // linked: the same person's data
+    expect(a?.user.role).toBe('support') // but only what this IdP says now
+    expect(await links('boss-oidc')).not.toBeNull()
+    // Later contact, found through the link: still capped, on every request.
+    const later = await redeem(c, await jag(c.client_id, { sub: 'boss-oidc', email: undefined, groups: ['hotel-front-desk'] }))
+    expect((await authenticateAgentToken(later.body.access_token))?.user.role).toBe('support')
+    expect((await authenticateAgentToken(first.body.access_token))?.user.role).toBe('support')
+    // An empty groups claim: no access at all.
+    const none = await redeem(c, await jag(c.client_id, { sub: 'boss-oidc', email: undefined, groups: [] }))
+    expect(none.body.error).toBe('access_denied')
   })
 })
 

@@ -8,6 +8,7 @@ import { auditAuth } from "@/lib/audit";
 import { requestInfo } from "@/lib/management/auth";
 import { authMode } from "@/lib/access/config";
 import { finishOidc } from "@/lib/access/oidc";
+import { markOnce } from "@/lib/one-use";
 import { appOrigin, completeSignIn, loginError } from "@/lib/access/signin";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,8 @@ export async function GET(req: NextRequest) {
   store.delete(OIDC_COOKIE);
   const txn = raw ? verifyTransient<{ v: string; s: string; n: string; r: string }>("oidc", raw) : null;
   if (!txn) return loginError(req, "sso_expired");
+  // 3.11.2: each sign-in transaction finishes once, even if its cookie is replayed.
+  if (!(await markOnce("oidc-txn", txn.s, 20 * 60 * 1000))) return loginError(req, "sso_expired");
   if (req.nextUrl.searchParams.has("error")) {
     // The person cancelled, or the IdP refused them.
     return loginError(req, "sso_refused");

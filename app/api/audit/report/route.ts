@@ -1,4 +1,5 @@
 import { readTextCapped } from "@/lib/http-limits";
+import { cookieWriteRefusal } from "@/lib/http-origin";
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
@@ -31,6 +32,8 @@ const Body = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  const refused = cookieWriteRefusal(req);
+  if (refused) return refused;
   const { user, sid } = await authenticateSession(await cookies(), requestInfo(req.headers));
   if (!user) {
     return Response.json({ success: false, error: { code: "UNAUTHENTICATED", message: "Login required." } }, { status: 401 });

@@ -298,7 +298,7 @@ console.log("confirmation previews, tokens and dry-run (2.6.0)");
   await ce.close();
 
   // /api/call: a person's confirm: true still works; the WebMCP agent gets the preview.
-  const apiCall = (cookie, name, params, channel) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie, ...(channel && { "x-navwebmcp-channel": channel }) }, body: JSON.stringify({ name, params }) });
+  const apiCall = (cookie, name, params, channel) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie, "x-navwebmcp-channel": channel ?? "ui" }, body: JSON.stringify({ name, params }) });
   const h1 = await bookOne("ui");
   const ui = await (await apiCall(alice.cookie, "cancelReservation", { reservationId: h1, confirm: true })).json();
   check("/api/call: a person's confirm: true runs", ui.success === true, ui);
@@ -521,7 +521,7 @@ console.log("2.9.0: events, the skill over MCP, untrusted text, load_tools inlin
 
   // A person's action in the UI (/api/call) is an event an agent sees over MCP.
   const tStart = await ext(cb, "events/poll", { name: "table.status_changed", arguments: { aspect: "cleaning" }, cursor: null });
-  const apiCall = (cookie, name, params) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify({ name, params }) }).then((x) => x.json());
+  const apiCall = (cookie, name, params) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", "x-navwebmcp-channel": "ui", Cookie: cookie }, body: JSON.stringify({ name, params }) }).then((x) => x.json());
   const ui = await apiCall(carol.cookie, "updateTableStatus", { tableId: "t_05", status: "dirty", updatedBy: "staff_e2e" });
   const tNext = await ext(cb, "events/poll", { name: "table.status_changed", arguments: { aspect: "cleaning" }, cursor: tStart.cursor });
   check("a write from the UI (/api/call) reaches an agent as an event",
@@ -653,7 +653,7 @@ console.log("2.7.0: optional paging and field selection");
   const nat = await cn.callTool({ name: "searchTasks", arguments: { limit: 2, fields: ["title"] } });
   check("a native tool's projected page passes the SDK's output check",
     !nat.isError && nat.structuredContent?.tasks?.length === 2 && Object.keys(nat.structuredContent.tasks[0]).sort().join() === "taskId,title", nat.isError ? nat.content : nat.structuredContent);
-  const callApi = (cookie, name, params) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify({ name, params }) }).then((x) => x.json());
+  const callApi = (cookie, name, params) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", "x-navwebmcp-channel": "ui", Cookie: cookie }, body: JSON.stringify({ name, params }) }).then((x) => x.json());
   const w1 = await callApi(bob.cookie, "listAllReservations", { limit: 1 });
   const w2 = await callApi(bob.cookie, "listAllReservations", { cursor: w1.data?.nextCursor });
   check("/api/call pages too", w1.data?.reservations?.length === 1 && w2.data?.reservations?.length === 1 && w2.data.reservations[0].id !== w1.data.reservations[0].id, { w1, w2 });
@@ -676,7 +676,7 @@ for (const gone of ["sse", "message"]) {
 }
 
 console.log("/api/call (UI + in-page surface)");
-const call = (cookie, name, params) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify({ name, params }) });
+const call = (cookie, name, params) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", "x-navwebmcp-channel": "ui", Cookie: cookie }, body: JSON.stringify({ name, params }) });
 let r = await call(alice.cookie, "nope", {});
 let j = await r.json();
 check("unknown op → 404 UNKNOWN_TOOL", r.status === 404 && j.error.code === "UNKNOWN_TOOL", { status: r.status, j });

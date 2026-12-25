@@ -3,6 +3,7 @@
 // with access_denied. Same-origin only; the request it acts on was sealed by
 // GET /oauth/authorize.
 import { NextRequest } from "next/server";
+import { nonJsonRefusal } from "@/lib/http-origin";
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { readJsonCapped } from "@/lib/http-limits";
@@ -23,9 +24,11 @@ const bad = (description: string, status = 400) => Response.json({ error: "inval
 
 export async function POST(req: NextRequest) {
   if (!oauthEnabled()) return bad("OAuth is turned off.", 404);
-  // A cross-site page must not be able to approve on the person's behalf.
+  // A cross-site page must not be able to approve on the person's behalf
+  // (3.11.2: nor send the decision as a simple, unpreflighted request).
   const origin = req.headers.get("origin");
   if (origin && origin !== appOrigin(req)) return bad("Cross-origin request.", 403);
+  if (nonJsonRefusal(req)) return bad("Send the decision as application/json.", 415);
 
   const auth = await authenticateSession(await cookies(), requestInfo(req.headers));
   if (!auth.user) return bad("Sign in first.", 401);

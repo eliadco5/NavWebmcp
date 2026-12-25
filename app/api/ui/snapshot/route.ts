@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { crossSiteRefusal } from "@/lib/http-origin";
 import { z } from "zod";
 import { authenticateSession } from "@/lib/management/auth";
 import { UiPageSnapshotSchema, TabRef } from "@navwebmcp/server";
@@ -19,6 +20,8 @@ const Body = z.union([
 ]);
 
 export async function POST(req: Request) {
+  const refused = crossSiteRefusal(req);
+  if (refused) return refused;
   const { user } = await authenticateSession(await cookies());
   if (!user) {
     return Response.json({ success: false, error: { code: "UNAUTHENTICATED", message: "Login required." } }, { status: 401 });

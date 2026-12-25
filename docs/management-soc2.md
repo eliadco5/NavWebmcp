@@ -29,7 +29,7 @@ change.
 
 | Surface | Actor type | How it's identified | Assurance |
 |---|---|---|---|
-| UI click (`/api/call`) | `human` | Signed session cookie (user + session id) | `asserted`: the browser declares it's the UI |
+| UI click (`/api/call`) | `human` | Signed session cookie (user + session id), plus `x-navwebmcp-channel: ui` from the app's own origin (3.11.2: a call without it is refused) | `asserted`: the browser declares it's the UI |
 | In-page agent (WebMCP, `/api/call`) | `agent` | Signed session cookie, plus the page's `x-navwebmcp-channel: webmcp` header | `asserted` |
 | External agent (MCP) | `agent` | Server-issued bearer token naming the agent client and authorising session | `verified` |
 | In-process / scripts | `system` | No caller context | `asserted` |

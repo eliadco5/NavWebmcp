@@ -17,7 +17,7 @@ vi.mock('next/headers', () => ({
 }))
 
 const ENV = ['OAUTH_ENABLED', 'OAUTH_ACCESS_TOKEN_TTL_SECONDS', 'OAUTH_REFRESH_TOKENS', 'OAUTH_REFRESH_TOKEN_TTL_SECONDS', 'OAUTH_TRUSTED_CLIENT_HOSTS', 'APP_BASE_URL',
-  'AUTH_MODE', 'IDP_ROLE_MAP', 'DEMO_MODE']
+  'AUTH_MODE', 'IDP_ROLE_MAP', 'DEMO_MODE', 'OAUTH_REFRESH_CHAIN_MAX_SECONDS', 'IDP_CLAIMS_MAX_AGE_SECONDS', 'IDP_PERMISSIONS_SOURCE']
 const saved: Record<string, string | undefined> = {}
 const ORIGIN = 'http://localhost:3000'
 const REDIRECT = 'http://127.0.0.1:8976/callback'
@@ -46,7 +46,7 @@ async function signIn(userId = 'u_alice') {
 async function register(body: Record<string, unknown> = {}) {
   const route = await import('@/app/api/oauth/register/route')
   const res = await route.POST(new NextRequest(`${ORIGIN}/api/oauth/register`, {
-    method: 'POST', body: JSON.stringify({ client_name: 'Test client', redirect_uris: [REDIRECT], ...body }),
+    headers: { 'Content-Type': 'application/json' }, method: 'POST', body: JSON.stringify({ client_name: 'Test client', redirect_uris: [REDIRECT], ...body }),
   }))
   return { status: res.status, body: await res.json() }
 }
@@ -69,7 +69,7 @@ async function authorizeAndConsent(url: URL, decision: Record<string, unknown> =
   const sealed = new URL(r.headers.get('location')!).searchParams.get('req')!
   const consent = await import('@/app/api/oauth/authorize/route')
   const d = await consent.POST(new NextRequest(`${ORIGIN}/api/oauth/authorize`, {
-    method: 'POST', headers: { Origin: ORIGIN }, body: JSON.stringify({ req: sealed, ...decision }),
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: ORIGIN }, body: JSON.stringify({ req: sealed, ...decision }),
   }))
   return new URL((await d.json()).redirect)
 }
@@ -161,6 +161,22 @@ describe('the authorization request', () => {
     expect(new URL(other.headers.get('location')!).searchParams.get('error')).toBe('invalid_target')
   })
 
+  // 3.11.2 (security P2): anyone can register a client, so an error never
+  // sends a visitor to its (non-loopback) redirect URI unasked.
+  it.each([true, false])('a self-registered external redirect gets the error on our page, no 3xx (signed in: %s)', async (signedIn) => {
+    if (signedIn) await signIn()
+    const { body: reg } = await register({ redirect_uris: ['https://phish.example/cb'] })
+    const authorize = await import('@/app/oauth/authorize/route')
+    const bad = await authorize.GET(new NextRequest(authorizeUrl(reg.client_id, pkce().challenge, { redirect_uri: 'https://phish.example/cb', response_type: 'token' })))
+    expect(bad.status).toBe(400)
+    expect(bad.headers.get('location')).toBeNull()
+    expect(await bad.text()).toMatch(/response_type=code/)
+    // A valid request still reaches consent (or sign-in).
+    const good = await authorize.GET(new NextRequest(authorizeUrl(reg.client_id, pkce().challenge, { redirect_uri: 'https://phish.example/cb' })))
+    expect(good.status).toBe(302)
+    expect(new URL(good.headers.get('location')!).origin).toBe(ORIGIN)
+  })
+
   it('a person who is not signed in goes to /login and comes back', async () => {
     const { body: reg } = await register()
     const authorize = await import('@/app/oauth/authorize/route')
@@ -175,7 +191,7 @@ describe('the authorization request', () => {
     const r = await authorize.GET(new NextRequest(authorizeUrl(reg.client_id, pkce().challenge)))
     const sealed = new URL(r.headers.get('location')!).searchParams.get('req')!
     const consent = await import('@/app/api/oauth/authorize/route')
-    const csrf = await consent.POST(new NextRequest(`${ORIGIN}/api/oauth/authorize`, { method: 'POST', headers: { Origin: 'https://evil.example' }, body: JSON.stringify({ req: sealed, approve: true }) }))
+    const csrf = await consent.POST(new NextRequest(`${ORIGIN}/api/oauth/authorize`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example' }, body: JSON.stringify({ req: sealed, approve: true }) }))
     expect(csrf.status).toBe(403)
     const deny = await authorizeAndConsent(authorizeUrl(reg.client_id, pkce().challenge), { approve: false })
     expect(deny.searchParams.get('error')).toBe('access_denied')
@@ -285,6 +301,52 @@ describe('refresh tokens', () => {
     expect(r.body.access_token).toBeUndefined()
     const { authenticateAgentToken } = await import('@/lib/management/auth')
     expect(await authenticateAgentToken(t.body.access_token)).toBeNull()
+  })
+
+  // 3.11.2 (security P2): a chain ends at its absolute age, however often it is refreshed.
+  it('a chain refreshed regularly stops at OAUTH_REFRESH_CHAIN_MAX_SECONDS', async () => {
+    process.env.OAUTH_REFRESH_CHAIN_MAX_SECONDS = '7200'
+    const { t, reg } = await fullFlow()
+    const { refresh } = await import('@/lib/oauth/grants')
+    const { getOAuthClient } = await import('@/lib/oauth/clients')
+    const client = await getOAuthClient(reg.client_id)
+    let rt = t.body.refresh_token as string
+    const start = Date.now()
+    for (const minutes of [30, 60, 90, 115]) rt = (await refresh(rt, client, start + minutes * 60_000)).refresh_token!
+    await expect(refresh(rt, client, start + 125 * 60_000)).rejects.toThrow(/maximum age/)
+  })
+
+  it('a refresh record from before the limit is not unlimited', async () => {
+    process.env.OAUTH_REFRESH_CHAIN_MAX_SECONDS = '3600'
+    const { t, reg } = await fullFlow()
+    const { getRecord, putRecord } = await import('@/lib/management/records')
+    const id = (t.body.refresh_token as string).split('.')[1]
+    const rec = await getRecord<Record<string, unknown>>('refreshTokens', id)
+    delete rec!.chainStartedAt
+    await putRecord('refreshTokens', id, rec!)
+    const { refresh } = await import('@/lib/oauth/grants')
+    const { getOAuthClient } = await import('@/lib/oauth/clients')
+    await expect(refresh(t.body.refresh_token, await getOAuthClient(reg.client_id), Date.now() + 2 * 3600_000)).rejects.toThrow(/maximum age/)
+  })
+
+  it("claims source: an SSO user's refresh needs a sign-in within IDP_CLAIMS_MAX_AGE_SECONDS", async () => {
+    process.env.AUTH_MODE = 'idp'
+    process.env.IDP_ROLE_MAP = JSON.stringify({ desk: 'support' })
+    process.env.IDP_CLAIMS_MAX_AGE_SECONDS = '3600'
+    const { upsertIdpUser } = await import('@/lib/access/idp-users')
+    const rec = await upsertIdpUser({ protocol: 'oidc', issuer: 'https://idp.test', subject: 'fresh1', displayName: 'F', groups: ['desk'] })
+    const { createSession, newSessionId } = await import('@/lib/auth-tokens')
+    const { SESSION_COOKIE } = await import('@/lib/constants')
+    jar.set(SESSION_COOKIE, createSession({ id: rec.userId, username: 'x', displayName: 'F', role: 'support' }, newSessionId()))
+    const { body: reg } = await register()
+    const { verifier, challenge } = pkce()
+    const back = await authorizeAndConsent(authorizeUrl(reg.client_id, challenge))
+    const t = await token({ grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: REDIRECT, code_verifier: verifier, client_id: reg.client_id })
+    const { refresh } = await import('@/lib/oauth/grants')
+    const { getOAuthClient } = await import('@/lib/oauth/clients')
+    const client = await getOAuthClient(reg.client_id)
+    const next = await refresh(t.body.refresh_token, client, Date.now() + 30 * 60_000)
+    await expect(refresh(next.refresh_token!, client, Date.now() + 2 * 3600_000)).rejects.toThrow(/sign in again/)
   })
 
   it('expire unused after OAUTH_REFRESH_TOKEN_TTL_SECONDS', async () => {

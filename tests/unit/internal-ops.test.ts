@@ -447,7 +447,7 @@ describe('HTTP', () => {
   async function serviceCall(body: unknown, token?: string) {
     const { POST } = await import('@/app/api/service/call/route')
     return POST(new Request('http://localhost/api/service/call', {
-      method: 'POST', body: JSON.stringify(body), headers: token ? { authorization: `Bearer ${token}` } : {},
+      method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
     }) as Any)
   }
 
@@ -476,7 +476,7 @@ describe('HTTP', () => {
     const { POST } = await import('@/app/api/call/route')
     for (const channel of ['ui', 'webmcp']) {
       const res = await POST(new Request('http://localhost/api/call', {
-        method: 'POST', body: JSON.stringify({ name: 'getStoreStats', params: {} }), headers: { 'x-navwebmcp-channel': channel },
+        method: 'POST', body: JSON.stringify({ name: 'getStoreStats', params: {} }), headers: { 'Content-Type': 'application/json', 'x-navwebmcp-channel': channel },
       }) as Any)
       expect(res.status).toBe(404)
       expect((await res.json()).error).toMatchObject({ code: 'UNKNOWN_TOOL', message: MISSING('getStoreStats') })
@@ -485,7 +485,7 @@ describe('HTTP', () => {
 
   it('/api/admin/service-tokens: admins mint for registered ops only', async () => {
     const route = await import('@/app/api/admin/service-tokens/route')
-    const mint = (body: unknown) => route.POST(new Request('http://localhost/api/admin/service-tokens', { method: 'POST', body: JSON.stringify(body) }) as Any)
+    const mint = (body: unknown) => route.POST(new Request('http://localhost/api/admin/service-tokens', { headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' }, method: 'POST', body: JSON.stringify(body) }) as Any)
     await signIn('u_alice')
     expect((await mint({ id: 'monitor', operations: ['getStoreStats'] })).status).toBe(403)
     await signIn('u_bob')
@@ -598,14 +598,14 @@ describe('service-token hardening', () => {
   async function serviceCall(token: string) {
     const { POST } = await import('@/app/api/service/call/route')
     return POST(new Request('http://localhost/api/service/call', {
-      method: 'POST', body: JSON.stringify({ name: 'getStoreStats', params: {} }), headers: { authorization: `Bearer ${token}` },
+      method: 'POST', body: JSON.stringify({ name: 'getStoreStats', params: {} }), headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
     }) as Any)
   }
   const tokensRoute = async () => {
     const route = await import('@/app/api/admin/service-tokens/route')
     return {
-      mint: (body: unknown) => route.POST(new Request('http://localhost/api/admin/service-tokens', { method: 'POST', body: JSON.stringify(body) }) as Any),
-      revoke: (body: unknown) => route.DELETE(new Request('http://localhost/api/admin/service-tokens', { method: 'DELETE', body: JSON.stringify(body) }) as Any),
+      mint: (body: unknown) => route.POST(new Request('http://localhost/api/admin/service-tokens', { headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' }, method: 'POST', body: JSON.stringify(body) }) as Any),
+      revoke: (body: unknown) => route.DELETE(new Request('http://localhost/api/admin/service-tokens', { headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' }, method: 'DELETE', body: JSON.stringify(body) }) as Any),
     }
   }
 

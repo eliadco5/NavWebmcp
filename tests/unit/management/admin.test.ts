@@ -38,7 +38,7 @@ async function get(path: string) {
 async function call(name: string, params: unknown, headers: Record<string, string> = {}) {
   const { POST } = await import('@/app/api/call/route')
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return (await POST(new Request('http://localhost/api/call', { method: 'POST', body: JSON.stringify({ name, params }), headers }) as any)).json()
+  return (await POST(new Request('http://localhost/api/call', { method: 'POST', body: JSON.stringify({ name, params }), headers: { 'Content-Type': 'application/json', 'x-navwebmcp-channel': 'ui', ...headers } }) as any)).json()
 }
 
 describe('access control', () => {

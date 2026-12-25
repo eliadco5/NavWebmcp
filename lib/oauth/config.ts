@@ -41,6 +41,21 @@ export function refreshTokenTtlS(): number {
   return int("OAUTH_REFRESH_TOKEN_TTL_SECONDS", 30 * 24 * 60 * 60, 60 * 60, 90 * 24 * 60 * 60);
 }
 
+/** 3.11.2: how long a refresh chain lives at most, from the consent (or the
+ *  sign-in) behind it, however often it is refreshed:
+ *  OAUTH_REFRESH_CHAIN_MAX_SECONDS, default 90 days, 1 hour to 365 days. */
+export function refreshChainMaxS(): number {
+  return int("OAUTH_REFRESH_CHAIN_MAX_SECONDS", 90 * 24 * 60 * 60, 60 * 60, 365 * 24 * 60 * 60);
+}
+
+/** 3.11.2: with IDP_PERMISSIONS_SOURCE=claims, how old the groups from a
+ *  person's last SSO sign-in may be and still authorise a refresh:
+ *  IDP_CLAIMS_MAX_AGE_SECONDS, default 7 days, 1 hour to 90 days. Older, the
+ *  person signs in through the IdP again first. */
+export function claimsMaxAgeS(): number {
+  return int("IDP_CLAIMS_MAX_AGE_SECONDS", 7 * 24 * 60 * 60, 60 * 60, 90 * 24 * 60 * 60);
+}
+
 /** OAUTH_TRUSTED_CLIENT_HOSTS (optional): only these hosts may be CIMD client
  *  ids. Unset: any https host that passes the SSRF checks. */
 export function trustedClientHosts(): string[] | null {
