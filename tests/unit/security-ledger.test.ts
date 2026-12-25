@@ -46,3 +46,41 @@ describe('security remediation ledger', () => {
     }
   })
 })
+
+// 3.13.2: the second ledger (docs/plans/security-remediation-2.md): the
+// 2026-12-25 scan's 26 findings open on 3.13.1 and the 16 Copilot comments,
+// each fixed with a named test in a test file that exists; and the 44 that scan
+// didn't check again, each pointing at its row of the first ledger.
+describe('security remediation ledger 2', () => {
+  const doc2 = readFileSync(path.join(__dirname, '../../docs/plans/security-remediation-2.md'), 'utf8')
+  const cells = (l: string) => l.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim())
+  const open = doc2.split('\n').filter((l) => /^\| [SLC]\d+ \|/.test(l)).map(cells)
+  const stale = doc2.slice(doc2.indexOf('## Not checked again')).split('\n').filter((l) => /^\| (High|Medium|Low) \|/.test(l)).map(cells)
+
+  it('lists 26 scan findings and 16 review comments, each fixed', () => {
+    expect(open.filter((r) => /^[SL]/.test(r[0]))).toHaveLength(26)
+    expect(open.filter((r) => r[0].startsWith('C'))).toHaveLength(16)
+    expect(open.filter((r) => r[1] === 'High')).toHaveLength(2)
+    expect(new Set(open.map((r) => r[0])).size).toBe(open.length)
+    for (const r of open) expect(r.join(' '), r[0]).toMatch(/Fixed in 3\.13\.2/)
+  })
+
+  it('each names a test in a file that exists', () => {
+    const files = new Set(['scan2-high', 'scan2-medium', 'scan2-low', 'scan2-webhooks', 'bugreport/scan2-capture', 'redis-live'])
+    for (const r of open) {
+      const test = r[r.length - 1]
+      const named = [...test.matchAll(/([a-z0-9/-]+): "/g)].map((m) => m[1])
+      expect(named.length, r[0]).toBeGreaterThan(0)
+      for (const f of named) expect(files, `${r[0]}: ${f}`).toContain(f)
+    }
+  })
+
+  it('the 44 not checked again each point at a fixed row of the first ledger', () => {
+    expect(stale).toHaveLength(44)
+    const first = new Map(rows('## Findings').map((r) => [r[0], r]))
+    for (const s of stale) {
+      const n = s[2].replace('#', '')
+      expect(first.get(n)?.[5], s[1]).toBe('Fixed')
+    }
+  })
+})

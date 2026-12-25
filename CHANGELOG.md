@@ -23,6 +23,59 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.13.2
+
+The 2026-12-25 security scan and the Copilot review of the 3.13.1 sync
+(`docs/plans/security-remediation-2.md`): 2 High, 7 Medium and 12 Low new findings, 5 findings of
+the 2026-12-24 scan found still open on 3.13.1, and 16 review comments (7 high, 9 medium). Each has a
+regression test written, and seen failing, before its fix. PATCH: no capability field, meta-op,
+error code or Result shape changed (`verifyAuditChain`'s `problem` can now be `incomplete`).
+
+- **Nothing a caller sends can stall the instance or skip the audit trail.** Audit redaction cuts
+  each string before any pattern runs, the email and phone patterns are linear, and a failure inside
+  redaction still records the call with its content omitted. Bug-report secret scrubbing is linear
+  too (a JWT, or an app's pattern, can't start inside a run of token characters).
+- **No wait on a person holds the state lock.** A retried MCP call waiting for the approval page or
+  the secure page, and a call waiting for another request's run, gives the instance's lock up for
+  the wait (a new waits port in `@navwebmcp/server`) and reloads the stores after.
+- **Confirmations.** The in-page agent gets no confirmation token below the top level or from a dry
+  run, decided in `execute()` (the route's own scrub now walks the whole result). A hidden internal
+  operation is answered like a made-up name whatever the arguments' size or order.
+- **Writes are recorded as they happened.** A committed write past the result-size budget is
+  recorded and answered as done; only reads are dropped.
+- **Shared stores fail closed and stay consistent across instances.** A payment claim (and every
+  one-use mark) needs a confirmed shared `SET NX` when `REDIS_URL` is set. Parallel attachment uploads
+  keep every entry (a hash field per kind). Agent-client slots are reserved atomically. A customer's
+  bookings are decided on the shared store under a per-person lock. Rate-limit counts and their
+  expiry are one `MULTI`. The event trim watermark only moves forward (one script). Webhook records
+  are saved only at the version a delivery pass read, so an unsubscribe or a refresh during a pass
+  stands. "Already revoked" is answered only from the shared store, and a revocation read once is
+  honoured through the outage grace window.
+- **Bounded growth.** One reporter holds at most a share of the bug-report store
+  (`MAX_REPORTS_PER_REPORTER`, 10), inserted atomically without displacing anyone else's; the
+  in-memory attachment store refuses when full instead of evicting. Whole-state collections are
+  bounded in bytes (`MAX_SECTION_BYTES`, default 2 MiB), shown in the health check with their
+  ceiling, and an admin can prune old communications, notes and inspections
+  (`POST /api/admin/records/prune`). Registered OAuth clients are kept only after a grant that
+  succeeded.
+- **Access is re-checked where it is used.** A webhook event is checked against the subscriber as
+  they are just before each POST (owner and audience kept with it); every matching subscription is
+  marked due before any POST, so a slow receiver can't hold others up; drains take an absolute
+  deadline. A person's freeze refuses `events/stream` (and is audited); an open stream ends at its
+  next re-check. ID-JAG access caps apply wherever the person is worked out again. `Origin: null` is
+  refused on cookie-authenticated writes. `/login` uses the live-session check (no redirect loop).
+- **Audit integrity.** A verification step that stops early answers `ok: false`, `problem:
+  "incomplete"`; a continuation proves it links to the step before and checks the head; the REST
+  route and the admin UI run to completion. Retention raises the signed floor only past events it
+  verified as expired. The bounded audit writer never spends the shared budget on a source's
+  refused events, keeps anonymous and known callers apart, and drains summaries as one event.
+  Service management events are marked for every writer; details naming internal operations are
+  masked for agents.
+- **The bug reporter.** In-flight captures are dropped after `resetDiagnostics`; marked descendants
+  and labels are masked in scenario steps; over-deep values are replaced; secret keys match
+  whatever their case (`Authorization`, `Set-Cookie`, `X-Api-Key`). An oversized chunked report
+  gets 413 instead of hanging. The cron sweep sets up the server itself on a cold instance.
+
 ## 3.13.1
 
 Security phase P10 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): audit completeness

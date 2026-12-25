@@ -258,7 +258,7 @@ describe('S9 one reporter cannot fill the bug report store', () => {
     const a = { id: 'u_alice', role: 'customer', displayName: 'Alice' } as Any
     const body = JSON.stringify({ ...BUG_REPORT_FIXTURE, screenshot: undefined })
     for (let i = 0; i < MAX_BUG_REPORTS + 5; i++) expect((await submitBugReport(a, body)).ok).toBe(true)
-    const mine = (await listStoredBugReports()).filter((r) => r.reporter.userId === 'u_alice')
+    const mine = (await listStoredBugReports()).filter((r: Any) => r.reporter.userId === 'u_alice')
     expect(mine.length).toBeLessThanOrEqual(MAX_REPORTS_PER_REPORTER)
     expect(MAX_REPORTS_PER_REPORTER).toBeLessThan(MAX_BUG_REPORTS)
     const b = await submitBugReport({ id: 'u_carol', role: 'support', displayName: 'Carol' } as Any, body)
