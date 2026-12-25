@@ -61,14 +61,14 @@ describe("submitBugReport", () => {
     expect(await submit("x".repeat(1_600_000))).toMatchObject({ ok: false, status: 413, code: "TOO_LARGE" });
   });
 
-  it("caps the store at MAX_BUG_REPORTS, newest first, displacing the same reporter's oldest and its attachments", async () => {
-    const { MAX_BUG_REPORTS, listStoredBugReports } = await import("@/lib/bugreports");
+  it("caps one reporter at MAX_REPORTS_PER_REPORTER, newest first, displacing their own oldest and its attachments", async () => {
+    const { MAX_REPORTS_PER_REPORTER, listStoredBugReports } = await import("@/lib/bugreports");
     const { getAttachment } = await import("@/lib/bugreport/server");
     const first = await submitOk();
     let last = "";
-    for (let i = 0; i < MAX_BUG_REPORTS + 2; i++) last = (await submitOk({ ...BUG_REPORT_FIXTURE, screenshot: undefined })).report.id;
+    for (let i = 0; i < MAX_REPORTS_PER_REPORTER + 2; i++) last = (await submitOk({ ...BUG_REPORT_FIXTURE, screenshot: undefined })).report.id;
     const all = await listStoredBugReports();
-    expect(all).toHaveLength(MAX_BUG_REPORTS);
+    expect(all).toHaveLength(MAX_REPORTS_PER_REPORTER);
     expect(all[0].id).toBe(last);
     expect(await getAttachment(first.report.id, "screenshot")).toBeNull();
   });

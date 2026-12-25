@@ -40,7 +40,10 @@ export async function readTextCapped(req: Request, limit = maxBodyBytes()): Prom
     if (done) break;
     size += value.byteLength;
     if (size > limit) {
-      await reader.cancel().catch(() => undefined);
+      // 3.13.2 (Copilot review): not awaited. On a clone (a tee branch) the
+      // cancel settles only once the other branch is read or cancelled too,
+      // which may never happen: awaiting it hung the request instead of a 413.
+      void reader.cancel().catch(() => undefined);
       return tooLarge(limit);
     }
     chunks.push(value);

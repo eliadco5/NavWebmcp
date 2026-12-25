@@ -35,6 +35,11 @@ const SCAN_BATCH = 200;
 const MAX_POSTS_PER_DRAIN = 25;
 /** More waiting than this and the oldest are dropped, with a gap envelope. */
 const MAX_PENDING = 500;
+/** 3.13.2 (Copilot review): one POST may take this long (postSigned's
+ *  timeout), and saving the record afterwards a little more. A pass with a
+ *  deadline starts no POST that couldn't finish, and be saved, before it. */
+const POST_BUDGET_MS = 5_000 + 2_000;
+const fitsBefore = (deadline: number | undefined) => deadline === undefined || Date.now() + POST_BUDGET_MS <= deadline;
 
 interface PendingEvent extends PendingDelivery {
   event: { eventId: string; name: string; timestamp: string; data: Record<string, unknown> };
@@ -83,7 +88,7 @@ export interface DrainResult {
 }
 
 /** One pass over one subscription. Safe to call from any instance at any time. */
-export async function drainSubscription(id: string, now = Date.now()): Promise<DrainResult | null> {
+export async function drainSubscription(id: string, now = Date.now(), deadline?: number): Promise<DrainResult | null> {
   const b = await backend();
   const lease = await b.lease(`sub:${id}`, LEASE_MS);
   if (!lease) return null;
@@ -142,7 +147,7 @@ export async function drainSubscription(id: string, now = Date.now()): Promise<D
 
     const secrets = secretsOf(rec, now);
     // 2. A gap the client doesn't know about yet.
-    if (rec.gapPending) {
+    if (rec.gapPending && fitsBefore(deadline)) {
       const out = await postSigned({ url: rec.url, secrets, webhookId: newWebhookId("gap"), subscriptionId: rec.id, body: JSON.stringify({ type: "gap", cursor: await watermarkCursor(rec) }) });
       if (out.ok) rec.gapPending = false;
     }
@@ -151,7 +156,7 @@ export async function drainSubscription(id: string, now = Date.now()): Promise<D
     let posts = 0;
     for (const p of rec.pending) {
       if (p.done || p.nextAt > now) continue;
-      if (posts >= MAX_POSTS_PER_DRAIN) break;
+      if (posts >= MAX_POSTS_PER_DRAIN || !fitsBefore(deadline)) break;
       posts++;
       const body = JSON.stringify({ ...p.event, cursor: await watermarkCursor(rec) });
       const out = body.length > MAX_BODY_BYTES
@@ -203,13 +208,18 @@ export async function drainForTypes(names: string[], now = Date.now()): Promise<
 }
 
 /** Subscriptions whose next attempt is due, earliest first, at most `limit`. */
-export async function drainDue(limit = 5, now = Date.now()): Promise<number> {
+/** 3.13.2: `deadline` (an absolute time) stops the pass in time to save. */
+export async function drainDue(limit = 5, now = Date.now(), deadline?: number): Promise<number> {
+  if (!fitsBefore(deadline)) return 0;
   const b = await backend();
   const ids = await b.due(now, limit);
+  let n = 0;
   for (const id of ids) {
-    await drainSubscription(id, now).catch((err) => console.warn("[webhooks] drain failed:", (err as Error)?.message ?? err));
+    if (!fitsBefore(deadline)) break;
+    await drainSubscription(id, now, deadline).catch((err) => console.warn("[webhooks] drain failed:", (err as Error)?.message ?? err));
+    n++;
   }
-  return ids.length;
+  return n;
 }
 
 /** Positions compare as the log does. Exported for tests. */

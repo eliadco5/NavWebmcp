@@ -240,12 +240,14 @@ describe('bug reports', () => {
     for (let i = 0; i < 12; i++) statuses.push((await submitRefusal('u_flood', 'submit'))?.status ?? null)
     expect(statuses.slice(0, 10).every((s) => s === null)).toBe(true)
     expect(statuses.slice(10)).toEqual([429, 429])
-    const { addBugReport, MAX_BUG_REPORTS, listStoredBugReports } = await import('@/lib/bugreports')
+    const { addBugReport, MAX_BUG_REPORTS, MAX_REPORTS_PER_REPORTER, listStoredBugReports } = await import('@/lib/bugreports')
     const report = (id: string, userId: string) => ({ id, createdAt: new Date().toISOString(), category: 'other', description: 'x', reporter: { userId, role: 'customer', displayName: userId }, status: 'open', calls: [], sinks: [], attachments: [], finalized: false }) as never
-    for (let i = 0; i < MAX_BUG_REPORTS; i++) await addBugReport(report(`bug_o${i}`, 'u_owner'))
+    // 3.13.2: each reporter holds at most a share, so it takes several to fill the store.
+    const owners = Math.ceil(MAX_BUG_REPORTS / MAX_REPORTS_PER_REPORTER)
+    for (let i = 0; i < MAX_BUG_REPORTS; i++) await addBugReport(report(`bug_o${i}`, `u_owner${i % owners}`))
     await expect(addBugReport(report('bug_new', 'u_stranger'))).rejects.toThrow(/full/)
     expect((await submitRefusal('u_stranger2', 'submit'))?.status).toBe(429)
-    expect((await listStoredBugReports()).every((r) => r.reporter.userId === 'u_owner')).toBe(true)
+    expect((await listStoredBugReports()).every((r) => r.reporter.userId.startsWith('u_owner'))).toBe(true)
   })
 })
 

@@ -265,7 +265,8 @@ function maybeEnforceRetention(b: Backend) {
   if (++m.appendsSinceTrim < TRIM_EVERY) return;
   m.appendsSinceTrim = 0;
   void enforceRetentionOn(b)
-    .then(({ trimmed, oldestSeq }) => {
+    .then(({ trimmed, oldestSeq, gap }) => {
+      if (gap) console.error("[audit] retention pass: the oldest stored event is above the signed floor (events removed without authority); nothing trimmed");
       // Removing audit history is itself an auditable act.
       if (trimmed > 0) {
         return appendAuditEvent({
@@ -284,26 +285,42 @@ function maybeEnforceRetention(b: Backend) {
     .catch((err) => console.warn("[audit] retention pass failed:", err));
 }
 
-/** Remove events older than the retention window. Returns how many went. */
-async function enforceRetentionOn(b: Backend, now = Date.now()): Promise<{ trimmed: number; oldestSeq?: number }> {
+/** Remove events older than the retention window. Returns how many went.
+ *  3.13.2 (scan 2026-12-25): the signed floor rises only past events this pass
+ *  read, verified as one chain from the previous floor, and found expired. If
+ *  the oldest stored event is already above the previous floor (something was
+ *  removed without authority), nothing is trimmed, the floor stays, and the
+ *  gap is reported, so verification keeps saying prefix_missing. */
+async function enforceRetentionOn(b: Backend, now = Date.now()): Promise<{ trimmed: number; oldestSeq?: number; gap?: boolean }> {
   const cutoff = now - retentionDays() * 24 * 60 * 60 * 1000;
   const head = await b.head();
+  if (head.seq === 0) return { trimmed: 0 };
+  const floor = await b.floor();
+  if (floor === -1) return { trimmed: 0, gap: true };
+  const start = floor ?? 1;
+  let prev: AuditEvent | undefined;
   let firstKeep: number | undefined;
   let from = 0;
-  while (from <= head.seq) {
+  scan: while (from <= head.seq) {
     const page = await b.range(from, head.seq, 500, false);
     if (page.length === 0) break;
-    const keep = page.find((e) => Date.parse(e.ts) >= cutoff);
-    if (keep) { firstKeep = keep.seq; break; }
+    for (const e of page) {
+      if (!prev && e.seq !== start) return { trimmed: 0, gap: true };
+      const linked = !prev || (e.seq === prev.seq + 1 && e.prevHash === prev.hash);
+      if (!linked || computeHash(e.prevHash, e.seq, bodyOf(e)) !== e.hash || Date.parse(e.ts) >= cutoff) {
+        firstKeep = e.seq;
+        break scan;
+      }
+      prev = e;
+    }
     from = page[page.length - 1].seq + 1;
   }
   // Everything is expired: keep the newest event so the chain keeps an anchor.
-  const minSeq = firstKeep ?? head.seq;
-  const trimmed = minSeq > 0 ? await b.trimBelow(minSeq) : 0;
-  // 3.13.1: the authorised floor, signed: anything missing below the head and
-  // above it is an unauthorised removal.
-  if (minSeq > 0) await b.setFloor(minSeq);
-  return { trimmed, oldestSeq: minSeq || undefined };
+  const minSeq = firstKeep ?? (prev ? prev.seq : start);
+  if (minSeq <= start) return { trimmed: 0, oldestSeq: start };
+  const trimmed = await b.trimBelow(minSeq);
+  await b.setFloor(minSeq);
+  return { trimmed, oldestSeq: minSeq };
 }
 
 export async function enforceRetention(now = Date.now()) {

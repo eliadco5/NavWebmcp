@@ -1,4 +1,4 @@
-import { jsonPreview, jsonSize } from "./bounded.js";
+import { jsonSize } from "./bounded.js";
 import { fail, invalidInput } from "./result.js";
 import { inputObject, checkOutput } from "./schema.js";
 import { sharedStateDegraded } from "./ports/degraded.js";
@@ -174,6 +174,32 @@ function normaliseFailure(result: Result<unknown>, meta: CallMeta): Result<unkno
  *  request), kept when an internal step's error is masked. */
 const KEEP_WHEN_MASKED = new Set(["FORBIDDEN", "HANDLER_TIMEOUT", "IDEMPOTENCY_IN_PROGRESS", "RATE_LIMITED", "FANOUT_LIMIT"]);
 
+/** The in-page agent (WebMCP): it may only redeem tokens the page's dialog
+ *  asked the person about, so it is never handed one it could replay itself. */
+function pageAgent(actor: Actor, meta: CallMeta): boolean {
+  return meta.channel === "webmcp" && actor.type === "agent";
+}
+
+/** The identifier-like words in every key and string of `v` (iterative, each
+ *  value visited once: linear in what the caller sent, whatever its shape). */
+function wordsIn(v: unknown): Set<string> {
+  const out = new Set<string>();
+  const add = (s: string) => { for (const w of s.match(/[A-Za-z0-9_]+/g) ?? []) out.add(w); };
+  const seen = new Set<object>();
+  const stack: unknown[] = [v];
+  while (stack.length) {
+    const x = stack.pop();
+    if (typeof x === "string") add(x);
+    else if (x && typeof x === "object" && !seen.has(x)) {
+      seen.add(x);
+      try {
+        for (const [k, y] of Object.entries(x)) { add(k); stack.push(y); }
+      } catch { /* a value that can't be read gives nothing */ }
+    }
+  }
+  return out;
+}
+
 /** 3.9.0: a failure going back to a caller that names an internal op hidden
  *  from it (a composite relaying its internal step's error, say) becomes a
  *  plain HANDLER_ERROR: no message, details, hint or suggestions of the step.
@@ -182,11 +208,11 @@ const KEEP_WHEN_MASKED = new Set(["FORBIDDEN", "HANDLER_TIMEOUT", "IDEMPOTENCY_I
  *  a hidden name answers exactly like a made-up one. */
 function maskInternal(result: Result<unknown>, access: Access, self: string, args: Record<string, unknown>): Result<unknown> {
   if (result.success) return result;
-  // 3.11.3: a bounded look at the arguments, never their whole serialisation.
-  let given = "";
-  try { given = jsonPreview(args ?? {}, 64 * 1024); } catch { /* unserialisable: nothing given */ }
+  // 3.13.2 (scan 2026-12-25): every word the caller wrote, in any key or
+  // string at any depth (no truncated preview, which could miss a name).
+  const given = wordsIn(args);
   const names = registry
-    .filter((o) => o.name !== self && hiddenFrom(access, o) && !new RegExp(`\\b${o.name}\\b`).test(given))
+    .filter((o) => o.name !== self && hiddenFrom(access, o) && !given.has(o.name))
     .map((o) => o.name);
   if (names.length === 0) return result;
   const e = result.error;
@@ -543,6 +569,9 @@ export async function executeDetailed(
           ? await mintConfirmationToken(await bindingFor(op.name, args, actor))
           : await mintFor(op, args, actor, preview.data.summary, meta.channel, ctx.service)
         : undefined;
+      // 3.13.2 (scan 2026-12-25): the in-page agent never gets a usable token
+      // from a dry run: only the page's own dialog, for a direct call, does.
+      if (confirmation && pageAgent(actor, meta)) delete (confirmation as { token?: string }).token;
       return finish("handler", { success: true, data: { dryRun: true, preview: preview.data, ...(confirmation && { confirmation }) } });
     }
 
@@ -642,7 +671,9 @@ export async function executeDetailed(
       fanout.bytes = (fanout.bytes ?? 0) + jsonSize(result.data, FANOUT.maxResultBytes + 1);
       // Calls run in parallel all start before any finishes: one that ends past
       // the budget is dropped too, so what the request holds stays bounded.
-      if (fanout.bytes > FANOUT.maxResultBytes) {
+      // 3.13.2 (scan 2026-12-25): never a write's. It has taken effect, so it
+      // is recorded, and answered, as done; the calls after it are refused.
+      if (fanout.bytes > FANOUT.maxResultBytes && (op.permission !== "write" || op.dispatchesOps)) {
         return finish("fanout", fail("FANOUT_LIMIT", `This request's results exceed ${FANOUT.maxResultBytes} bytes; the result of '${name}' was dropped. Ask for less per request (paging, fields), or split the work.`));
       }
     }
@@ -908,6 +939,10 @@ async function confirmationGate(
       throw err;
     }
     const confirmation: ConfirmationInfo = { preview: preview.data, ...minted };
+    // 3.13.2 (scan 2026-12-25): the server decides, not the route's scrubbing.
+    // An in-page agent's call below the top level (inside invoke, at any depth)
+    // gets no token: the page asks the person only for a direct call.
+    if (pageAgent(actor, meta) && (meta.depth ?? 0) > 0) delete (confirmation as { token?: string }).token;
     const where = ctx.service
       ? ` Its owner approves it on the site, at approvalUrl; the server then runs it. Poll GET /api/service/actions/${confirmation.actionId ?? "<actionId>"} (or re-call with the confirmationToken), or wait for this service's webhook.`
       : confirmation.actionId

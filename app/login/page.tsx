@@ -1,8 +1,6 @@
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { LoginForm } from "@/components/LoginForm";
-import { SESSION_COOKIE } from "@/lib/auth";
-import { userForSession } from "@/lib/auth-tokens";
+import { signedInRedirect } from "@/lib/access/login-redirect";
 import { authMode, demoEnabled, oidcSettings, samlSettings } from "@/lib/access/config";
 import { safeReturnTo } from "@/lib/access/signin";
 
@@ -19,9 +17,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const params = await searchParams;
   // Back to where sign-in was asked for (an OAuth consent, 2.12.0); same-app paths only.
   const returnTo = safeReturnTo(params.returnTo);
-  // Already signed in: skip the form.
-  const raw = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (raw && userForSession(raw)) redirect(returnTo);
+  // Already signed in, with a live session (3.13.2: not just a signed cookie): skip the form.
+  const to = await signedInRedirect(returnTo);
+  if (to) redirect(to);
 
   return (
     <div style={{

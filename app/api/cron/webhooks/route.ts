@@ -25,11 +25,14 @@ export async function GET(req: Request): Promise<Response> {
   const allowed = secret ? req.headers.get("authorization") === `Bearer ${secret}` : process.env.VERCEL_ENV !== "production";
   if (!allowed) return Response.json({ error: "unauthorized" }, { status: 401 });
   const started = Date.now();
+  // 3.13.2 (Copilot review): one absolute deadline, passed into each pass, so
+  // no POST starts that couldn't finish and be saved before the function ends.
+  const deadline = started + BUDGET_MS;
   let drained = 0;
   for (;;) {
-    const n = await drainDue(20);
+    const n = await drainDue(20, Date.now(), deadline);
     drained += n;
-    if (n === 0 || Date.now() - started > BUDGET_MS) break;
+    if (n === 0 || Date.now() >= deadline) break;
   }
   return Response.json({ drained, ms: Date.now() - started });
 }

@@ -181,19 +181,20 @@ async function runCall(
 const runLocked = withSharedState(runCall);
 
 /** Remove `confirmation.token` from what an in-page agent couldn't get a dialog
- *  for: everything under invoke, and a dry run's confirmation (3.12.1). */
+ *  for: everything under invoke, and a dry run's confirmation (3.12.1).
+ *  3.13.2 (scan 2026-12-25): at any depth. execute() mints none there for the
+ *  page agent already; this is the second guard. Only a direct call's own
+ *  CONFIRMATION_REQUIRED keeps its token, for the page's dialog. */
 function withholdTokens(result: unknown, name: string): void {
-  const strip = (r: unknown) => {
-    const c = (r as { error?: { confirmation?: { token?: string } } } | null)?.error?.confirmation;
-    if (c?.token) delete c.token;
-  };
-  const r = result as { success?: boolean; data?: { dryRun?: boolean; confirmation?: { token?: string }; results?: unknown[] } } | null;
-  if (r?.success && r.data?.dryRun && r.data.confirmation?.token) delete r.data.confirmation.token;
-  if (name !== "invoke") return;
-  strip(result);
-  for (const x of r?.data?.results ?? []) {
-    strip(x);
-    const d = (x as { data?: { dryRun?: boolean; confirmation?: { token?: string } } }).data;
-    if (d?.dryRun && d.confirmation?.token) delete d.confirmation.token;
+  const keep = name !== "invoke" ? (result as { error?: { confirmation?: unknown } } | null)?.error?.confirmation : undefined;
+  const stack: unknown[] = [result];
+  const seen = new Set<object>();
+  while (stack.length) {
+    const x = stack.pop();
+    if (!x || typeof x !== "object" || seen.has(x)) continue;
+    seen.add(x);
+    const c = (x as { confirmation?: { token?: unknown } }).confirmation;
+    if (c && typeof c === "object" && c !== keep && "token" in c) delete c.token;
+    for (const v of Object.values(x)) stack.push(v);
   }
 }

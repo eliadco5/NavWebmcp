@@ -1,5 +1,5 @@
 import { stamp } from "@/lib/provenance";
-import { LIMITS, atCapacity, newId } from "./limits";
+import { LIMITS, atByteCapacity, atCapacity, newId } from "./limits";
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
 import { ok } from "@navwebmcp/server";
@@ -24,6 +24,8 @@ export const addShiftNote = defineOperation({
     // 3.11.4: bounded, and an id unique across instances.
     const full = atCapacity(notes.length, LIMITS.shiftNotes, "shift notes");
     if (full) return full;
+    const heavy = atByteCapacity(notes, "shift notes");
+    if (heavy) return heavy;
     const id = newId("sn");
     const createdAt = new Date().toISOString();
     const date = createdAt.slice(0, 10);

@@ -7,6 +7,7 @@ import { requireAdmin, isResponse } from "@/lib/management/guard";
 import { deploymentPosture, deploymentWarnings } from "@/lib/deployment";
 import { ALL_DESCRIPTORS } from "@/lib/shared-state/registry";
 import { jsonSize } from "@navwebmcp/server";
+import { maxSectionBytes } from "@/lib/operations/limits";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +26,10 @@ export async function GET(req: NextRequest) {
   if (!configured) warnings.push("REDIS_URL is not set: audit trail, sessions and metrics are in-memory per instance.");
   else if (!connected) warnings.push("Redis is configured but unreachable: running on the in-memory fallback.");
   warnings.push(...deploymentWarnings());
+  for (const d of ALL_DESCRIPTORS) {
+    const bytes = jsonSize(d.snapshot(), maxSectionBytes() + 1);
+    if (bytes > maxSectionBytes() * 0.8) warnings.push(`Shared-state section "${d.key}" is at ${Math.round((bytes / maxSectionBytes()) * 100)}% of its ${maxSectionBytes()}-byte ceiling: prune old records (POST /api/admin/records/prune).`);
+  }
   if (AUDIT_SINKS.every((s) => !s.enabled())) warnings.push("No audit export sink is configured (AUDIT_WEBHOOK_URL or OTEL_EXPORTER_OTLP_ENDPOINT): no off-platform copy of the audit trail.");
   return Response.json({
     success: true,
@@ -40,7 +45,8 @@ export async function GET(req: NextRequest) {
       },
       deployment: posture,
       // 3.11.4: how large each shared-state section is (every request loads them).
-      sharedState: Object.fromEntries(ALL_DESCRIPTORS.map((d) => [d.key, { bytes: jsonSize(d.snapshot()) }])),
+      // 3.13.2: and the byte ceiling each business collection is held to.
+      sharedState: Object.fromEntries(ALL_DESCRIPTORS.map((d) => [d.key, { bytes: jsonSize(d.snapshot()), maxBytes: maxSectionBytes() }])),
       telemetry: { otlpTraces: otlpEnabled("traces"), otlpMetrics: otlpEnabled("metrics") },
       warnings,
     },

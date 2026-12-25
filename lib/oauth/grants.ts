@@ -14,7 +14,7 @@
 //   token of the chain. Revoking the agent client, or the session it came from,
 //   ends refresh too.
 import crypto from "node:crypto";
-import { clientQuotaRefusal } from "@/lib/management/client-quota";
+import { reserveClientSlot } from "@/lib/management/client-quota";
 import { MCP_RESOURCE, claimsForToken, issueToken, newClientId, signTransient, verifyTransient } from "@/lib/auth-tokens";
 import { getUserById, type Role, type User } from "@/lib/auth";
 import { auditAuth } from "@/lib/audit";
@@ -265,20 +265,25 @@ export async function redeemCode(
 
   const user = await currentUser(body.i, body.o);
   // 3.11.4: each code makes a new agent client; one person may hold only so many.
-  const quota = await clientQuotaRefusal(user.id);
-  if (quota) throw new OAuthError("access_denied", quota);
+  // 3.13.2: reserved atomically, given back once the client is recorded.
+  const slot = await reserveClientSlot(user.id);
+  if (slot.refusal !== undefined) throw new OAuthError("access_denied", slot.refusal);
   const agentClientId = newClientId();
-  await recordClient({
-    clientId: agentClientId,
-    userId: user.id,
-    role: user.role,
-    kind: "oauth",
-    label: client.name,
-    oauthClientId: client.clientId,
-    ...(body.s && { sid: body.s }),
-    createdAt: new Date().toISOString(),
-    ...(body.x && { scope: body.x }),
-  });
+  try {
+    await recordClient({
+      clientId: agentClientId,
+      userId: user.id,
+      role: user.role,
+      kind: "oauth",
+      label: client.name,
+      oauthClientId: client.clientId,
+      ...(body.s && { sid: body.s }),
+      createdAt: new Date().toISOString(),
+      ...(body.x && { scope: body.x }),
+    });
+  } finally {
+    await slot.release();
+  }
   await auditAuth({
     action: "auth.oauth_token_issued",
     outcome: "success",
