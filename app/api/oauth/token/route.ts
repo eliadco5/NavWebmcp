@@ -8,6 +8,8 @@
 // Form-encoded, RFC 6749 errors, never cached.
 import { NextRequest } from "next/server";
 import { requestInfo } from "@/lib/management/auth";
+import { withRequestSeen } from "@/lib/audit";
+import { auditOAuthRefusal } from "@/lib/audit/refusals";
 import { readTextCapped } from "@/lib/http-limits";
 import { oauthEnabled } from "@/lib/oauth/config";
 import { ClientError, authenticateClient, getOAuthClient, noteClientUsed } from "@/lib/oauth/clients";
@@ -46,6 +48,13 @@ function clientCredentials(req: NextRequest, form: URLSearchParams): { id: strin
 }
 
 export async function POST(req: NextRequest) {
+  // 3.13.1 (security P10): every event written while handling it carries the
+  // caller's address and user agent; every refusal is on the record (bounded).
+  const seen = requestInfo(req.headers);
+  return withRequestSeen(seen, () => handle(req, seen));
+}
+
+async function handle(req: NextRequest, seen: { ip?: string; userAgent?: string }): Promise<Response> {
   if (!oauthEnabled()) return oauthError("invalid_request", "OAuth is turned off.", 404);
   // 3.11.3: the bytes actually received are counted, not only the declared length.
   const body = await readTextCapped(req, 16 * 1024);
@@ -58,23 +67,29 @@ export async function POST(req: NextRequest) {
     return oauthError("invalid_request", `client_assertion_type must be ${CLIENT_ASSERTION_TYPE}.`);
   }
   const creds = assertion !== null ? { id: form.get("client_id") || assertionSubject(assertion) } : clientCredentials(req, form);
+  let serviceName: string | undefined;
+  const refused = async (error: string, description: string, status = 400) => {
+    await auditOAuthRefusal({ endpoint: "token", error, clientId: creds.id, grantType: form.get("grant_type") ?? undefined, ...(serviceName && { service: serviceName }), ...seen });
+    return oauthError(error, description, status);
+  };
   let client;
   try {
     client = await getOAuthClient(creds.id, requestInfo(req.headers).ip);
   } catch (err) {
-    if (err instanceof ClientError && err.code === "too_many_requests") return oauthError("invalid_request", err.message, 429);
-    return oauthError("invalid_client", err instanceof ClientError ? err.message : "Unknown client.", 401);
+    if (err instanceof ClientError && err.code === "too_many_requests") return refused("invalid_request", err.message, 429);
+    return refused("invalid_client", err instanceof ClientError ? err.message : "Unknown client.", 401);
   }
 
   try {
     if (assertion !== null) await verifyClientAssertion(client, assertion);
-    else if (!authenticateClient(client, creds.secret)) return oauthError("invalid_client", "Client authentication failed.", 401);
+    else if (!authenticateClient(client, creds.secret)) return refused("invalid_client", "Client authentication failed.", 401);
     // 3.11.4: a registered client in use is kept; an unused one expires.
     await noteClientUsed(client);
+    if (client.kind === "service") serviceName = client.service?.id;
     const grant = form.get("grant_type");
     // 3.11.0: a service client gets service tokens, and nothing else.
     if (client.kind === "service" && grant !== CLIENT_CREDENTIALS_GRANT) {
-      return oauthError("unauthorized_client", "A service client may only use grant_type=client_credentials.");
+      return refused("unauthorized_client", "A service client may only use grant_type=client_credentials.");
     }
     if (grant === CLIENT_CREDENTIALS_GRANT) {
       const tokens = await grantClientCredentials(client, form.get("scope") ?? undefined, form.get("resource") ?? undefined, {
@@ -93,11 +108,11 @@ export async function POST(req: NextRequest) {
       const tokens = await redeemAssertion(form.get("assertion") ?? "", client, form.get("scope") ?? undefined, form.get("resource") ?? undefined);
       return Response.json(tokens, { headers: HEADERS });
     }
-    return oauthError("unsupported_grant_type", "Use authorization_code, refresh_token, the JWT bearer grant with an ID-JAG, or client_credentials (service clients).");
+    return refused("unsupported_grant_type", "Use authorization_code, refresh_token, the JWT bearer grant with an ID-JAG, or client_credentials (service clients).");
   } catch (err) {
-    if (err instanceof OAuthError) return oauthError(err.code, err.message, err.status);
+    if (err instanceof OAuthError) return refused(err.code, err.message, err.status);
     console.warn("[oauth] token endpoint failed:", err);
-    return oauthError("server_error", "Unexpected failure; try again.", 500);
+    return refused("server_error", "Unexpected failure; try again.", 500);
   }
 }
 

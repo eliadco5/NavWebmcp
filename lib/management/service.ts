@@ -58,7 +58,8 @@ async function revoke(
 
 export const managementService: ManagementPort = {
   queryAudit: (q) => queryAudit(q),
-  verifyAudit: () => verifyAuditChain(),
+  // 3.13.1: in steps of at most 8 s, so a long trail finishes within the platform's limit.
+  verifyAudit: (fromSeq?: number) => verifyAuditChain(fromSeq ?? 0, undefined, { budgetMs: 8_000 }),
   usageSummary: (q, exclude) => getUsageSummary(q, Date.now(), exclude),
   listSessions: (f) => listSessions(f),
   listClients: (f) => listClients(f),

@@ -322,7 +322,16 @@ export async function refresh(token: string, client: OAuthClient, now = Date.now
   }
   await requireFreshClaims(rec.userId, now);
   const user = await currentUser(rec.userId, rec.role);
-  return issue(user, rec.agentClientId, rec.oauthClientId, rec.sid, rec.scope, chainStartedAt);
+  const issued = await issue(user, rec.agentClientId, rec.oauthClientId, rec.sid, rec.scope, chainStartedAt);
+  // 3.13.1 (security P10): a refresh hands out a live credential: on the record.
+  await auditAuth({
+    action: "auth.oauth_token_refreshed",
+    outcome: "success",
+    actor: { type: "agent", userId: user.id, role: user.role, assurance: "verified", ...(rec.sid && { sessionId: rec.sid }), agent: { clientId: rec.agentClientId } },
+    target: { type: "agentClient", id: rec.agentClientId },
+    detail: { oauthClientId: rec.oauthClientId },
+  });
+  return issued;
 }
 
 /** RFC 7009: revoke a refresh or access token; the agent client behind it ends. */
@@ -348,5 +357,15 @@ export async function revokeToken(token: string, client: OAuthClient): Promise<v
       if (err instanceof StoreUnavailable) throw new OAuthError("temporarily_unavailable", err.message, 503);
       throw err;
     }
+    // 3.13.1 (security P10): a connection ended: on the record (an unknown or
+    // foreign token ends nothing and is still answered 200, RFC 7009).
+    const agent = await getRecord<{ userId?: string; role?: Role }>("clients", agentClientId);
+    await auditAuth({
+      action: "auth.oauth_revoked",
+      outcome: "success",
+      actor: { type: "agent", userId: agent?.userId ?? "unknown", role: agent?.role ?? "customer", assurance: "verified", agent: { clientId: agentClientId } },
+      target: { type: "agentClient", id: agentClientId },
+      detail: { oauthClientId: client.clientId },
+    });
   }
 }

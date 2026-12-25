@@ -1,3 +1,4 @@
+import { auditDoorRefusal } from "@/lib/audit/refusals";
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import "@/lib/operations/server"; // populates the registry
@@ -87,6 +88,13 @@ export async function POST(req: NextRequest) {
 
   const isAgent = channel === "webmcp";
   const key = isAgent ? `a:webmcp-${sid}` : `h:${user.id}`;
+  // 3.13.1 (security P10): a refusal at the door is on the record too (bounded per caller).
+  const seen = requestInfo(req.headers);
+  const opAsked = typeof (body as { name?: unknown } | undefined)?.name === "string" ? String((body as { name: string }).name) : undefined;
+  const doorActor = isAgent
+    ? { type: "agent" as const, userId: user.id, role: user.role, assurance: "asserted" as const, sessionId: sid, agent: { clientId: `webmcp-${sid}`, sessionId: sid } }
+    : { type: "human" as const, userId: user.id, role: user.role, assurance: "verified" as const, sessionId: sid };
+  const door = (errorCode = "INSUFFICIENT_CREDITS") => auditDoorRefusal({ principalKey: key, actor: doorActor, channel: isAgent ? "webmcp" : "ui", operation: opAsked, errorCode, ...seen });
   return withResponseGate(
     key,
     isAgent ? "agent" : "human",
@@ -94,10 +102,12 @@ export async function POST(req: NextRequest) {
       // A caller already out of credits is answered before it queues for the lock.
       // 3.11.4: an admin's freeze of the person stops their in-page agent too.
       if (isAgent && (await personFrozen(user.id))) {
+        await door();
         return Response.json(fail("INSUFFICIENT_CREDITS", "An admin has paused this account's access; nothing was run."), { status: 429 });
       }
       const refused = await quickRefusal(key, isAgent ? "agent" : "human");
       if (refused) {
+        await door();
         return Response.json(
           { ...fail("INSUFFICIENT_CREDITS", refused.hint ?? "Out of credits; retry later."), credits: refused },
           { status: 429, headers: creditHeaders(refused) }
@@ -109,11 +119,13 @@ export async function POST(req: NextRequest) {
       if (typeof opName === "string" && opName.startsWith("ui_")) return runCall(req, user, sid, isAgent, body);
       return runLocked(req, user, sid, isAgent, body);
     },
-    (limit) =>
-      Response.json(
+    async (limit) => {
+      await door();
+      return Response.json(
         fail("INSUFFICIENT_CREDITS", gateHint(limit)),
         { status: 429, headers: { "Retry-After": "1" } }
-      )
+      );
+    }
   );
 }
 

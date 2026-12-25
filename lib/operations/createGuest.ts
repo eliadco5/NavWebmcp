@@ -24,7 +24,8 @@ export const createGuest = defineOperation({
   outputSchema: { guest: GuestSchema },
   async handler({ name, email, phone }, ctx) {
     const existing = Array.from(guestsMap.values()).find((g) => g.email === email);
-    if (existing) return fail("CONFLICT", `A guest with email ${email} already exists`);
+    // 3.13.1 (security P10): the field that collides, not its value.
+    if (existing) return fail("CONFLICT", "A guest with this email already exists.", { details: [{ path: "email", message: "Already in use" }] });
     // 3.11.4: bounded, and an id unique across instances.
     const full = atCapacity(guestsMap.size, LIMITS.guests, "guests");
     if (full) return full;

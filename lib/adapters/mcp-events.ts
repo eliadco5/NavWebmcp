@@ -10,7 +10,9 @@ import { ProtocolError, type McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { credits as creditsPort } from "@navwebmcp/server";
 import { bytesOf } from "@/lib/credits/policy";
-import { requestMeta } from "@navwebmcp/server";
+import { requestMeta, type CallMeta } from "@navwebmcp/server";
+import { auditOperation } from "@/lib/audit";
+import { auditBounded } from "@/lib/audit/bounded";
 import type { Actor } from "@navwebmcp/server";
 import { EVENTS_ERRORS, EVENTS_EXTENSION_ID, EventsError, listEventTypes, pollEvents, type Viewer } from "@/lib/events/poll";
 import { getSubscription, subscribe, unsubscribe } from "@/lib/events/webhooks/handlers";
@@ -96,11 +98,44 @@ async function settled<T extends object>(operation: string, params: unknown, c: 
   const info = admission?.admitted
     ? await admission.finish({ durationMs: performance.now() - started, responseBytes: bytesOf(result ?? null), nestedOps: 0 })
     : null;
+  // 3.13.1 (security P10): every events request is on the record like an
+  // operation call (empty polls bounded per client; data and refusals always).
+  await auditEventsCall(operation, params, actor, meta, result, failure, performance.now() - started);
   if (!result) return asProtocolError(failure);
   if (!info) return { result };
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { hinted: _h, ...rest } = info;
   return { result, credits: rest as Record<string, unknown> };
+}
+
+/** What an events request records: the type, its arguments, and for a webhook
+ *  the destination's host (never its secret). */
+function eventsInput(params: unknown): Record<string, unknown> {
+  const p = (params ?? {}) as { name?: unknown; arguments?: unknown; delivery?: { mode?: unknown; url?: unknown } };
+  let host: string | undefined;
+  try { host = typeof p.delivery?.url === "string" ? new URL(p.delivery.url).host : undefined; } catch { host = undefined; }
+  return {
+    ...(typeof p.name === "string" && { name: p.name.slice(0, 128) }),
+    ...(p.arguments !== undefined && { arguments: p.arguments }),
+    ...(p.delivery && { delivery: { ...(typeof p.delivery.mode === "string" && { mode: p.delivery.mode.slice(0, 20) }), ...(host && { host }) } }),
+  };
+}
+
+async function auditEventsCall(operation: string, params: unknown, actor: Actor, meta: CallMeta, result: unknown, failure: unknown, ms: number): Promise<void> {
+  const err = failure instanceof EventsError ? failure : undefined;
+  const ok = result !== undefined && failure === undefined;
+  const code = err ? (err.code === EVENTS_ERRORS.Forbidden ? "FORBIDDEN" : err.code === EVENTS_ERRORS.NotFound ? "NOT_FOUND" : err.code === EVENTS_ERRORS.ResourceExhausted ? "RATE_LIMITED" : `EVENTS_${Math.abs(err.code)}`) : failure ? "HANDLER_ERROR" : undefined;
+  const events = (result as { events?: unknown[] } | undefined)?.events;
+  const record = () => auditOperation({
+    operation, input: eventsInput(params), success: ok, ...(code && { errorCode: code }),
+    output: ok ? { ...(Array.isArray(events) && { events: events.length }) } : { code: err?.code, message: err?.message },
+    actor, meta, durationMs: Math.round(ms),
+  });
+  if (ok && operation === "events/poll" && Array.isArray(events) && events.length === 0) {
+    await auditBounded(`poll-empty:${actor.agent?.clientId ?? actor.userId}`, operation, record);
+    return;
+  }
+  await record();
 }
 
 function asProtocolError(err: unknown): never {
@@ -144,7 +179,12 @@ export function registerEvents(server: McpServer): void {
     try {
       const { result: prepared, credits } = await settled("events/stream", params, c, actor, () => prepareStream(params, viewer));
       const sid = c.http?.authInfo?.extra?.sid as string | undefined;
-      await runStream(prepared, viewer, { notify: (method, p) => notify({ method, params: p }), signal }, { subscriptionId: id, ...(sid && { sid }) });
+      const ended = await runStream(prepared, viewer, { notify: (method, p) => notify({ method, params: p }), signal }, { subscriptionId: id, ...(sid && { sid }) });
+      // 3.13.1 (security P10): the close is on the record too, with how many events went out.
+      await auditOperation({
+        operation: "events/stream.closed", input: eventsInput(params), success: true, output: { ...ended },
+        actor, meta: { ...requestMeta("mcp", c.http?.req?.headers), callId: globalThis.crypto.randomUUID() },
+      });
       return { resultType: "complete", _meta: { [SUBSCRIPTION_ID_KEY]: id, ...(credits && { [CREDITS_META_KEY]: credits }) } };
     } finally {
       unregister();

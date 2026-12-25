@@ -1,6 +1,8 @@
 import { cookies } from "next/headers";
 import { createBugReportHandler } from "@navwebmcp/bug-reporter-server";
-import { authenticateSession } from "@/lib/management/auth";
+import { authenticateSession, requestInfo } from "@/lib/management/auth";
+import { auditAdmin, humanActor } from "@/lib/audit";
+import { auditRouteRefusal } from "@/lib/audit/refusals";
 import { isResponse, requireAdmin } from "@/lib/management/guard";
 import { attachments, reportStore, uploadTokens, EXTRA_SINKS, MAX_BODY_BYTES } from "./server";
 import { canAccess, getOpByName, type Principal } from "@navwebmcp/server";
@@ -40,5 +42,14 @@ export const bugReportHandler = createBugReportHandler({
   uploadTokens,
   maxBodyBytes: MAX_BODY_BYTES,
   secretPatterns: APP_SECRET_PATTERNS,
+  // 3.13.1 (security P10): every attachment download, by whom, which report and kind.
+  onAccess: async ({ req, reportId, kind, allowed }) => {
+    const info = requestInfo(req.headers);
+    const { user, sid } = await authenticateSession(await cookies(), info);
+    if (!user) return;
+    const target = { type: "bugReport", id: reportId };
+    if (allowed) await auditAdmin({ action: "admin.bugreport_attachment_read", outcome: "success", actor: humanActor(user, sid), ...info, target, detail: { kind } });
+    else await auditRouteRefusal({ action: "admin.bugreport_attachment_read", actor: humanActor(user, sid), errorCode: "FORBIDDEN", target, ...info });
+  },
   filterCalls: (calls, reporter) => reporterMayReplay(calls, reporter as never),
 });

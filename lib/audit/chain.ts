@@ -33,6 +33,16 @@ export function computeHash(prevHash: string, seq: number, body: AuditEventBody)
     .digest("hex");
 }
 
+/** 3.13.1 (security P10): a MAC over a chain marker (the head, the retention
+ *  floor, the high-water mark), so it can't be moved without the key. */
+export function markerMac(kind: string, seq: number, hash = ""): string {
+  const k = key();
+  return (k === null ? crypto.createHash("sha256") : crypto.createHmac("sha256", k))
+    .update(`audit-${kind}\n${seq}\n${hash}`)
+    .digest("hex")
+    .slice(0, 32);
+}
+
 export function link(body: AuditEventBody, prev: { seq: number; hash: string }): AuditEvent {
   const seq = prev.seq + 1;
   return { ...body, seq, prevHash: prev.hash, hash: computeHash(prev.hash, seq, body) };
@@ -51,6 +61,13 @@ export interface ChainVerification {
   lastSeq?: number;
   /** First event that doesn't verify, and why. */
   brokenAt?: { seq: number; id: string; reason: "hash_mismatch" | "link_mismatch" | "seq_gap" };
+  /** 3.13.1: the trail itself is incomplete: the head's signature, a rolled-back
+   *  head, events missing below the authorised retention floor, or none at all. */
+  problem?: "head_unsigned" | "head_mismatch" | "head_rolled_back" | "prefix_missing" | "events_missing";
+  /** 3.13.1: verification stopped at its time budget; continue from here. */
+  resumeFrom?: number;
+  /** 3.13.1: events kept in memory that the durable trail doesn't have yet. */
+  undelivered?: number;
 }
 
 /**

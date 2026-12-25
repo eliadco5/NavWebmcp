@@ -1,3 +1,5 @@
+import { auditDoorRefusal, auditTokenRejection } from "@/lib/audit/refusals";
+import { claimsForToken, inspectRejectedToken } from "@/lib/auth-tokens";
 import { createMcpHandler, withMcpAuth } from "mcp-handler";
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import { formatFromRequest, formatText, getMcpContext, registerMcpTools, setAppsHost, setSiteOrigin, withMcpAuthRole } from "@/lib/adapters/mcp";
@@ -72,9 +74,15 @@ const mcpHandler = createMcpHandler(
 // authorising session an admin revoked) — see lib/management/auth.ts.
 async function verifyToken(req: Request, bearer?: string): Promise<AuthInfo | undefined> {
   if (!bearer) return undefined;
-  if (bearer.startsWith(`${SERVICE_TOKEN_PREFIX}.`)) return verifyServiceToken(bearer);
+  if (bearer.startsWith(`${SERVICE_TOKEN_PREFIX}.`)) return verifyServiceToken(bearer, () => requestInfo(req.headers));
   const claims = await authenticateAgentToken(bearer, requestInfo(req.headers));
-  if (!claims) return undefined;
+  if (!claims) {
+    // 3.13.1 (security P10): a token that doesn't verify is on the record (why,
+    // and whose when its signature checks out; never the token). A revoked or
+    // deprovisioned one was recorded by authenticateAgentToken.
+    if (!claimsForToken(bearer)) await auditTokenRejection({ surface: "mcp", rejection: inspectRejectedToken(bearer), ...requestInfo(req.headers) });
+    return undefined;
+  }
   const { user, scope } = claims;
   // A read-only token (2.10.0) doesn't carry the write OAuth scope.
   const scopes = scope?.permissions && !scope.permissions.includes("write")
@@ -99,10 +107,17 @@ async function verifyToken(req: Request, bearer?: string): Promise<AuthInfo | un
 // /api/oauth/token, or minted by an admin): signature, audience, expiry and the
 // service's revocation, as on /api/service/call. Over MCP it reaches only the
 // public operations on its list; internal ones stay on /api/service/call.
-async function verifyServiceToken(bearer: string): Promise<AuthInfo | undefined> {
+async function verifyServiceToken(bearer: string, seenOf?: () => { ip?: string; userAgent?: string }): Promise<AuthInfo | undefined> {
   const claims = claimsForServiceToken(bearer);
   // 3.12.2 (security P7): a revocation that can't be read refuses the token.
-  if (!claims || (await serviceTokenRevoked(claims).catch(() => true))) return undefined;
+  if (!claims) {
+    await auditTokenRejection({ surface: "mcp", rejection: inspectRejectedToken(bearer), ...seenOf?.() });
+    return undefined;
+  }
+  if (await serviceTokenRevoked(claims).catch(() => true)) {
+    await auditTokenRejection({ surface: "mcp", rejection: { kind: "service", reason: "revoked", serviceId: claims.id }, ...seenOf?.() });
+    return undefined;
+  }
   const service: ServiceIdentity = {
     id: claims.id,
     operations: publicOperations(claims.operations),
@@ -167,6 +182,17 @@ async function gatedMcp(req: Request): Promise<Response> {
   const service = auth?.extra?.service as ServiceIdentity | undefined;
   const key = service ? `s:${service.id}` : `a:${auth?.clientId ?? (auth?.extra?.userId as string | undefined) ?? "anonymous"}`;
   const first = await bodyMessages(req);
+  // 3.13.1 (security P10): refusals at the door are on the record (bounded per caller).
+  const door = () => auditDoorRefusal({
+    principalKey: key,
+    actor: {
+      type: "agent", userId: (auth?.extra?.userId as string | undefined) ?? "anonymous", role: (auth?.extra?.role as Role | undefined) ?? "customer",
+      assurance: "verified", ...(auth?.extra?.sid ? { sessionId: auth.extra.sid as string } : {}), agent: { clientId: auth?.clientId ?? "" },
+    },
+    channel: "mcp",
+    operation: first.find((m) => m.method === "tools/call") ? String((first.find((m) => m.method === "tools/call")!.params as { name?: unknown } | undefined)?.name ?? "tools/call") : String(first[0]?.method ?? "mcp"),
+    ...requestInfo(req.headers),
+  });
   if (first.some((m) => m.method === "events/stream")) return streamMcp(req, first, key, auth);
   // A 2025-era client cancels a push stream with notifications/cancelled, on a
   // request of its own: stop that stream if it is open on this instance.
@@ -180,9 +206,10 @@ async function gatedMcp(req: Request): Promise<Response> {
   // they made: in-flight requests per person, and an admin's freeze of the person.
   const personKey = !service && auth?.extra?.userId ? `u:${auth.extra.userId as string}` : undefined;
   const run = (fn: () => Promise<Response>) => personKey
-    ? withResponseGate(personKey, "person", fn, async (limit) => refusal(await bodyMessages(req), gateHint(limit), 1000, formatFromRequest(req)))
+    ? withResponseGate(personKey, "person", fn, async (limit) => { await door(); return refusal(await bodyMessages(req), gateHint(limit), 1000, formatFromRequest(req)); })
     : fn();
   if (personKey && (await personFrozen(auth!.extra!.userId as string))) {
+    await door();
     return refusal(first, "An admin has paused this account's access; nothing was run.", undefined, formatFromRequest(req));
   }
   return run(() => withResponseGate(
@@ -209,11 +236,14 @@ async function gatedMcp(req: Request): Promise<Response> {
       // a frozen or out-of-credit caller can't keep reading resources either.
       if (!service && messages.some((m) => m.id !== undefined && m.id !== null && typeof m.method === "string" && m.method !== "initialize")) {
         const refused = await quickRefusal(key, "agent");
-        if (refused) return refusal(messages, refused.hint ?? "Out of credits; retry later.", refused.retryAfterMs, formatFromRequest(req));
+        if (refused) {
+          await door();
+          return refusal(messages, refused.hint ?? "Out of credits; retry later.", refused.retryAfterMs, formatFromRequest(req));
+        }
       }
       return lockedMcp(req);
     },
-    async (limit) => refusal(await bodyMessages(req), gateHint(limit), 1000, formatFromRequest(req))
+    async (limit) => { await door(); return refusal(await bodyMessages(req), gateHint(limit), 1000, formatFromRequest(req)); }
   ));
 }
 

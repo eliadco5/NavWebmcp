@@ -1,6 +1,7 @@
 // What the rest of the app calls to write the SOC2 audit trail. Each recorder
 // builds a versioned event, redacts it, appends it to the hash-chained store,
 // then hands it to the export sinks without making the caller wait for them.
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Principal } from "@navwebmcp/server";
 import type { Actor, Channel, CallMeta, Operation } from "@navwebmcp/server";
 import { redact } from "./redact";
@@ -13,7 +14,7 @@ import {
 } from "./types";
 
 export type { AuditEvent, AuditTarget, AuditOutcome, AuditCategory } from "./types";
-export { queryAudit, verifyAuditChain, enforceRetention, isDurable, retentionDays } from "./store";
+export { queryAudit, verifyAuditChain, enforceRetention, isDurable, retentionDays, undeliveredAuditEvents } from "./store";
 
 /** Run the sinks after the response when Next can (after()), else in the background. */
 async function exportLater(event: AuditEvent) {
@@ -171,7 +172,16 @@ export interface ControlAudit {
   detail?: Record<string, unknown>;
 }
 
+/** 3.13.1 (security P10): the caller's address and user agent for every
+ *  control event written while handling one request (the OAuth endpoints),
+ *  without threading them through every function. */
+const seenStore = new AsyncLocalStorage<{ ip?: string; userAgent?: string }>();
+export function withRequestSeen<T>(seen: { ip?: string; userAgent?: string }, fn: () => Promise<T>): Promise<T> {
+  return seenStore.run(seen, fn);
+}
+
 function control(category: AuditCategory, a: ControlAudit): Promise<AuditEvent | null> {
+  const seen = seenStore.getStore();
   return record({
     v: AUDIT_EVENT_VERSION,
     id: crypto.randomUUID(),
@@ -182,8 +192,8 @@ function control(category: AuditCategory, a: ControlAudit): Promise<AuditEvent |
     errorCode: a.errorCode,
     actor: a.actor,
     channel: a.channel ?? "ui",
-    ip: a.ip,
-    userAgent: a.userAgent?.slice(0, 300),
+    ip: a.ip ?? seen?.ip,
+    userAgent: (a.userAgent ?? seen?.userAgent)?.slice(0, 300),
     target: a.target,
     output: a.detail ? redact(a.detail) : undefined,
     // 3.13.0: service management is marked by the server (its target is the route's own).

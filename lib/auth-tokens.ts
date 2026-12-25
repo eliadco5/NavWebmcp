@@ -462,3 +462,43 @@ export function getOrProvisionUser(
   cookieStore.set(SESSION_COOKIE, createSession(alice, sid), COOKIE_OPTS);
   return { user: alice, provisioned: true, sid };
 }
+
+// ── Why a bearer token was refused (NavWebMcp 3.13.1, security P10) ──────────
+
+export interface TokenRejection {
+  kind: "agent" | "service" | "unknown";
+  /** invalid: no valid signature (anonymous); expired; audience: another resource;
+   *  malformed: signed by us but not a token we'd accept. */
+  reason: "invalid" | "expired" | "audience" | "malformed";
+  /** Who it names, only when the signature checks out. */
+  clientId?: string;
+  userId?: string;
+  serviceId?: string;
+}
+
+/** For the audit trail: what a refused token was, never its value. */
+export function inspectRejectedToken(token: string, now = Date.now()): TokenRejection {
+  if (token.startsWith(`${AGENT_TOKEN_PREFIX}.`)) {
+    const payload = verifySigned(DOMAIN_TOKEN, token.slice(AGENT_TOKEN_PREFIX.length + 1));
+    if (!payload) return { kind: "agent", reason: "invalid" };
+    const [userId, , expStr, audHash, cid] = payload.split(".");
+    const who = { kind: "agent" as const, ...(userId && { userId: userId.slice(0, 64) }), ...(cid && { clientId: cid.slice(0, 64) }) };
+    if (!(Number(expStr) > now)) return { ...who, reason: "expired" };
+    if (audHash !== djb2(MCP_RESOURCE)) return { ...who, reason: "audience" };
+    return { ...who, reason: "malformed" };
+  }
+  if (token.startsWith(`${SERVICE_TOKEN_PREFIX}.`)) {
+    const payload = verifySigned(DOMAIN_SERVICE, token.slice(SERVICE_TOKEN_PREFIX.length + 1));
+    if (!payload) return { kind: "service", reason: "invalid" };
+    try {
+      const { i, e, a } = JSON.parse(payload) as { i?: unknown; e?: unknown; a?: unknown };
+      const who = { kind: "service" as const, ...(typeof i === "string" && { serviceId: i.slice(0, 64) }) };
+      if (!(typeof e === "number" && e > now)) return { ...who, reason: "expired" };
+      if (a !== djb2(MCP_RESOURCE)) return { ...who, reason: "audience" };
+      return { ...who, reason: "malformed" };
+    } catch {
+      return { kind: "service", reason: "invalid" };
+    }
+  }
+  return { kind: "unknown", reason: "invalid" };
+}
