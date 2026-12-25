@@ -23,6 +23,35 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.12.3
+
+Security phase P8 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): events and the
+service life cycle, 6 findings. PATCH: no field, code or Result shape changed (SPEC 13.4.7, 13.4.9,
+13.4.10 state what was always meant).
+
+- **A webhook grant never outlives its token.** `refreshBefore` is at most the expiry of the
+  token that created or last refreshed the subscription, on both control paths, and that is what
+  the client is told; delivery ends a grant whose token has expired. Refreshing with a newer token
+  extends it. So no subscription outlasts the agent client its owner sees and can revoke.
+- **Services don't hold event subscriptions.** One caller mapping (`lib/events/viewer.ts`) for
+  every events method on both control paths: a service token is refused (`-32024`) before any
+  slot, verification request or record, and delivery ends a subscription stored for a service.
+  Revoking or deleting a service also removes every subscription under its identity, so the admin
+  list no longer shows it.
+- **The experimental control path is metered.** With `EVENTS_WEBHOOK_CONTROL=experimental`,
+  `events/subscribe` and `events/unsubscribe` are admitted by credits and the freeze first
+  (`-32025` when refused, nothing sent or stored) and settled after, as on the default path.
+- **A deleted or re-minted service gets nothing at its old webhook.** Deleting a service client
+  removes its webhook; registering or minting again without `webhook` drops the previous one
+  unless `keepWebhook: true`; delivery skips a webhook set before the service was last revoked.
+  The admin listing and the register, mint and revoke responses say whether a webhook is active
+  and where (origin and path; never the secret or a query).
+- **Events follow the organisation's per-operation denies.** Each event type names the read
+  operations that expose its data; it is listed, subscribable and delivered only while the
+  caller, with their current grants, denies and token scope, may call one of them, scoped token
+  or not. Stream re-checks and the check before each webhook delivery re-resolve the person
+  (demo mode, SSO groups, the permissions platform), so a deny added later ends both.
+
 ## 3.12.2
 
 Security phase P7 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): what happens when

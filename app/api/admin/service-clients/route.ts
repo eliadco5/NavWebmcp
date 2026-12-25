@@ -6,7 +6,8 @@ import { requireAdmin, isResponse } from "@/lib/management/guard";
 import { listRecords, StoreUnavailable, unavailableResponse } from "@/lib/management/records";
 import { revokeService } from "@/lib/management/service-tokens";
 import { serviceGrantProblems } from "@/lib/services/grant";
-import { setServiceWebhook, webhookUrlProblem } from "@/lib/services/webhooks";
+import { applyWebhookChoice, removeServiceWebhook, webhookSummary, webhookUrlProblem } from "@/lib/services/webhooks";
+import { removeSubscriptionsOf } from "@/lib/events/webhooks/store";
 import { serviceTokenProblems } from "@/lib/auth-tokens";
 import { ENDPOINTS, issuer, oauthEnabled } from "@/lib/oauth/config";
 import { clientCredentialsEnabled } from "@/lib/oauth/client-credentials";
@@ -52,7 +53,12 @@ export async function GET(req: NextRequest) {
     return Response.json({ success: false, error: { code: "UNAVAILABLE", message: "The client store can't be read right now; retry shortly.", retryable: true } }, { status: 503 });
   }
   const all = await listRecords<OAuthClient>("oauthClients");
-  return Response.json({ success: true, data: { tokenEndpoint: tokenEndpoint(), clients: all.filter((c) => c.kind === "service").map(publicServiceClient) } });
+  // 3.12.3 (security P8): whether each has an active webhook, and where.
+  const clients = await Promise.all(all.filter((c) => c.kind === "service").map(async (c) => {
+    const pub = publicServiceClient(c);
+    return { ...pub, webhook: await webhookSummary(pub.service ?? pub.clientId) };
+  }));
+  return Response.json({ success: true, data: { tokenEndpoint: tokenEndpoint(), clients } });
 }
 
 export async function POST(req: NextRequest) {
@@ -60,7 +66,7 @@ export async function POST(req: NextRequest) {
   if (isResponse(admin)) return admin;
   const off = unavailable();
   if (off) return off;
-  const body = (await readJsonOrEmpty(req)) as { id?: unknown; operations?: unknown; owner?: unknown; webhook?: unknown; jwks?: unknown; jwksUri?: unknown };
+  const body = (await readJsonOrEmpty(req)) as { id?: unknown; operations?: unknown; owner?: unknown; webhook?: unknown; keepWebhook?: unknown; jwks?: unknown; jwksUri?: unknown };
   const owner = body.owner === undefined ? admin.user.id : body.owner;
   const problems = [...serviceGrantProblems(body.id, body.operations, owner, admin.user), ...keyProblems(body.jwks, body.jwksUri)];
   // 3.11.4: delegating what the admin is denied is a denial, on the record.
@@ -78,7 +84,8 @@ export async function POST(req: NextRequest) {
     { id, operations: body.operations as string[], owner: owner as string },
     { ...(body.jwks !== undefined && { jwks: body.jwks as { keys: Record<string, unknown>[] } }), ...(typeof body.jwksUri === "string" && { jwksUri: body.jwksUri }) },
   );
-  const webhookSecret = webhook ? await setServiceWebhook(id, webhook.url as string, admin.user.id) : undefined;
+  // 3.12.3: without a webhook (and without keepWebhook: true), the previous one goes.
+  const webhookSecret = await applyWebhookChoice(id, webhook ? { url: webhook.url as string } : undefined, body.keepWebhook === true, admin.user.id);
   await auditAdmin({
     action: "admin.service_client_registered", outcome: "success", actor: admin.actor,
     ip: admin.info.ip, userAgent: admin.info.userAgent, target: { type: "service", id },
@@ -89,6 +96,7 @@ export async function POST(req: NextRequest) {
     data: {
       ...publicServiceClient(client), tokenEndpoint: tokenEndpoint(),
       ...(secret && { clientSecret: secret }), ...(webhookSecret && { webhookSecret }),
+      webhook: await webhookSummary(id),
     },
   });
 }
@@ -131,6 +139,9 @@ export async function DELETE(req: NextRequest) {
   const client = await getServiceClient(id as string);
   if (!client || client.disabled) return notFound(id as string);
   await disableServiceClient(client);
+  // 3.12.3 (security P8): its webhook and any event subscriptions under its identity go too.
+  await removeServiceWebhook(id as string, admin.user.id);
+  await removeSubscriptionsOf(`user:service:${id as string}`);
   // Every service token issued for it so far is refused on its next call, everywhere.
   let rec;
   try {
@@ -149,5 +160,5 @@ export async function DELETE(req: NextRequest) {
     ip: admin.info.ip, userAgent: admin.info.userAgent, target: { type: "service", id: id as string },
     detail: { notBefore: new Date(rec.notBefore).toISOString() },
   });
-  return Response.json({ success: true, data: { service: id, deleted: true, revokedBefore: rec.at } });
+  return Response.json({ success: true, data: { service: id, deleted: true, revokedBefore: rec.at, webhook: { active: false } } });
 }

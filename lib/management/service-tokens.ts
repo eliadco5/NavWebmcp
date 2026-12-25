@@ -25,3 +25,9 @@ export async function serviceTokenRevoked(claims: { id: string; iat: number }): 
   const rec = await getRecordStrict<ServiceRevocation>("serviceRevocations", claims.id, { graceMs: 30_000 });
   return rec !== null && claims.iat <= rec.notBefore;
 }
+
+/** 3.12.3: when the service was last revoked (ms), or null. StoreUnavailable when unreadable. */
+export async function serviceRevokedAt(id: string): Promise<number | null> {
+  const rec = await getRecordStrict<ServiceRevocation>("serviceRevocations", id, { graceMs: 30_000 });
+  return rec ? rec.notBefore : null;
+}
