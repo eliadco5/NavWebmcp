@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { createBugReportHandler } from "@navwebmcp/bug-reporter-server";
 import { authenticateSession } from "@/lib/management/auth";
+import { isResponse, requireAdmin } from "@/lib/management/guard";
 import { attachments, reportStore, uploadTokens, EXTRA_SINKS, MAX_BODY_BYTES } from "./server";
 
 // Separate from /api/call on purpose: a report bundle is large (console,
@@ -17,7 +18,8 @@ async function sessionUser() {
 export const bugReportHandler = createBugReportHandler({
   authorize: {
     submit: sessionUser,
-    read: async () => (await sessionUser())?.role === "admin",
+    // 3.11.4: like getBugReport, so an organisation's deny of it holds here too.
+    read: async (req: Request) => !isResponse(await requireAdmin(req, "admin.bugreport_read")),
   },
   store: reportStore,
   attachments,

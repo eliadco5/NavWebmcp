@@ -39,6 +39,7 @@ function agentView(ctx: OperationContext) {
       ? { ...e, output: { masked: true, ...(e.errorCode && { code: e.errorCode }) } }
       : e;
   return {
+    keep,
     events: <T extends AuditLike>(events: T[]): T[] => events.filter(keep).map(scrub),
     exclude: () => ({ channels: ["service"], operationPrefixes: ["internal:"] }),
   };
@@ -159,8 +160,10 @@ export const queryAuditOp = defineOperation({
   async handler(input, ctx) {
     const s = svc();
     if (!s) return UNAVAILABLE();
-    const { events: all, nextBeforeSeq } = await s.queryAudit(input);
     const view = agentView(ctx);
+    // 3.11.4 (security P5): hidden events are left out inside the query, so the
+    // page and its cursor are made of what the agent may see.
+    const { events: all, nextBeforeSeq } = await s.queryAudit({ ...input, ...(view && { visible: view.keep }) });
     const events = view ? view.events(all) : all;
     return ok(clean({ count: events.length, events, ...(nextBeforeSeq !== undefined && { nextBeforeSeq }) }) as never);
   },
@@ -208,7 +211,7 @@ export const getEntityHistory = defineOperation({
     const events: Awaited<ReturnType<typeof s.queryAudit>>["events"] = [];
     let beforeSeq: number | undefined;
     do {
-      const page = await s.queryAudit({ targetType: type, targetId: id, limit: 200, beforeSeq });
+      const page = await s.queryAudit({ targetType: type, targetId: id, limit: 200, beforeSeq, ...(view && { visible: view.keep }) });
       events.push(...(view ? view.events(page.events) : page.events));
       beforeSeq = page.nextBeforeSeq;
     } while (beforeSeq !== undefined && events.length < LIMIT);

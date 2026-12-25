@@ -62,7 +62,11 @@ export async function POST(req: NextRequest) {
   if (off) return off;
   const body = (await readJsonOrEmpty(req)) as { id?: unknown; operations?: unknown; owner?: unknown; webhook?: unknown; jwks?: unknown; jwksUri?: unknown };
   const owner = body.owner === undefined ? admin.user.id : body.owner;
-  const problems = [...serviceGrantProblems(body.id, body.operations, owner), ...keyProblems(body.jwks, body.jwksUri)];
+  const problems = [...serviceGrantProblems(body.id, body.operations, owner, admin.user), ...keyProblems(body.jwks, body.jwksUri)];
+  // 3.11.4: delegating what the admin is denied is a denial, on the record.
+  if (problems.some((x) => x.includes("not permitted for you"))) {
+    await auditAdmin({ action: "admin.service_client_registered", outcome: "denied", errorCode: "FORBIDDEN", actor: admin.actor, ...admin.info, detail: { operations: body.operations } });
+  }
   const webhook = body.webhook as { url?: unknown } | undefined;
   if (webhook !== undefined) {
     const p = typeof webhook === "object" && webhook !== null ? webhookUrlProblem(webhook.url) : "webhook: { url }.";

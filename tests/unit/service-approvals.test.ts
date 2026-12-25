@@ -102,7 +102,7 @@ describe('asking', () => {
   it("a service with an owner gets CONFIRMATION_REQUIRED, for its owner; nothing it sends runs it", async () => {
     const { body: m } = await mint({ id: 'ops', operations: OPS })
     expect(m.data.owner).toBe('u_bob')
-    const asked = await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_001' })
+    const asked = await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002' })
     expect(asked.status).toBe(200)
     expect(asked.body.error.code).toBe('CONFIRMATION_REQUIRED')
     const c = asked.body.error.confirmation
@@ -116,18 +116,18 @@ describe('asking', () => {
     expect(ttl).toBeGreaterThan(23 * 3600_000)
     expect(ttl).toBeLessThanOrEqual(24 * 3600_000)
     // Its own say-so never runs it: confirm: true, a dryRun's token, the bare token.
-    expect((await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_001', confirm: true })).body.error.code).toBe('CONFIRMATION_REQUIRED')
-    const dry = await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_001', dryRun: true })
+    expect((await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002', confirm: true })).body.error.code).toBe('CONFIRMATION_REQUIRED')
+    const dry = await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002', dryRun: true })
     const dryToken = dry.body.data.confirmation.token
-    expect((await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_001', confirmationToken: dryToken })).body.error.code).toBe('CONFIRMATION_REQUIRED')
-    expect((await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_001', confirmationToken: c.token })).body.error.code).toBe('CONFIRMATION_REQUIRED')
-    expect((await reservation('res_001'))?.status).toBe('checked-in')
+    expect((await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002', confirmationToken: dryToken })).body.error.code).toBe('CONFIRMATION_REQUIRED')
+    expect((await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002', confirmationToken: c.token })).body.error.code).toBe('CONFIRMATION_REQUIRED')
+    expect((await reservation('res_002'))?.status).toBe('pending')
     expect((await action(m.data.token, c.actionId)).body.data).toMatchObject({ status: 'pending', operation: 'cancelAnyReservation' })
   })
 
   it('lists it in its owner\'s queue, and only theirs', async () => {
     const { body: m } = await mint({ id: 'ops', operations: OPS })
-    const c = (await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_001' })).body.error.confirmation
+    const c = (await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002' })).body.error.confirmation
     const { approvalsPort } = await import('@navwebmcp/server')
     expect((await approvalsPort().listPending('u_bob')).map((r) => r.id)).toEqual([c.actionId])
     expect(await approvalsPort().listPending('u_carol')).toEqual([])
@@ -142,19 +142,19 @@ describe('deciding', () => {
     expect(m.data.webhookSecret).toMatch(/^whsec_/)
     const audit: Any[] = []
     const s = await import('@navwebmcp/server')
-    const c = (await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_001' })).body.error.confirmation
+    const c = (await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002' })).body.error.confirmation
     expect((await decide('u_alice', c.actionId, 'approved')).status).toBe(403)
     s.installAuditRecorder((async (e: Any) => { audit.push(e) }) as Any)
     const ok = await decide('u_bob', c.actionId, 'approved')
     expect(ok.body).toMatchObject({ ok: true, status: 'approved', outcome: { status: 'succeeded' } })
-    expect(await reservation('res_001')).toBeUndefined() // cancelled: removed
+    expect(await reservation('res_002')).toBeUndefined() // cancelled: removed
     const ran = audit.find((e) => e.operation === 'cancelAnyReservation')
     expect(ran).toMatchObject({ success: true, actor: { type: 'system', userId: 'service:ops' }, meta: { channel: 'service', approvedBy: 'user-site' } })
     // The action, a re-call with the token (nothing runs again), the webhook.
     const a = await action(m.data.token, c.actionId)
     expect(a.body.data).toMatchObject({ status: 'approved', outcome: { status: 'succeeded' } })
     audit.length = 0
-    const again = await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_001', confirmationToken: c.token })
+    const again = await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002', confirmationToken: c.token })
     expect(again.body).toMatchObject({ success: true, data: { cancelled: true } })
     expect(audit.find((e) => e.operation === 'cancelAnyReservation')?.meta.idempotencyReplayed).toBe(true)
     const hook = await until(() => received.find((r) => r.url === HOOK))
@@ -167,10 +167,10 @@ describe('deciding', () => {
 
   it('declined: nothing runs, the re-call is CONFIRMATION_DENIED, the webhook says declined', async () => {
     const { body: m } = await mint({ id: 'ops', operations: OPS, webhook: { url: HOOK } })
-    const c = (await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_001' })).body.error.confirmation
+    const c = (await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002' })).body.error.confirmation
     expect((await decide('u_bob', c.actionId, 'declined')).body.status).toBe('declined')
-    expect((await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_001', confirmationToken: c.token })).body.error.code).toBe('CONFIRMATION_DENIED')
-    expect((await reservation('res_001'))?.status).toBe('checked-in')
+    expect((await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002', confirmationToken: c.token })).body.error.code).toBe('CONFIRMATION_DENIED')
+    expect((await reservation('res_002'))?.status).toBe('pending')
     expect((await action(m.data.token, c.actionId)).body.data.status).toBe('declined')
     const hook = await until(() => received.find((r) => r.url === HOOK))
     expect(hook.body.data.status).toBe('declined')
@@ -178,13 +178,13 @@ describe('deciding', () => {
 
   it('a service revoked before the approval: the approved run is refused', async () => {
     const { body: m } = await mint({ id: 'ops', operations: OPS })
-    const c = (await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_001' })).body.error.confirmation
+    const c = (await call(m.data.token, 'cancelAnyReservation', { reservationId: 'res_002' })).body.error.confirmation
     await new Promise((r) => setTimeout(r, 5))
     const route = await import('@/app/api/admin/service-tokens/route')
     await route.DELETE(new Request('http://localhost/api/admin/service-tokens', { headers: { 'Content-Type': 'application/json', Origin: 'http://localhost' }, method: 'DELETE', body: JSON.stringify({ id: 'ops' }) }) as Any)
     const ok = await decide('u_bob', c.actionId, 'approved')
     expect(ok.body.outcome).toMatchObject({ status: 'failed', error: { code: 'FORBIDDEN' } })
-    expect((await reservation('res_001'))?.status).toBe('checked-in')
+    expect((await reservation('res_002'))?.status).toBe('pending')
   })
 })
 
@@ -201,11 +201,11 @@ describe('still refused', () => {
       }))
     }
     const noOwner = s.serviceContext({ id: 'ops', operations: OPS }, 'svc.t')
-    expect((await s.execute('cancelAnyReservation', { reservationId: 'res_001' }, noOwner) as Any).error.message).toContain('has no owner')
+    expect((await s.execute('cancelAnyReservation', { reservationId: 'res_002' }, noOwner) as Any).error.message).toContain('has no owner')
     const owned = s.serviceContext({ id: 'ops', operations: [...OPS, 'compositeCancel'], owner: 'u_bob' }, 'svc.t')
-    const nested = await s.execute('compositeCancel', { reservationId: 'res_001' }, owned) as Any
+    const nested = await s.execute('compositeCancel', { reservationId: 'res_002' }, owned) as Any
     expect(nested.error.code).toBe('FORBIDDEN')
-    expect((await reservation('res_001'))?.status).toBe('checked-in')
+    expect((await reservation('res_002'))?.status).toBe('pending')
     expect(s.serviceRefusal({ id: 'ops', owner: 'u_bob' }, s.getOpByName().get('payBill')!, true)).toContain('enter something on the site')
     expect((await mint({ id: 'ops', operations: ['payBill'] })).status).toBe(400)
     expect((await mint({ id: 'ops', operations: OPS, owner: 'u_alice' })).status).toBe(400)
@@ -217,7 +217,7 @@ describe('the actions endpoint and webhook delivery', () => {
   it('only the service that asked sees its action; no token is 401', async () => {
     const { body: a } = await mint({ id: 'ops', operations: OPS })
     const { body: b } = await mint({ id: 'other', operations: OPS })
-    const c = (await call(a.data.token, 'cancelAnyReservation', { reservationId: 'res_001' })).body.error.confirmation
+    const c = (await call(a.data.token, 'cancelAnyReservation', { reservationId: 'res_002' })).body.error.confirmation
     expect((await action(b.data.token, c.actionId)).status).toBe(404)
     expect((await action(undefined, c.actionId)).status).toBe(401)
     expect((await action(a.data.token, '0'.repeat(32))).status).toBe(404)

@@ -33,7 +33,11 @@ export async function POST(req: NextRequest) {
   }
   const body = (await readJsonOrEmpty(req)) as { id?: unknown; operations?: unknown; expiresInS?: unknown; owner?: unknown; webhook?: unknown };
   const owner = body.owner === undefined ? admin.user.id : body.owner;
-  const problems = serviceGrantProblems(body.id, body.operations, owner);
+  const problems = serviceGrantProblems(body.id, body.operations, owner, admin.user);
+  // 3.11.4: delegating what the admin is denied is a denial, on the record.
+  if (problems.some((x) => x.includes("not permitted for you"))) {
+    await auditAdmin({ action: "admin.service_token_issued", outcome: "denied", errorCode: "FORBIDDEN", actor: admin.actor, ...admin.info, detail: { operations: body.operations } });
+  }
   if (body.expiresInS !== undefined && (typeof body.expiresInS !== "number" || !Number.isFinite(body.expiresInS))) {
     problems.push("expiresInS: a number of seconds.");
   }

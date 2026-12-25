@@ -12,7 +12,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { fromJsonSchema, type JsonSchemaValidator, type jsonSchemaValidator } from "@modelcontextprotocol/server";
 import { getOpByName } from "../registry.js";
-import { canAccess, type Access } from "../scope.js";
+import { canAccess, type Access, hiddenFrom } from "../scope.js";
 import { toJsonSchema } from "../schema.js";
 import { fail, issueDetails, type ProtocolError } from "../result.js";
 import { registerAppResource, registerAppTool } from "@modelcontextprotocol/ext-apps/server";
@@ -105,6 +105,14 @@ interface AppsDeps {
   callTool: (op: NonNullable<ReturnType<ReturnType<typeof getOpByName>["get"]>>) => ToolCallback;
 }
 
+/** 3.11.4 (security P5): the op `name` names for this caller. One hidden from
+ *  it (an internal op it can't reach) answers exactly like a name that doesn't
+ *  exist, so these tools can't be used to learn which internal ops there are. */
+function visibleTo(access: Access, name: string) {
+  const op = getOpByName().get(name);
+  return op && !hiddenFrom(access, op) ? op : undefined;
+}
+
 function refusal(error: ProtocolError): ToolResult {
   return { isError: true, content: [{ type: "text", text: JSON.stringify(error, null, 2) }] };
 }
@@ -116,9 +124,8 @@ export function checkDashboard(input: unknown, access: Access): { ok: true; valu
     const details = issueDetails(parsed.error.issues);
     return { ok: false, error: fail("INVALID_INPUT", "show_dashboard needs 1–6 panels, each { name, args?, title? }.", { details }).error };
   }
-  const ops = getOpByName();
   for (const [i, p] of parsed.data.panels.entries()) {
-    const op = ops.get(p.name);
+    const op = visibleTo(access, p.name);
     if (!op) continue; // invoke answers UNKNOWN_TOOL for this panel, with a suggestion
     if (op.permission !== "read" || op.dispatchesOps) {
       return { ok: false, error: fail("INVALID_INPUT", `A dashboard only reads: ${p.name} is not a read operation.`, {
@@ -155,12 +162,12 @@ const reviewInputSchema = sdkInput(ReviewInput);
 
 /** Check a review request: an operation that requires confirmation. Whether the
  *  caller may call it is invoke's to answer (FORBIDDEN, as for any call). */
-export function checkReview(input: unknown): { ok: true; value: ReviewInput } | { ok: false; error: ProtocolError } {
+export function checkReview(input: unknown, access: Access): { ok: true; value: ReviewInput } | { ok: false; error: ProtocolError } {
   const parsed = ReviewInput.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: fail("INVALID_INPUT", "review_action needs { name, args? }.", { details: issueDetails(parsed.error.issues) }).error };
   }
-  const op = getOpByName().get(parsed.data.name);
+  const op = visibleTo(access, parsed.data.name);
   if (op && !op.requiresConfirmation) {
     return { ok: false, error: fail("INVALID_INPUT", `${op.name} doesn't need the user's approval: call it with invoke.`, {
       details: [{ path: "name", message: "must be an operation that requires confirmation" }],
@@ -190,7 +197,7 @@ export function registerAppsTools(server: McpServer, deps: AppsDeps): void {
       _meta: { ui: { resourceUri: cfg.views[cfg.reviewView].uri } },
     } as never,
     (async (input: Record<string, unknown>, sdkCtx: unknown) => {
-      const checked = checkReview(input);
+      const checked = checkReview(input, deps.access);
       if (!checked.ok) return refusal(checked.error);
       const { name } = checked.value;
       const args: Record<string, unknown> = { ...(checked.value.args ?? {}) };
@@ -203,7 +210,7 @@ export function registerAppsTools(server: McpServer, deps: AppsDeps): void {
       if (!data?.preview || !data.confirmation) return refusal(fail("INTERNAL_ERROR", `${name} returned no preview to approve.`).error);
       const review = {
         name,
-        title: getOpByName().get(name)?.title ?? name,
+        title: visibleTo(deps.access, name)?.title ?? name,
         args,
         preview: data.preview,
         expiresAt: data.confirmation.expiresAt,
@@ -243,13 +250,12 @@ export function registerAppsTools(server: McpServer, deps: AppsDeps): void {
       const ran = await runInvoke({ calls: panels.map((p) => ({ name: p.name, args: p.args ?? {} })) }, sdkCtx);
       const results = (ran?.structuredContent as { results?: Record<string, unknown>[] } | undefined)?.results;
       if (ran?.isError || !Array.isArray(results)) return ran;
-      const ops = getOpByName();
       const dashboard = {
         title: title ?? "Dashboard",
         generatedAt: new Date().toISOString(),
         panels: panels.map((p, i) => ({
           name: p.name,
-          title: p.title ?? ops.get(p.name)?.title ?? p.name,
+          title: p.title ?? visibleTo(deps.access, p.name)?.title ?? p.name,
           args: p.args ?? {},
           ...(results[i] ?? { success: false, error: { code: "INTERNAL_ERROR", message: "No result", retryable: true } }),
         })),

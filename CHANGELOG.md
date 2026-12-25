@@ -23,6 +23,36 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.12.0
+
+Security phase P5 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): who may see or
+change what, 9 findings. MINOR: the UI component contract gains an optional `operation` field
+(SPEC 4.5). No error code or Result shape changed.
+
+- **A customer reaches only their own guest record.** `getLoyaltyStatus`, `getGuestPreferences`
+  and `updateGuestPreferences` give a customer only the guest linked to them (the one whose id
+  is their user id, the link `getBillSummary` and `payBill` already use); any other id is
+  `NOT_FOUND`, the same as a guest that doesn't exist, also in a dry run and inside `invoke`.
+  Staff, services that list the operation and the `hostVipGuest` composite are unaffected.
+- **Cancelling follows the life cycle.** A checked-in, checked-out or billed reservation can't be
+  cancelled, by its owner or an admin (`INVALID_STATE`), in the preview and where the store
+  changes, so no table or unpaid bill is left pointing at a reservation that no longer exists.
+- **`review_action` and `show_dashboard`** answer an operation hidden from the caller (an
+  internal one) exactly like a name that doesn't exist, titles included.
+- **An agent's audit query** leaves hidden events out inside the query (`AuditQuery.visible`),
+  so the page fills with what it may see and `nextBeforeSeq` always points at one of them; a
+  query matching only hidden events answers like one matching nothing. `getEntityHistory` too.
+- **Admin REST routes follow per-operation denies.** Each is authorised like its operation twin
+  (`ADMIN_ROUTE_TWINS` in `lib/management/guard.ts`: role, grants, denies; a deny wins), and so is
+  a bug-report attachment download (`getBugReport`). Refusals are audited as before. Routes with
+  no twin need the admin role (docs/management.md lists them).
+- **An admin can delegate only what they may do.** Minting a service token or registering a
+  service client refuses any operation the admin is denied, and audits the refusal.
+- **UI components and token scope.** A component may name the `operation` whose data it shows
+  (the Tasks table: `searchTasks`). A caller that may not call it (a token scoped to finance,
+  say) doesn't see it in `ui_list`, and `ui_get_state`, `ui_set_state` and `ui_action` on it are
+  `FORBIDDEN` (`details[].path: "scope"`), with nothing relayed to the page.
+
 ## 3.11.4
 
 Security phase P4 (the 2026-12-24 scan, `docs/plans/security-remediation.md`): what callers

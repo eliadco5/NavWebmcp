@@ -137,7 +137,7 @@ function seedFrontDeskReservations(): Reservation[] {
   ];
 }
 
-class BookingStore {
+export class BookingStore {
   private slots = new Map<string, Slot>();
   private reservations: Reservation[] = seedFrontDeskReservations();
   private tableMap = new Map<string, Table>(seedTables());
@@ -211,7 +211,7 @@ class BookingStore {
 
   /** 3.11.4: every pending reservation of one user, cancelled; their slots free again. */
   releaseUserReservations(userId: string): Reservation[] {
-    const released = this.reservations.filter((r) => r.userId === userId && r.status === "pending");
+    const released = this.reservations.filter((r) => r.userId === userId && r.status === "pending" && !this.billMap.has(r.id));
     for (const r of released) this.cancelReservationAsAdmin(r.id);
     return released;
   }
@@ -278,10 +278,18 @@ class BookingStore {
     return reservation;
   }
 
-  cancelReservation(id: string, userId: string): "ok" | "not_found" | "forbidden" {
+  /** 3.11.4: a reservation that was checked in (seated, or billed) is no longer
+   *  cancellable: its table and bill depend on it. Checked here, where the store
+   *  changes, so a check-in between preview and confirmation is caught. */
+  static cancellable(r: Reservation): boolean {
+    return r.status !== "checked-in" && r.status !== "checked-out";
+  }
+
+  cancelReservation(id: string, userId: string): "ok" | "not_found" | "forbidden" | "wrong_state" {
     const idx = this.reservations.findIndex((r) => r.id === id);
     if (idx === -1) return "not_found";
     if (this.reservations[idx].userId !== userId) return "forbidden";
+    if (!BookingStore.cancellable(this.reservations[idx]) || this.billMap.has(id)) return "wrong_state";
 
     const reservation = this.reservations[idx];
     this.reservations.splice(idx, 1);
@@ -296,9 +304,12 @@ class BookingStore {
     return [...this.reservations];
   }
 
-  cancelReservationAsAdmin(id: string): "ok" | "not_found" {
+  cancelReservationAsAdmin(id: string): "ok" | "not_found" | "wrong_state" {
     const idx = this.reservations.findIndex((r) => r.id === id);
     if (idx === -1) return "not_found";
+    // 3.11.4: the same states as for its owner, so no table or unpaid bill is
+    // left pointing at a reservation that no longer exists.
+    if (!BookingStore.cancellable(this.reservations[idx]) || this.billMap.has(id)) return "wrong_state";
 
     const reservation = this.reservations[idx];
     this.reservations.splice(idx, 1);
