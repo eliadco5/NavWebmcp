@@ -23,19 +23,22 @@ export async function POST(req: NextRequest) {
   const refused = cookieWriteRefusal(req);
   if (refused) return refused;
   const { user } = await authenticateSession(await cookies());
-  if (user) {
-    const limit = await submitRefusal(user.id, "submit");
-    if (limit) return limit;
-    // Depth and size of the data, before it is stored (a deeply nested value
-    // could not be serialised again on the way out).
-    const raw = await readTextCapped(req.clone(), MAX_BODY_BYTES);
-    if (raw instanceof Response) return raw;
-    let parsed: unknown;
-    try { parsed = JSON.parse(raw); } catch { parsed = undefined; }
-    const shape = parsed === undefined ? null : reportShapeRefusal(parsed);
-    if (shape) return shape;
-  }
-  return bugReportHandler.submit(req);
+  if (!user) return bugReportHandler.submit(req);
+  const limit = await submitRefusal(user.id, "submit");
+  if (limit) return limit;
+  // Depth and size of the data, before it is stored (a deeply nested value
+  // could not be serialised again on the way out). 3.13.2 (Copilot review):
+  // the body is read once, here, and the handler gets that copy (a clone's
+  // tee could hang an oversized chunked upload instead of answering 413).
+  const raw = await readTextCapped(req, MAX_BODY_BYTES);
+  if (raw instanceof Response) return raw;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { parsed = undefined; }
+  const shape = parsed === undefined ? null : reportShapeRefusal(parsed);
+  if (shape) return shape;
+  const headers = new Headers(req.headers);
+  headers.delete("content-length");
+  return bugReportHandler.submit(new Request(req.url, { method: "POST", headers, body: raw }));
 }
 
 /** Legacy alias for GET /api/bug-report/<id>/attachments/screenshot — admin only. */

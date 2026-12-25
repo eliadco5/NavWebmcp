@@ -1,5 +1,5 @@
 import { stamp } from "@/lib/provenance";
-import { LIMITS, atCapacity, newId } from "./limits";
+import { LIMITS, atByteCapacity, atCapacity, newId } from "./limits";
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
 import { ok, fail } from "@navwebmcp/server";
@@ -29,6 +29,8 @@ export const createGuest = defineOperation({
     // 3.11.4: bounded, and an id unique across instances.
     const full = atCapacity(guestsMap.size, LIMITS.guests, "guests");
     if (full) return full;
+    const heavy = atByteCapacity(guestsMap, "guests");
+    if (heavy) return heavy;
     const guestId = newId("g");
     const createdAt = new Date().toISOString();
     const guest: Guest = { guestId, name, email, phone, createdAt, createdBy: stamp(ctx, createdAt) };

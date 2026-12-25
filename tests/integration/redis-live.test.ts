@@ -371,4 +371,100 @@ describe.skipIf(!URL)('against a real Redis', () => {
       delete process.env.SERVICE_MAX_PENDING_APPROVALS
     }
   })
+  // ── The 2026-12-25 scan and the Copilot review (3.13.2): the Redis scripts ──
+
+  it('C13: the event trim watermark never moves backwards, and the count trim is exact', async () => {
+    const { getRedis } = await import('@/lib/shared-state/redis')
+    const { TRIM_SCRIPT } = await import('@/lib/events')
+    const r = (await getRedis())!
+    const key = `webmcp:${NS}:c13:stream`
+    const mark = `${key}:trimmed`
+    for (let i = 0; i < 6; i++) await r.xAdd(key, '*', { e: String(i) })
+    // Another instance already trimmed further (a newer watermark).
+    await r.set(mark, '99999999999999-0')
+    await r.eval(TRIM_SCRIPT, { keys: [key, mark], arguments: ['3', '60000'] })
+    expect(await r.xLen(key)).toBe(3)
+    expect(await r.get(mark)).toBe('99999999999999-0')
+    await r.del(mark)
+    for (let i = 0; i < 2; i++) await r.xAdd(key, '*', { e: String(i) })
+    const last = await r.eval(TRIM_SCRIPT, { keys: [key, mark], arguments: ['3', '60000'] })
+    expect(await r.get(mark)).toBe(last)
+    expect(await r.xLen(key)).toBe(3)
+  })
+
+  it('C13 (through the log): an append that count-trims never lowers a newer watermark another instance set', async () => {
+    process.env.EVENTS_MAX_PER_TYPE = '2'
+    try {
+      const { serverEventLog } = await import('@/lib/events')
+      const { getRedis } = await import('@/lib/shared-state/redis')
+      const r = (await getRedis())!
+      globalThis.__webhookBackground = 'off'
+      const name = `c13type${NS}`
+      const ev = (i: number) => ({ eventId: `e${i}`, name, timestamp: new Date().toISOString(), data: { i } }) as never
+      for (let i = 0; i < 3; i++) await serverEventLog.append(ev(i))
+      const marks: string[] = []
+      for await (const batch of r.scanIterator({ MATCH: `*${name}*:trimmed`, COUNT: 100 })) marks.push(...(Array.isArray(batch) ? batch : [batch]))
+      expect(marks).toHaveLength(1)
+      // Another instance trimmed further meanwhile.
+      await r.set(marks[0], '99999999999999-0')
+      await serverEventLog.append(ev(3))
+      expect(await r.get(marks[0])).toBe('99999999999999-0')
+    } finally {
+      delete process.env.EVENTS_MAX_PER_TYPE
+      globalThis.__webhookBackground = undefined
+    }
+  })
+
+  it('S9/L38: parallel submissions from one reporter to a full store never remove another reporter\'s', async () => {
+    globalThis.__bugReports = []
+    const { addBugReport, listStoredBugReports, MAX_BUG_REPORTS, MAX_REPORTS_PER_REPORTER } = await import('@/lib/bugreports')
+    await import('@/lib/bugreport/server')
+    const report = (id: string, userId: string) => ({ id, createdAt: new Date().toISOString(), category: 'other', description: 'x', reporter: { userId, role: 'customer', displayName: userId }, status: 'open', calls: [], sinks: [], attachments: [], finalized: false }) as never
+    const owners = Math.ceil(MAX_BUG_REPORTS / MAX_REPORTS_PER_REPORTER)
+    for (let i = 0; i < MAX_BUG_REPORTS - 2; i++) await addBugReport(report(`bug_live_k${i}_${NS}`, `u_keep${i % owners}`))
+    const kept = (await listStoredBugReports()).map((x) => x.id)
+    await Promise.allSettled(Array.from({ length: 30 }, (_, i) => addBugReport(report(`bug_live_f${i}_${NS}`, 'u_flooder'))))
+    const ids = new Set((await listStoredBugReports()).map((x) => x.id))
+    expect(kept.every((id) => ids.has(id))).toBe(true)
+    expect([...ids].filter((id) => id.includes('bug_live_f')).length).toBeLessThanOrEqual(MAX_REPORTS_PER_REPORTER)
+  })
+
+  it('C1: parallel attachment entries on a Redis-backed report are all kept', async () => {
+    const { submitBugReport, addAttachment } = await import('@/lib/bugreport/server')
+    const { findBugReport, listStoredBugReports, deleteBugReport } = await import('@/lib/bugreports')
+    const { BUG_REPORT_FIXTURE } = await import('@/tests/fixtures/bugReport')
+    // The test above leaves the store full of other reporters' reports.
+    for (const old of await listStoredBugReports()) await deleteBugReport(old.id)
+    const r = await submitBugReport({ id: 'u_alice', role: 'customer', displayName: 'Alice' } as never, JSON.stringify({ ...BUG_REPORT_FIXTURE, screenshot: undefined }))
+    if (!r.ok) throw new Error(r.message)
+    globalThis.__bugReports = []
+    const png = Buffer.from('89504e470d0a1a0a0000', 'hex')
+    await Promise.all((['screenshot', 'before', 'after'] as const).map((k) => addAttachment(r.report.id, k, r.uploadToken, 'image/png', png)))
+    expect((await findBugReport(r.report.id))?.attachments.map((a) => a.kind).sort()).toEqual(['after', 'before', 'screenshot'])
+  })
+
+  it('L33: a webhook record is written or deleted only at the version it was read', async () => {
+    const { backend, resetMemoryWebhooks } = await import('@/lib/events/webhooks/store')
+    resetMemoryWebhooks()
+    const b = await backend()
+    const rec = { id: `sub_live_${NS}`, principal: 'u_alice', name: 'reservation.created', arguments: {}, url: 'https://x.example/h', subscriber: { userId: 'u_alice', role: 'customer', clientId: 'c' }, secret: 's', refreshBefore: Date.now() + 60_000, createdAt: Date.now(), scanPos: '0-0', scanT: 0, pending: [], status: { active: true, lastError: null }, rev: 3 } as never
+    await b.put(rec)
+    expect(await b.putIf({ ...(rec as object), status: { active: false, lastError: null } } as never, 2)).toBe(false)
+    expect(await b.putIf(rec, 3)).toBe(true)
+    expect(((await b.get(`sub_live_${NS}`)) as { rev: number }).rev).toBe(4)
+    expect(await b.delIf(`sub_live_${NS}`, 3)).toBe(false)
+    expect(await b.delIf(`sub_live_${NS}`, 4)).toBe(true)
+    expect(await b.get(`sub_live_${NS}`)).toBeNull()
+  })
+
+  it('C16: a rate-limit window key always has its expiry', async () => {
+    const { consumeRateLimit } = await import('@/lib/rate-limit')
+    const { getRedis } = await import('@/lib/shared-state/redis')
+    await consumeRateLimit(`live-c16-${NS}`, 5, 60)
+    const r = (await getRedis())!
+    const keys: string[] = []
+    for await (const batch of r.scanIterator({ MATCH: `*live-c16-${NS}*`, COUNT: 100 })) keys.push(...(Array.isArray(batch) ? batch : [batch]))
+    expect(keys).toHaveLength(1)
+    expect(await r.pTTL(keys[0])).toBeGreaterThan(0)
+  })
 })

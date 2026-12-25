@@ -61,14 +61,14 @@ describe("submitBugReport", () => {
     expect(await submit("x".repeat(1_600_000))).toMatchObject({ ok: false, status: 413, code: "TOO_LARGE" });
   });
 
-  it("caps the store at MAX_BUG_REPORTS, newest first, displacing the same reporter's oldest and its attachments", async () => {
-    const { MAX_BUG_REPORTS, listStoredBugReports } = await import("@/lib/bugreports");
+  it("caps one reporter at MAX_REPORTS_PER_REPORTER, newest first, displacing their own oldest and its attachments", async () => {
+    const { MAX_REPORTS_PER_REPORTER, listStoredBugReports } = await import("@/lib/bugreports");
     const { getAttachment } = await import("@/lib/bugreport/server");
     const first = await submitOk();
     let last = "";
-    for (let i = 0; i < MAX_BUG_REPORTS + 2; i++) last = (await submitOk({ ...BUG_REPORT_FIXTURE, screenshot: undefined })).report.id;
+    for (let i = 0; i < MAX_REPORTS_PER_REPORTER + 2; i++) last = (await submitOk({ ...BUG_REPORT_FIXTURE, screenshot: undefined })).report.id;
     const all = await listStoredBugReports();
-    expect(all).toHaveLength(MAX_BUG_REPORTS);
+    expect(all).toHaveLength(MAX_REPORTS_PER_REPORTER);
     expect(all[0].id).toBe(last);
     expect(await getAttachment(first.report.id, "screenshot")).toBeNull();
   });
@@ -131,12 +131,14 @@ describe("attachments + finalize", () => {
     expect(await finalizeBugReport(r.report.id, "bogus", [sink])).toMatchObject({ ok: false, status: 403 });
   });
 
-  it("in-memory store evicts oldest past the total cap", async () => {
+  it("in-memory store refuses past the total cap, keeping what it holds (3.13.2)", async () => {
     const { putAttachment, getAttachment, MEMORY_CAP_BYTES } = await import("@/lib/bugreport/server");
     const big = Math.ceil(MEMORY_CAP_BYTES / 3) + 1;
-    for (const id of ["a", "b", "c"]) await putAttachment(id, "video", { mime: "video/webm", data: Buffer.alloc(big) });
-    expect(await getAttachment("a", "video")).toBeNull();
-    expect(await getAttachment("c", "video")).not.toBeNull();
+    await putAttachment("a", "video", { mime: "video/webm", data: Buffer.alloc(big) });
+    await putAttachment("b", "video", { mime: "video/webm", data: Buffer.alloc(big) });
+    await expect(putAttachment("c", "video", { mime: "video/webm", data: Buffer.alloc(big) })).rejects.toThrow(/full/);
+    expect(await getAttachment("a", "video")).not.toBeNull();
+    expect(await getAttachment("c", "video")).toBeNull();
   });
 });
 

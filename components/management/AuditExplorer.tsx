@@ -10,7 +10,18 @@ interface Filters {
 }
 const EMPTY: Filters = { actorType: "", channel: "", category: "", outcome: "", action: "", targetType: "", targetId: "", userId: "" };
 
-type Verification = { ok: boolean; checked: number; durable: boolean; brokenAt?: { seq: number; reason: string } };
+type Verification = { ok: boolean; checked: number; durable: boolean; brokenAt?: { seq: number; reason: string }; problem?: string; resumeFrom?: number };
+
+/** 3.13.2: the whole trail, step after step: never "intact" from a partial check. */
+async function verifyAll(): Promise<Verification> {
+  let v = await adminApi<Verification>("audit/verify");
+  let checked = v.checked;
+  for (let steps = 0; v.problem === "incomplete" && v.resumeFrom !== undefined && steps < 50; steps++) {
+    v = await adminApi<Verification>(`audit/verify?fromSeq=${v.resumeFrom}`);
+    checked += v.checked;
+  }
+  return { ...v, checked };
+}
 
 function query(f: Filters, extra: Record<string, string | number | undefined> = {}) {
   const p = new URLSearchParams();
@@ -79,8 +90,12 @@ export function AuditExplorer({ focus }: { focus?: { targetType: string; targetI
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
           {verify && (verify.ok
             ? <Status kind={verify.durable ? "good" : "warning"} label={`Chain intact · ${verify.checked} events${verify.durable ? "" : " · in memory only"}`} />
-            : <Status kind="critical" label={`Chain broken at #${verify.brokenAt?.seq} (${verify.brokenAt?.reason})`} />)}
-          <button type="button" style={{ fontSize: 12, padding: "4px 10px" }} onClick={async () => setVerify(await adminApi<Verification>("audit/verify"))}>
+            : verify.problem === "incomplete"
+            ? <Status kind="warning" label={`Not finished: ${verify.checked} events checked so far`} />
+            : verify.brokenAt
+            ? <Status kind="critical" label={`Chain broken at #${verify.brokenAt.seq} (${verify.brokenAt.reason})`} />
+            : <Status kind="critical" label={`Trail incomplete (${verify.problem})`} />)}
+          <button type="button" style={{ fontSize: 12, padding: "4px 10px" }} onClick={async () => setVerify(await verifyAll())}>
             Verify integrity
           </button>
           <a href={`/api/admin/audit/export?${query(filters, { format: "csv" })}`} style={{ fontSize: 12 }}>Export CSV</a>

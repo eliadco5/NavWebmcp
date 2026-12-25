@@ -74,6 +74,9 @@ export interface WebhookRecord extends SubscriptionKey {
   status: DeliveryStatus;
   /** A gap the client hasn't been told about yet (a `gap` envelope is due). */
   gapPending?: boolean;
+  /** 3.13.2 (scan 2026-12-25): bumped by every write, so a delivery pass's
+   *  save takes effect only on the record it read (putIf / delIf). */
+  rev?: number;
 }
 
 /** The subscription's derived id: a truncated SHA-256 over the canonical key. */
@@ -111,6 +114,11 @@ interface Backend {
   get(id: string): Promise<WebhookRecord | null>;
   put(rec: WebhookRecord): Promise<void>;
   del(id: string): Promise<void>;
+  /** 3.13.2: write `rec` (as rev + 1) only if the stored record is still at
+   *  `rev`; false when it changed or is gone. Atomic on Redis. */
+  putIf(rec: WebhookRecord, rev: number): Promise<boolean>;
+  /** 3.13.2: delete only if the stored record is still at `rev`. */
+  delIf(id: string, rev: number): Promise<boolean>;
   /** Ids subscribed to an event type. */
   byType(name: string): Promise<string[]>;
   /** Ids of a principal (for the per-principal limit). */
@@ -158,6 +166,18 @@ const memoryBackend: Backend = {
   async get(id) { const r = mem().recs.get(id); return r ? clone(r) : null; },
   async put(rec) { mem().recs.set(rec.id, clone(rec)); },
   async del(id) { mem().recs.delete(id); mem().due.delete(id); },
+  async putIf(rec, rev) {
+    const cur = mem().recs.get(rec.id);
+    if (!cur || (cur.rev ?? 0) !== rev) return false;
+    mem().recs.set(rec.id, clone({ ...rec, rev: rev + 1 }));
+    return true;
+  },
+  async delIf(id, rev) {
+    const cur = mem().recs.get(id);
+    if (!cur || (cur.rev ?? 0) !== rev) return false;
+    mem().recs.delete(id); mem().due.delete(id);
+    return true;
+  },
   async byType(name) { return [...mem().recs.values()].filter((r) => r.name === name).map((r) => r.id); },
   async byPrincipal(p) { return [...mem().recs.values()].filter((r) => r.principal === p).map((r) => r.id); },
   async due(now, limit) { return [...mem().due.entries()].filter(([, at]) => at <= now).sort((a, b) => a[1] - b[1]).slice(0, limit).map(([id]) => id); },
@@ -180,6 +200,27 @@ const memoryBackend: Backend = {
 
 type Redis = NonNullable<Awaited<ReturnType<typeof getRedis>>>;
 
+/** 3.13.2: compare the stored record's rev (decoded only, never re-encoded) and write. */
+const PUT_IF = `
+local s = redis.call('GET', KEYS[1])
+if not s then return 0 end
+local cur = cjson.decode(s)
+if tonumber(cur['rev'] or 0) ~= tonumber(ARGV[1]) then return 0 end
+redis.call('SET', KEYS[1], ARGV[2], 'EX', tonumber(ARGV[3]))
+return 1
+`;
+const DEL_IF = `
+local s = redis.call('GET', KEYS[1])
+if not s then return 0 end
+local cur = cjson.decode(s)
+if tonumber(cur['rev'] or 0) ~= tonumber(ARGV[1]) then return 0 end
+redis.call('DEL', KEYS[1])
+redis.call('ZREM', KEYS[2], ARGV[2])
+redis.call('SREM', KEYS[3], ARGV[2])
+redis.call('SREM', KEYS[4], ARGV[2])
+return 1
+`;
+
 function redisBackend(r: Redis): Backend {
   return {
     async get(id) { const s = await r.get(k("sub", id)); return s ? (JSON.parse(s) as WebhookRecord) : null; },
@@ -191,6 +232,18 @@ function redisBackend(r: Redis): Backend {
         .sAdd(k("type", rec.name), rec.id)
         .sAdd(k("principal", rec.principal), rec.id)
         .exec();
+    },
+    async putIf(rec, rev) {
+      const ttl = Math.max(60, Math.ceil((rec.refreshBefore - Date.now()) / 1000) + 86_400);
+      const ok = await r.eval(PUT_IF, { keys: [k("sub", rec.id)], arguments: [String(rev), JSON.stringify({ ...rec, rev: rev + 1 }), String(ttl)] });
+      return Number(ok) === 1;
+    },
+    async delIf(id, rev) {
+      const s = await r.get(k("sub", id));
+      const rec = s ? (JSON.parse(s) as WebhookRecord) : null;
+      if (!rec) return false;
+      const ok = await r.eval(DEL_IF, { keys: [k("sub", id), k("due"), k("type", rec.name), k("principal", rec.principal)], arguments: [String(rev), id] });
+      return Number(ok) === 1;
     },
     async del(id) {
       const s = await r.get(k("sub", id));
@@ -303,6 +356,7 @@ export async function upsert(input: UpsertInput, operationId: string): Promise<{
       scanPos: input.start.pos, scanT: input.start.t, pending: [], status: { active: true, lastError: null },
     };
   }
+  record.rev = (existing?.rev ?? 0) + 1;
   await b.put(record);
   await b.unreserve(input.id);
   // Something to deliver straight away (a replay) is picked up by the next drain.

@@ -50,16 +50,30 @@ function isReporterUi(el: Element | null): boolean {
   return Boolean(el?.closest("[data-bug-reporter-ui]"));
 }
 
+/** 3.13.2 (Copilot review): `el`'s text with every marked element in it (and
+ *  everything inside those) masked, and credential-shaped text removed; the
+ *  marker alone when `el` is inside a marked element. Before any truncation. */
+function maskedTextOf(el: Element, raw: (e: Element) => string): string {
+  if (el.closest(`[${SECRET_ATTR}]`)) return REDACTED;
+  if (!el.querySelector(`[${SECRET_ATTR}]`)) return scrubSecretText(raw(el));
+  const copy = el.cloneNode(true) as Element;
+  for (const m of Array.from(copy.querySelectorAll(`[${SECRET_ATTR}]`))) m.textContent = REDACTED;
+  return scrubSecretText(raw(copy));
+}
+
+const labelText = (lab: Element) => maskedTextOf(lab, (e) => (e.textContent ?? "").trim());
+
 function labelOf(el: Element): string | undefined {
   if (!(el instanceof HTMLElement)) return undefined;
   if (el.id) {
     const lab = el.ownerDocument.querySelector(`label[for="${cssEscape(el.id)}"]`);
-    if (lab?.textContent?.trim()) return lab.textContent.trim().slice(0, 300);
+    if (lab?.textContent?.trim()) return labelText(lab).slice(0, 300);
   }
   const wrap = el.closest("label");
-  if (wrap?.textContent?.trim()) return wrap.textContent.trim().slice(0, 300);
+  if (wrap?.textContent?.trim()) return labelText(wrap).slice(0, 300);
   const aria = el.getAttribute("aria-label") ?? el.getAttribute("placeholder");
-  return aria ? aria.slice(0, 300) : undefined;
+  if (!aria) return undefined;
+  return (el.closest(`[${SECRET_ATTR}]`) ? REDACTED : scrubSecretText(aria)).slice(0, 300);
 }
 
 /** The element a click "means": the nearest button/link/tab/input, else the element itself. */
@@ -97,7 +111,8 @@ function targetOf(el: Element): NonNullable<ScenarioStep["target"]> {
     selector: clip(selectorFor(el), 1_900),
     tag: el.tagName.toLowerCase(),
     // 3.13.0: nothing from an element that shows a credential.
-    text: (el.closest(`[${SECRET_ATTR}]`) ? REDACTED : scrubSecretText(text)).slice(0, 300),
+    // 3.13.2: marked descendants too, not only a marked ancestor.
+    text: maskedTextOf(el, textOf).slice(0, 300),
     ...(label ? { label } : {}),
     ...(el.getAttribute("role") ? { role: el.getAttribute("role")!.slice(0, 50) } : {}),
     ...(el instanceof HTMLInputElement ? { inputType: el.type } : {}),

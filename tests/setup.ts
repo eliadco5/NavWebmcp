@@ -57,6 +57,11 @@ const SINGLETON_KEYS = [
   "__emaJwks",
   "__emaJwksUri",
   "__rateLimits",
+  // 3.13.2 (scan 2026-12-25)
+  "__mgmtStrictOk",
+  "__mgmtStrictSeen",
+  "__clientReservations",
+  "__dcrClients",
 ] as const;
 
 // 3.11.4: most tests book fixed dates (some now in the past) and many tables

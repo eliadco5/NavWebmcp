@@ -37,9 +37,38 @@ function luhn(digits: string): boolean {
   }
   return sum % 10 === 0;
 }
-/** 3.13.1 (security P10): email addresses and phone numbers inside any text. */
-const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-const PHONE = /(?<![\w])\+?\d[\d ().-]{7,}\d(?![\w])/g;
+/** 3.13.1 (security P10): email addresses and phone numbers inside any text.
+ *  3.13.2: an email starts only where a run of its characters starts, so a
+ *  long run without "@" is scanned once, not once per position. */
+const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}/g;
+const PHONE = /(?<![\w])\+?\d[\d ().-]{7,40}\d(?![\w])/g;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?!\d)/;
+
+/** 3.13.2: only this much of a string is ever pattern-matched (a little more
+ *  than is kept, so a value straddling the cut is still seen whole). */
+const SCAN_CHARS = MAX_STRING + 128;
+
+/** Phone numbers masked; a leading ISO date is kept and the rest scanned
+ *  again, in a loop (constant stack, whatever the input). */
+function scrubPhones(s: string): string {
+  let out = "";
+  let from = 0;
+  PHONE.lastIndex = 0;
+  for (let m = PHONE.exec(s); m; m = PHONE.exec(s)) {
+    const hit = m[0];
+    const date = ISO_DATE.exec(hit);
+    if (date) {
+      // Keep the date; look for a phone right after it.
+      out += s.slice(from, m.index + date[0].length);
+      from = m.index + date[0].length;
+      PHONE.lastIndex = from;
+      continue;
+    }
+    out += s.slice(from, m.index) + (hit.replace(/\D/g, "").length >= 9 ? "[PHONE]" : hit);
+    from = m.index + hit.length;
+  }
+  return out + s.slice(from);
+}
 
 /** Card numbers only, at any depth (the activity feed). */
 export function scrubCards<T>(v: T, depth = 0): T {
@@ -51,18 +80,28 @@ export function scrubCards<T>(v: T, depth = 0): T {
 
 /** Card numbers, emails and phone numbers masked in free text, whatever its key. */
 export function scrubText(s: string): string {
-  return s
+  return scrubPhones(s
     .replace(PAN_RUN, (m) => (luhn(m.replace(/[ -]/g, "")) ? "[CARD]" : m))
-    .replace(EMAIL, "[EMAIL]")
-    .replace(PHONE, (m) => (m.replace(/\D/g, "").length >= 9 && !/^\d{4}-\d{2}-\d{2}/.test(m) ? "[PHONE]" : m));
+    .replace(EMAIL, "[EMAIL]"));
+}
+
+/** 3.13.2: a string as stored: cut to MAX_STRING before any pattern runs (so
+ *  the work is bounded whatever the caller sends), masked, and when the cut
+ *  falls inside a word, that partial word is dropped too. */
+export function boundedText(value: string): string {
+  if (value.length <= MAX_STRING) return scrubText(value);
+  const scanned = scrubText(value.slice(0, SCAN_CHARS));
+  if (scanned.length <= MAX_STRING) return `${scanned}…[+${value.length - SCAN_CHARS}]`;
+  let s = scanned.slice(0, MAX_STRING);
+  // The cut is inside a run of non-space characters: drop the run's head, so
+  // nothing of a value the patterns didn't see whole is kept.
+  if (!/\s/.test(scanned.charAt(MAX_STRING))) s = s.replace(/\S+$/, "");
+  return `${s}…[+${value.length - s.length}]`;
 }
 
 function walk(value: unknown, extra: Set<string>, depth: number): unknown {
   if (value === null || value === undefined) return value;
-  if (typeof value === "string") {
-    const s = scrubText(value);
-    return s.length > MAX_STRING ? `${s.slice(0, MAX_STRING)}…[+${s.length - MAX_STRING}]` : s;
-  }
+  if (typeof value === "string") return boundedText(value);
   if (typeof value !== "object") return value;
   if (depth >= MAX_DEPTH) return "[…]";
   if (Array.isArray(value)) {

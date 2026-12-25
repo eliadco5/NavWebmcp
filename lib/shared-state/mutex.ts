@@ -42,20 +42,15 @@ function lockMaxMs(): number {
   return Number.isFinite(n) && n > 0 ? n : 30_000;
 }
 
-export function withStateLock<T>(fn: () => Promise<T>): Promise<T> {
-  // Re-entrant: a nested call (there are none today, but a future one composing
-  // withSharedState inside itself must not deadlock against its own queue).
-  if (holding.getStore() && isStateLockHeld()) return fn();
+/** 3.13.2: how a run gives its place back early (see releaseStateLockDuring). */
+const releaseOf = new WeakMap<object, () => void>();
 
-  const token = {};
-  const run = chain.then(() => {
-    current = token;
-    return holding.run(token, fn).finally(() => {
-      if (current === token) current = undefined;
-    });
-  });
-  // The chain advances when `run` settles (either way: a rejection must not
-  // block everyone after it) — or when the watchdog fires, whichever is first.
+/** Queue for the lock; resolves once `token` holds it. The chain moves on when
+ *  `release` is called, or when the watchdog fires, whichever is first. */
+function acquire(token: object): { held: Promise<void>; release: () => void } {
+  let release!: () => void;
+  const released = new Promise<void>((r) => { release = r; });
+  const held = chain.then(() => { current = token; });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const watchdog = new Promise<void>((resolve) => {
     const start = () => {
@@ -68,8 +63,48 @@ export function withStateLock<T>(fn: () => Promise<T>): Promise<T> {
       (timer as { unref?: () => void }).unref?.();
     };
     // Start timing only once this run actually holds the lock.
-    chain.then(start, start);
+    held.then(start, start);
   });
-  chain = Promise.race([run.then(() => undefined, () => undefined), watchdog]).finally(() => clearTimeout(timer));
-  return run;
+  chain = Promise.race([released, watchdog]).finally(() => clearTimeout(timer));
+  return {
+    held,
+    release: () => {
+      if (current === token) current = undefined;
+      release();
+    },
+  };
+}
+
+export function withStateLock<T>(fn: () => Promise<T>): Promise<T> {
+  // Re-entrant: a nested call (there are none today, but a future one composing
+  // withSharedState inside itself must not deadlock against its own queue).
+  if (holding.getStore() && isStateLockHeld()) return fn();
+
+  const token = {};
+  const slot = acquire(token);
+  releaseOf.set(token, slot.release);
+  // The chain advances when `run` settles (either way: a rejection must not
+  // block everyone after it) — or when the watchdog fires, whichever is first.
+  return slot.held.then(() => holding.run(token, fn)).finally(() => releaseOf.get(token)?.());
+}
+
+/**
+ * 3.13.2 (scan 2026-12-25): give the lock up while `wait` runs, then queue for
+ * it again. For waits on a person (an approval page, a secure page) that must
+ * not stall every other request on this instance. Outside a held lock it just
+ * runs `wait`. The caller must not be in the middle of changing shared state:
+ * other requests run, and may reload it, meanwhile (see outsideStateLock in
+ * lib/shared-state, which saves before and reloads after).
+ */
+export async function releaseStateLockDuring<T>(wait: () => Promise<T>): Promise<T> {
+  const token = holding.getStore();
+  if (!token || token !== current) return wait();
+  releaseOf.get(token)?.();
+  try {
+    return await wait();
+  } finally {
+    const slot = acquire(token);
+    releaseOf.set(token, slot.release);
+    await slot.held;
+  }
 }

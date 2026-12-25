@@ -1,5 +1,5 @@
 import { stamp } from "@/lib/provenance";
-import { LIMITS, atCapacity, newId } from "./limits";
+import { LIMITS, atByteCapacity, atCapacity, newId } from "./limits";
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
 import { ok, fail } from "@navwebmcp/server";
@@ -30,6 +30,8 @@ export const logInspection = defineOperation({
     // 3.11.4: bounded, and an id unique across instances.
     const full = atCapacity(inspections.length, LIMITS.inspections, "inspections");
     if (full) return full;
+    const heavy = atByteCapacity(inspections, "inspections");
+    if (heavy) return heavy;
     const id = newId("insp");
     const timestamp = new Date().toISOString();
     const record: InspectionRecord = {

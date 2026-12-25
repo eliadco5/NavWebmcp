@@ -12,7 +12,14 @@ import { auditAuth } from "./index";
 
 const WINDOW_S = 60;
 const PER_SOURCE = 5;
-const TOTAL = 300;
+/** 3.13.2 (scan 2026-12-25): separate shared budgets, so anonymous sources
+ *  (an address) can never use up what known callers' events need. */
+const TOTAL_KNOWN = 300;
+const TOTAL_ANONYMOUS = 150;
+/** Sources listed by name in one combined summary; the rest are counted. */
+const SUMMARY_SOURCES = 50;
+
+const ANONYMOUS = /^(token-anon|signin|oauth):/;
 
 declare global {
   // eslint-disable-next-line no-var
@@ -21,6 +28,8 @@ declare global {
 
 const suppressed = () => (globalThis.__auditSuppressed ??= new Map());
 
+const system = { type: "system", userId: "system", role: "admin", assurance: "verified" } as const;
+
 async function writeSummary(source: string): Promise<void> {
   const s = suppressed().get(source);
   if (!s) return;
@@ -28,37 +37,62 @@ async function writeSummary(source: string): Promise<void> {
   await auditAuth({
     action: "audit.suppressed",
     outcome: "denied",
-    actor: { type: "system", userId: "system", role: "admin", assurance: "verified" },
+    actor: system,
     channel: "internal",
     detail: { source: source.slice(0, 200), action: s.action, count: s.count, since: s.since, until: new Date().toISOString() },
   });
 }
 
+/** 3.13.2 (Copilot review): every other source's count older than a window,
+ *  in ONE event (a few sources by name, the rest as totals), so draining never
+ *  costs more than one write however many sources are waiting. */
+async function writeCombinedSummary(cutoff: number): Promise<void> {
+  const due = [...suppressed()].filter(([, v]) => Date.parse(v.since) < cutoff);
+  if (!due.length) return;
+  for (const [k] of due) suppressed().delete(k);
+  const count = due.reduce((n, [, v]) => n + v.count, 0);
+  await auditAuth({
+    action: "audit.suppressed",
+    outcome: "denied",
+    actor: system,
+    channel: "internal",
+    detail: {
+      count,
+      sources: due.length,
+      bySource: due.slice(0, SUMMARY_SOURCES).map(([k, v]) => ({ source: k.slice(0, 200), action: v.action, count: v.count, since: v.since })),
+      ...(due.length > SUMMARY_SOURCES && { more: due.length - SUMMARY_SOURCES }),
+      until: new Date().toISOString(),
+    },
+  });
+}
+
+function note(source: string, action: string): void {
+  const s = suppressed().get(source);
+  if (s) s.count++;
+  else {
+    if (suppressed().size > 5_000) suppressed().clear();
+    suppressed().set(source, { count: 1, since: new Date().toISOString(), action });
+  }
+}
+
 /**
- * Write `event` unless `source` (or everyone together) has written its share
- * this minute; then count it for a summary instead. `source` should not
- * depend on anything the caller chooses freely (an IP, a principal, a route).
+ * Write `event` unless `source` has written its share this minute, or its
+ * class of sources (anonymous or known) has used up the shared budget; then
+ * count it for a summary instead. `source` should not depend on anything the
+ * caller chooses freely (an IP, a principal, a route). 3.13.2: a source's
+ * refused events never count against the shared budget.
  */
 export async function auditBounded(source: string, action: string, event: () => Promise<unknown>): Promise<void> {
   try {
-    const [mine, all] = await Promise.all([
-      consumeRateLimit(`audit-src:${source}`, PER_SOURCE, WINDOW_S),
-      consumeRateLimit("audit-src:*", TOTAL, WINDOW_S),
-    ]);
-    if (mine.allowed && all.allowed) {
-      await writeSummary(source);
-      // Others' counts too, once older than a window, so none waits forever.
-      const cutoff = Date.now() - WINDOW_S * 1000;
-      for (const [k, v] of [...suppressed()]) if (Date.parse(v.since) < cutoff) await writeSummary(k);
-      await event();
-      return;
-    }
-    const s = suppressed().get(source);
-    if (s) s.count++;
-    else {
-      if (suppressed().size > 5_000) suppressed().clear();
-      suppressed().set(source, { count: 1, since: new Date().toISOString(), action });
-    }
+    const mine = await consumeRateLimit(`audit-src:${source}`, PER_SOURCE, WINDOW_S);
+    if (!mine.allowed) { note(source, action); return; }
+    const anonymous = ANONYMOUS.test(source);
+    const pool = await consumeRateLimit(anonymous ? "audit-src:*anon" : "audit-src:*known", anonymous ? TOTAL_ANONYMOUS : TOTAL_KNOWN, WINDOW_S);
+    if (!pool.allowed) { note(source, action); return; }
+    await writeSummary(source);
+    // Others' counts too, once older than a window, so none waits forever.
+    await writeCombinedSummary(Date.now() - WINDOW_S * 1000);
+    await event();
   } catch (err) {
     console.warn("[audit] bounded write failed:", (err as Error)?.message ?? err);
   }

@@ -1,5 +1,5 @@
 import { stamp } from "@/lib/provenance";
-import { LIMITS, atCapacity, newId } from "./limits";
+import { LIMITS, atByteCapacity, atCapacity, newId } from "./limits";
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
 import { fail, ok } from "@navwebmcp/server";
@@ -28,6 +28,8 @@ export const logCommunication = defineOperation({
     if (!crmGuests().has(guestId)) return fail("NOT_FOUND", `Guest ${guestId} not found`);
     const full = atCapacity(communications.length, LIMITS.communications, "guest communications");
     if (full) return full;
+    const heavy = atByteCapacity(communications, "guest communications");
+    if (heavy) return heavy;
     const commId = newId("comm");
     const createdAt = new Date().toISOString();
     const entry: CommunicationEntry = {

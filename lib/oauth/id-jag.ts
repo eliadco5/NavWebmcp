@@ -27,7 +27,7 @@
 // - Each (client, person) pair is one agent client of kind "oauth", listed and
 //   revocable on the Agent tab; the ID-JAG's scope narrows the token.
 import { createRemoteJWKSet, customFetch, decodeProtectedHeader, errors as joseErrors, jwtVerify, type JWTPayload } from "jose";
-import { clientQuotaRefusal } from "@/lib/management/client-quota";
+import { reserveClientSlot } from "@/lib/management/client-quota";
 import { MCP_RESOURCE, issueToken, newClientId } from "@/lib/auth-tokens";
 import type { User } from "@/lib/auth";
 import { auditAuth } from "@/lib/audit";
@@ -268,20 +268,25 @@ async function agentClientFor(client: OAuthClient, user: User, scope: TokenScope
   const ended = known ? await getEnd(known.agentClientId).catch(() => "unknown" as const) : null;
   if (known && !ended && JSON.stringify(known.scope ?? null) === JSON.stringify(scope ?? null)) return known.agentClientId;
   // 3.11.4: a new agent client: one person may hold only so many.
-  const quota = await clientQuotaRefusal(user.id);
-  if (quota) throw new OAuthError("access_denied", quota);
+  // 3.13.2: reserved atomically, given back once the client is recorded.
+  const slot = await reserveClientSlot(user.id);
+  if (slot.refusal !== undefined) throw new OAuthError("access_denied", slot.refusal);
   const agentClientId = capped ? `${ACCESS_CAP_PREFIX}${newClientId().slice(2)}` : newClientId();
-  await recordClient({
-    clientId: agentClientId,
-    userId: user.id,
-    role: user.role,
-    kind: "oauth",
-    label: client.name,
-    oauthClientId: client.clientId,
-    grant: "id-jag",
-    createdAt: new Date().toISOString(),
-    ...(scope && { scope }),
-  });
+  try {
+    await recordClient({
+      clientId: agentClientId,
+      userId: user.id,
+      role: user.role,
+      kind: "oauth",
+      label: client.name,
+      oauthClientId: client.clientId,
+      grant: "id-jag",
+      createdAt: new Date().toISOString(),
+      ...(scope && { scope }),
+    });
+  } finally {
+    await slot.release();
+  }
   await putRecord("emaClients", key, { agentClientId, ...(scope && { scope }) });
   return agentClientId;
 }

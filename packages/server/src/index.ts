@@ -48,6 +48,7 @@ export * from "./ports/call-limit.js";
 export * from "./ports/events.js";
 export * from "./ports/ui-relay.js";
 export * from "./ports/degraded.js";
+export * from "./ports/waits.js";
 
 // Free text from people, and ranked search (client-safe)
 export * from "./untrusted.js";

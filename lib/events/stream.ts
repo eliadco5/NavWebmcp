@@ -27,7 +27,7 @@ import {
   type StartPoint, type Viewer,
 } from "./poll";
 import type { EventType } from "./types";
-import { currentViewer, recheck, terminationError } from "./access";
+import { currentViewer, frozenNow, recheck, terminationError } from "./access";
 import { onNextAppend } from "./wake";
 
 export const SUBSCRIPTION_ID_KEY = "io.modelcontextprotocol/subscriptionId";
@@ -266,6 +266,11 @@ export async function runStream(
         const checked = await recheck(type.name, args, viewer, opts.sid, now);
         if ("why" in checked) {
           await send("notifications/events/terminated", { error: terminationError(checked.why) }).catch(() => undefined);
+          return { ended: "terminated", sent };
+        }
+        // 3.13.2 (scan 2026-12-25): an admin's freeze of the person or the client ends it.
+        if (await frozenNow(viewer)) {
+          await send("notifications/events/terminated", { error: terminationError({ code: -32024, message: "Forbidden", reason: "Paused by an admin" }) }).catch(() => undefined);
           return { ended: "terminated", sent };
         }
         reader = checked.viewer;

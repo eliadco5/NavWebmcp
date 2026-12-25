@@ -265,7 +265,8 @@ function maybeEnforceRetention(b: Backend) {
   if (++m.appendsSinceTrim < TRIM_EVERY) return;
   m.appendsSinceTrim = 0;
   void enforceRetentionOn(b)
-    .then(({ trimmed, oldestSeq }) => {
+    .then(({ trimmed, oldestSeq, gap }) => {
+      if (gap) console.error("[audit] retention pass: the oldest stored event is above the signed floor (events removed without authority); nothing trimmed");
       // Removing audit history is itself an auditable act.
       if (trimmed > 0) {
         return appendAuditEvent({
@@ -284,26 +285,42 @@ function maybeEnforceRetention(b: Backend) {
     .catch((err) => console.warn("[audit] retention pass failed:", err));
 }
 
-/** Remove events older than the retention window. Returns how many went. */
-async function enforceRetentionOn(b: Backend, now = Date.now()): Promise<{ trimmed: number; oldestSeq?: number }> {
+/** Remove events older than the retention window. Returns how many went.
+ *  3.13.2 (scan 2026-12-25): the signed floor rises only past events this pass
+ *  read, verified as one chain from the previous floor, and found expired. If
+ *  the oldest stored event is already above the previous floor (something was
+ *  removed without authority), nothing is trimmed, the floor stays, and the
+ *  gap is reported, so verification keeps saying prefix_missing. */
+async function enforceRetentionOn(b: Backend, now = Date.now()): Promise<{ trimmed: number; oldestSeq?: number; gap?: boolean }> {
   const cutoff = now - retentionDays() * 24 * 60 * 60 * 1000;
   const head = await b.head();
+  if (head.seq === 0) return { trimmed: 0 };
+  const floor = await b.floor();
+  if (floor === -1) return { trimmed: 0, gap: true };
+  const start = floor ?? 1;
+  let prev: AuditEvent | undefined;
   let firstKeep: number | undefined;
   let from = 0;
-  while (from <= head.seq) {
+  scan: while (from <= head.seq) {
     const page = await b.range(from, head.seq, 500, false);
     if (page.length === 0) break;
-    const keep = page.find((e) => Date.parse(e.ts) >= cutoff);
-    if (keep) { firstKeep = keep.seq; break; }
+    for (const e of page) {
+      if (!prev && e.seq !== start) return { trimmed: 0, gap: true };
+      const linked = !prev || (e.seq === prev.seq + 1 && e.prevHash === prev.hash);
+      if (!linked || computeHash(e.prevHash, e.seq, bodyOf(e)) !== e.hash || Date.parse(e.ts) >= cutoff) {
+        firstKeep = e.seq;
+        break scan;
+      }
+      prev = e;
+    }
     from = page[page.length - 1].seq + 1;
   }
   // Everything is expired: keep the newest event so the chain keeps an anchor.
-  const minSeq = firstKeep ?? head.seq;
-  const trimmed = minSeq > 0 ? await b.trimBelow(minSeq) : 0;
-  // 3.13.1: the authorised floor, signed: anything missing below the head and
-  // above it is an unauthorised removal.
-  if (minSeq > 0) await b.setFloor(minSeq);
-  return { trimmed, oldestSeq: minSeq || undefined };
+  const minSeq = firstKeep ?? (prev ? prev.seq : start);
+  if (minSeq <= start) return { trimmed: 0, oldestSeq: start };
+  const trimmed = await b.trimBelow(minSeq);
+  await b.setFloor(minSeq);
+  return { trimmed, oldestSeq: minSeq };
 }
 
 export async function enforceRetention(now = Date.now()) {
@@ -386,16 +403,29 @@ export async function queryAudit(q: AuditQuery = {}): Promise<{ events: AuditEve
  * `budgetMs` with `resumeFrom` to continue; and the trail as a whole: a signed
  * head that matches the newest event and was never rolled back, no events
  * missing above the authorised retention floor, none missing at all.
+ *
+ * 3.13.2 (scan 2026-12-25): a step that stops early is never a verdict of
+ * "intact": it answers ok: false, problem "incomplete", with resumeFrom. A
+ * continuation (fromSeq > 0, to the end) proves continuity: its first event is
+ * the one asked for and links to the event before it (the previous step's
+ * last), and the trail-level checks (the head) run at the end of it too.
  */
-export async function verifyAuditChain(fromSeq = 0, toSeq?: number, opts: { budgetMs?: number } = {}): Promise<ChainVerification & { durable: boolean }> {
+export async function verifyAuditChain(
+  fromSeq = 0,
+  toSeq?: number,
+  opts: { budgetMs?: number; maxEvents?: number } = {},
+): Promise<ChainVerification & { durable: boolean }> {
   const b = await backend();
   const head = await b.head();
   const durable = b.durable;
   const undelivered = undeliveredAuditEvents();
   const base = { durable, ...(undelivered && { undelivered }) };
-  const full = fromSeq === 0 && toSeq === undefined;
+  const toEnd = toSeq === undefined;
+  const fromStart = fromSeq === 0;
+  const full = fromStart && toEnd;
   const fail = (problem: NonNullable<ChainVerification["problem"]>, checked = 0) => ({ ok: false, checked, problem, ...base });
-  if (full && head.seq > 0) {
+  // The head: checked by every step that runs to the end of the trail.
+  if (toEnd && head.seq > 0) {
     const hwm = await b.highWater();
     if (head.signed && !head.valid) return fail("head_mismatch");
     // Once a signed mark exists, an unsigned head is a replacement.
@@ -404,24 +434,32 @@ export async function verifyAuditChain(fromSeq = 0, toSeq?: number, opts: { budg
     if ((hwm !== null && head.seq < hwm) || head.seq < (globalThis.__auditSeen ?? 0)) return fail("head_rolled_back");
   }
   const end = Math.min(toSeq ?? head.seq, head.seq);
-  const floor = full ? await b.floor() : null;
+  const floor = fromStart ? await b.floor() : null;
   if (floor === -1) return fail("prefix_missing");
-  const deadline = opts.budgetMs ? Date.now() + opts.budgetMs : Infinity;
+  // A continuation starts from the event before it: the previous step's last.
   let prev: AuditEvent | undefined;
+  if (!fromStart) {
+    if (fromSeq > head.seq + 1) return fail("events_missing");
+    [prev] = await b.range(fromSeq - 1, fromSeq - 1, 1, false);
+    if (!prev || prev.seq !== fromSeq - 1) return fail("events_missing");
+  }
+  const deadline = opts.budgetMs ? Date.now() + opts.budgetMs : Infinity;
+  const maxEvents = opts.maxEvents ?? Infinity;
   let first: AuditEvent | undefined;
   let checked = 0;
   let from = fromSeq;
+  const unfinished = () => ({ ok: false, checked, problem: "incomplete" as const, ...(first && { firstSeq: first.seq }), ...(prev && { lastSeq: prev.seq }), resumeFrom: from, ...base });
   while (from <= end) {
-    if (Date.now() > deadline) {
-      return { ok: true, checked, ...(first && { firstSeq: first.seq }), ...(prev && { lastSeq: prev.seq }), resumeFrom: from, ...base };
-    }
-    const page = await b.range(from, end, SCAN_PAGE, false);
+    if (Date.now() > deadline || checked >= maxEvents) return unfinished();
+    const page = await b.range(from, end, Math.min(SCAN_PAGE, maxEvents - checked), false);
     if (page.length === 0) break;
     for (const e of page) {
       if (!first) {
         first = e;
         // Everything below the oldest retained event must have been trimmed with authority.
         if (full && e.seq > (floor ?? 1)) return fail("prefix_missing");
+        // A continuation's first event is the one asked for.
+        if (!fromStart && e.seq !== fromSeq) return { ok: false, checked, brokenAt: { seq: e.seq, id: e.id, reason: "seq_gap" as const }, ...base };
       }
       if (prev && e.seq !== prev.seq + 1) return { ok: false, checked, brokenAt: { seq: e.seq, id: e.id, reason: "seq_gap" }, ...base };
       if (prev && e.prevHash !== prev.hash) return { ok: false, checked, brokenAt: { seq: e.seq, id: e.id, reason: "link_mismatch" }, ...base };
@@ -433,8 +471,10 @@ export async function verifyAuditChain(fromSeq = 0, toSeq?: number, opts: { budg
   }
   // A head above zero with nothing stored: the trail was deleted.
   if (full && head.seq > 0 && checked === 0) return fail("events_missing");
+  // A continuation that finds nothing where events should be: deleted.
+  if (!fromStart && toEnd && fromSeq <= head.seq && checked === 0) return fail("events_missing");
   // The newest stored event must be the head, or something was cut off the end.
-  if (toSeq === undefined && prev && prev.hash !== head.hash) {
+  if (toEnd && prev && prev.hash !== head.hash) {
     return { ok: false, checked, brokenAt: { seq: prev.seq, id: prev.id, reason: "link_mismatch" }, ...base };
   }
   return { ok: true, checked, ...(first && { firstSeq: first.seq }), ...(prev && { lastSeq: prev.seq }), ...base };

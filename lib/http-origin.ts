@@ -28,7 +28,11 @@ export interface CrossSiteOptions {
 export function crossSiteRefusal(req: Request, options: CrossSiteOptions = {}): Response | null {
   if (SAFE.has(req.method.toUpperCase())) return null;
   const origin = req.headers.get("origin");
-  if (origin === null || origin === "null") {
+  // 3.13.2 (scan 2026-12-25): "null" is not an absent header. A page chooses
+  // to send it (a sandboxed frame, a data: URL), so it is a cross-origin
+  // request, refused whether or not the route requires an Origin.
+  if (origin === "null") return forbidden("Cross-origin request refused (Origin: null).");
+  if (origin === null) {
     return options.requireOrigin ? forbidden("Send this from the app's own pages (no Origin).") : null;
   }
   return origin === appOrigin(req) ? null : forbidden("Cross-origin request refused.");

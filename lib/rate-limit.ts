@@ -42,8 +42,11 @@ export async function consumeRateLimit(key: string, max: number, windowS: number
   const r = await getRedis().catch(() => null);
   if (r) {
     try {
-      const count = await timed(r.incr(full));
-      if (count === 1) await timed(r.pExpire(full, windowS * 1000 + 1000)).catch(() => undefined);
+      // 3.13.2 (Copilot review): the count and the window key's expiry in one
+      // MULTI, so a key can never be left without one (a failed PEXPIRE, or a
+      // process gone between the two, used to leave it for ever).
+      const [n] = (await timed(r.multi().incr(full).pExpire(full, windowS * 1000 + 1000).exec())) as unknown as [number];
+      const count = Number(n);
       return { allowed: count <= max, count, retryAfterMs };
     } catch (err) {
       console.warn("[rate-limit] redis failed, counting on this instance:", (err as Error)?.message ?? err);

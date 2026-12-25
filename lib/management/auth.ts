@@ -5,8 +5,8 @@
 // admin revocation) or this agent client been revoked — and it records the
 // heartbeat that drives "who's connected right now". Every API route and the
 // MCP endpoint authenticate through here.
-import { ACCESS_CAP_PREFIX } from "@/lib/oauth/access-cap";
-import { getRecord, StoreUnavailable } from "@/lib/management/records";
+import { ACCESS_CAP_PREFIX, capForClient } from "@/lib/oauth/access-cap";
+import { StoreUnavailable } from "@/lib/management/records";
 import { SESSION_COOKIE } from "@/lib/constants";
 import {
   getOrProvisionUser, claimsForToken, COOKIE_OPTS, type TokenClaims,
@@ -19,7 +19,7 @@ import { auditBounded } from "@/lib/audit/bounded";
 
 /** A control event through the bounded writer (3.13.1). */
 const auditBoundedAuth = (source: string, e: Parameters<typeof auditAuth>[0]) => auditBounded(source, e.action, () => auditAuth(e));
-import { capToGroups, resolveUser, type ResolveFailure } from "@/lib/access/resolve";
+import { resolveUser, type ResolveFailure } from "@/lib/access/resolve";
 
 type CookieStore = Parameters<typeof getOrProvisionUser>[0] & {
   delete?(name: string): void;
@@ -194,8 +194,7 @@ export async function authenticateAgentToken(
   // 3.11.2: an ID-JAG identity linked to another account: never more than the
   // groups its last ID-JAG carried (lib/oauth/id-jag.ts).
   if (claims.clientId.startsWith(ACCESS_CAP_PREFIX)) {
-    const cap = await getRecord<{ groups: string[] }>("accessCaps", claims.clientId);
-    const capped = cap ? capToGroups(claims.user, cap.groups) : null;
+    const capped = await capForClient(claims.clientId, claims.user);
     if (!capped) return null;
     claims.user = capped;
   }

@@ -10,6 +10,12 @@ export interface ReportStore {
   get(id: string): Promise<BugReport | undefined> | BugReport | undefined;
   /** Saves changes to a stored report: its attachments, sinks and finalized flag. */
   update(report: BugReport): Promise<void> | void;
+  /** 3.13.2: records one uploaded attachment atomically (replacing one of the
+   *  same kind), so parallel uploads can't overwrite each other's entry. A
+   *  store shared by several instances should implement it; without it, the
+   *  handler reads, changes and saves the report, serialised per report on
+   *  this instance only. */
+  addAttachment?(reportId: string, meta: BugReport["attachments"][number]): Promise<void> | void;
 }
 
 /** The in-memory store: synchronous, plus list(). */

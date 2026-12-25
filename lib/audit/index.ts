@@ -7,7 +7,7 @@ import type { Actor, Channel, CallMeta, Operation } from "@navwebmcp/server";
 import { redact } from "./redact";
 import { appendAuditEvent } from "./store";
 import { runAuditSinks } from "./sinks";
-import { idpOf, installAuditRecorder, type OperationAudit } from "@navwebmcp/server";
+import { getOpByName, idpOf, installAuditRecorder, type OperationAudit } from "@navwebmcp/server";
 import {
   AUDIT_EVENT_VERSION, outcomeFor,
   type AuditCategory, type AuditEvent, type AuditEventBody, type AuditOutcome, type AuditTarget,
@@ -122,6 +122,21 @@ export function resolveTarget(
 
 export type { OperationAudit };
 
+/** 3.13.2: redaction never stops an event being recorded. If it fails (a
+ *  value that throws when read, say), the event is kept with its content
+ *  left out, so a crafted argument can't keep a call off the record. */
+function safeRedact(value: unknown, keys?: string[]): unknown {
+  try {
+    return redact(value, { keys });
+  } catch {
+    return { omitted: "content could not be redacted" };
+  }
+}
+
+function safely<T>(f: () => T): T | undefined {
+  try { return f(); } catch { return undefined; }
+}
+
 export function auditOperation(a: OperationAudit): Promise<AuditEvent | null> {
   const redactKeys = a.op?.audit?.redact;
   return record({
@@ -142,9 +157,9 @@ export function auditOperation(a: OperationAudit): Promise<AuditEvent | null> {
     // 3.13.0 (security P9): a page's relayed answer (ui_*) and a client's own
     // report never set the target: only the declared one or the input's ids.
     target: a.reportedBy === "client" ? undefined
-      : a.success && !a.op?.runsInPage ? resolveTarget(a.op, a.input, a.output) : resolveTarget(a.op, a.input, undefined),
-    input: redact(a.input, { keys: redactKeys }),
-    output: redact(a.output, { keys: redactKeys }),
+      : safely(() => (a.success && !a.op?.runsInPage ? resolveTarget(a.op, a.input, a.output) : resolveTarget(a.op, a.input, undefined))),
+    input: safeRedact(a.input, redactKeys),
+    output: safeRedact(a.output, redactKeys),
     durationMs: a.durationMs,
     reportedBy: a.reportedBy,
     ...(a.meta.idempotencyKey !== undefined && { idempotencyKey: a.meta.idempotencyKey }),
@@ -180,6 +195,21 @@ export function withRequestSeen<T>(seen: { ip?: string; userAgent?: string }, fn
   return seenStore.run(seen, fn);
 }
 
+const SERVICE_ACTION = /^(admin|auth)\.service[_.]|\.service_/;
+const SERVICE_TARGETS = new Set(["service", "serviceToken", "serviceClient"]);
+function concernsService(a: ControlAudit): boolean {
+  return Boolean(a.actor.service) || a.channel === "service" || SERVICE_ACTION.test(a.action) || (a.target !== undefined && SERVICE_TARGETS.has(a.target.type));
+}
+/** Whether `detail` names an operation that is internal (from the registry). */
+function namesInternal(detail: unknown): boolean {
+  if (detail === undefined) return false;
+  const internal = [...getOpByName().values()].filter((o) => o.visibility === "internal").map((o) => o.name);
+  if (!internal.length) return false;
+  let text = "";
+  try { text = JSON.stringify(detail) ?? ""; } catch { return true; }
+  return new RegExp(`\\b(?:${internal.join("|")})\\b`).test(text);
+}
+
 function control(category: AuditCategory, a: ControlAudit): Promise<AuditEvent | null> {
   const seen = seenStore.getStore();
   return record({
@@ -195,9 +225,13 @@ function control(category: AuditCategory, a: ControlAudit): Promise<AuditEvent |
     ip: a.ip ?? seen?.ip,
     userAgent: (a.userAgent ?? seen?.userAgent)?.slice(0, 300),
     target: a.target,
-    output: a.detail ? redact(a.detail) : undefined,
+    output: a.detail ? safeRedact(a.detail) : undefined,
     // 3.13.0: service management is marked by the server (its target is the route's own).
-    ...((a.target?.type === "service" || a.actor.service) && { service: true as const }),
+    // 3.13.2 (scan 2026-12-25): every event about a service, service management
+    // or the service channel, with or without a target; and an event whose
+    // detail names an internal operation has it masked for agents.
+    ...(concernsService(a) && { service: true as const }),
+    ...(namesInternal(a.detail) && { internalOutput: true as const }),
     marked: true as const,
   });
 }

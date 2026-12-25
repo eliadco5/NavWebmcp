@@ -10,6 +10,9 @@ import { jsonSize } from "@navwebmcp/server";
 // stored. When full, a new report displaces only its own reporter's oldest; a
 // reporter with none is refused, so one person can't push out everyone else's.
 export const MAX_BUG_REPORTS = 50;
+/** 3.13.2 (scan 2026-12-25): the most places one reporter holds. Past it, a
+ *  new report displaces that reporter's own oldest, even when there is room. */
+export const MAX_REPORTS_PER_REPORTER = 10;
 export const MAX_REPORT_BYTES = 512 * 1024;
 const TTL_S = 90 * 24 * 60 * 60;
 
@@ -31,6 +34,7 @@ interface BugReportRedis {
   set(key: string, value: string, opts: { EX: number }): Promise<unknown>;
   mGet(keys: string[]): Promise<(string | null)[]>;
   lRange(key: string, from: number, to: number): Promise<string[]>;
+  eval(script: string, opts: { keys: string[]; arguments: string[] }): Promise<unknown>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   multi(): any;
 }
@@ -50,6 +54,21 @@ const backend = (): BugReportBackend | undefined => globalThis.__bugReportBacken
 
 const indexKey = () => backend()!.key("bugreports:index");
 const reportKey = (id: string) => backend()!.key(`bugreport:${id}`);
+/** 3.13.2: who reported each indexed report, for the atomic insert. */
+const ownersKey = () => backend()!.key("bugreports:owners");
+/** 3.13.2: each report's uploaded attachments, one hash field per kind, so
+ *  parallel uploads (even on different instances) never overwrite each other. */
+const attKey = (id: string) => backend()!.key(`bugreport:${id}:att`);
+
+type AttachmentMeta = BugReport["attachments"][number];
+
+/** The report as stored, with its uploaded attachments' entries merged in. */
+function withAttachments(report: BugReport, fields: Record<string, string> | null | undefined): BugReport {
+  const metas = Object.values(fields ?? {}).flatMap((v) => { try { return [JSON.parse(v) as AttachmentMeta]; } catch { return []; } });
+  if (!metas.length) return report;
+  const kinds = new Set(metas.map((m) => m.kind));
+  return { ...report, attachments: [...report.attachments.filter((a) => !kinds.has(a.kind)), ...metas] };
+}
 
 async function redis(): Promise<BugReportRedis | null> {
   return (await backend()?.redis().catch(() => null)) ?? null;
@@ -74,7 +93,10 @@ export async function listStoredBugReports(): Promise<BugReport[]> {
       const ids = await r.lRange(indexKey(), 0, MAX_BUG_REPORTS - 1);
       if (!ids.length) return [];
       const raw = await r.mGet(ids.map(reportKey));
-      return raw.flatMap((v) => (v ? [JSON.parse(v) as BugReport] : []));
+      const m = r.multi();
+      for (const id of ids) m.hGetAll(attKey(id));
+      const atts = (await m.exec()) as unknown as (Record<string, string> | null)[];
+      return raw.flatMap((v, i) => (v ? [withAttachments(JSON.parse(v) as BugReport, atts[i])] : []));
     } catch (err) {
       console.warn("[bugreports] read failed, using in-process state:", err);
     }
@@ -86,8 +108,8 @@ export async function findBugReport(id: string): Promise<BugReport | undefined> 
   const r = await redis();
   if (r) {
     try {
-      const raw = await r.get(reportKey(id));
-      if (raw) return JSON.parse(raw) as BugReport;
+      const [raw, atts] = (await r.multi().get(reportKey(id)).hGetAll(attKey(id)).exec()) as unknown as [string | null, Record<string, string> | null];
+      if (raw) return withAttachments(JSON.parse(raw) as BugReport, atts);
     } catch (err) {
       console.warn("[bugreports] read failed, using in-process state:", err);
     }
@@ -111,6 +133,20 @@ export async function updateBugReport(report: BugReport): Promise<void> {
   }
 }
 
+/** 3.13.2: record one uploaded attachment, atomically: a hash field per kind
+ *  on Redis, the in-process copy otherwise. */
+export async function addBugAttachment(reportId: string, meta: AttachmentMeta): Promise<void> {
+  const own = memory().find((x) => x.id === reportId);
+  if (own) own.attachments = [...own.attachments.filter((a) => a.kind !== meta.kind), meta];
+  const r = await redis();
+  if (!r) return;
+  try {
+    await r.multi().hSet(attKey(reportId), meta.kind, JSON.stringify(meta)).expire(attKey(reportId), TTL_S).exec();
+  } catch (err) {
+    console.warn("[bugreports] attachment entry write failed, kept in-process:", err);
+  }
+}
+
 /** Remove one report (an admin). Returns whether it was there. */
 export async function deleteBugReport(id: string): Promise<boolean> {
   const mem = memory();
@@ -119,7 +155,7 @@ export async function deleteBugReport(id: string): Promise<boolean> {
   const r = await redis();
   if (!r) return i >= 0;
   try {
-    const [removed] = (await r.multi().lRem(indexKey(), 0, id).del(reportKey(id)).exec()) as unknown as [number, number];
+    const [removed] = (await r.multi().lRem(indexKey(), 0, id).del(reportKey(id)).del(attKey(id)).hDel(ownersKey(), id).exec()) as unknown as [number, number];
     return removed > 0 || i >= 0;
   } catch (err) {
     console.warn("[bugreports] delete failed:", err);
@@ -127,35 +163,85 @@ export async function deleteBugReport(id: string): Promise<boolean> {
   }
 }
 
+/** 3.13.2 (scan 2026-12-25): the decision and the insert as one atomic step
+ *  across instances. Only the reporter's own reports are ever displaced: past
+ *  their share, or when the store is full; with none to displace in a full
+ *  store, the insert is refused. Returns { 1, displaced ids… } or { 0 }. */
+const INSERT = `
+local ids = redis.call('LRANGE', KEYS[1], 0, -1)
+local own = {}
+for _, id in ipairs(ids) do
+  if redis.call('HGET', KEYS[2], id) == ARGV[2] then table.insert(own, id) end
+end
+local total = #ids
+local removed = {}
+local function drop(id)
+  redis.call('LREM', KEYS[1], 0, id)
+  redis.call('HDEL', KEYS[2], id)
+  table.insert(removed, id)
+  total = total - 1
+end
+while #own >= tonumber(ARGV[6]) do drop(table.remove(own)) end
+if total >= tonumber(ARGV[5]) then
+  if #own == 0 then return {0} end
+  drop(table.remove(own))
+end
+redis.call('SET', KEYS[3], ARGV[3], 'EX', tonumber(ARGV[4]))
+redis.call('LPUSH', KEYS[1], ARGV[1])
+redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])
+redis.call('EXPIRE', KEYS[1], tonumber(ARGV[4]))
+redis.call('EXPIRE', KEYS[2], tonumber(ARGV[4]))
+local out = {1}
+for _, id in ipairs(removed) do table.insert(out, id) end
+return out
+`;
+
+const FULL = "The bug report store is full; an admin needs to close some reports first.";
+
 /** Add newest first. Returns the reports it displaced (the reporter's own
- *  oldest), whose attachments the caller then drops. Throws BugReportRefused
- *  when the report is too large, or the store is full of other people's. */
+ *  oldest), whose data and attachments are removed too. Throws
+ *  BugReportRefused when the report is too large, or the store is full of
+ *  other people's. */
 export async function addBugReport(report: BugReport): Promise<BugReport[]> {
   const size = jsonSize(report, MAX_REPORT_BYTES + 1);
   if (size > MAX_REPORT_BYTES) throw new BugReportRefused(413, `A bug report may be at most ${MAX_REPORT_BYTES} bytes as stored.`);
-  const all = await listStoredBugReports();
-  const displaced: BugReport[] = [];
-  if (all.length >= MAX_BUG_REPORTS) {
-    const own = all.filter((x) => x.reporter.userId === report.reporter.userId);
-    const oldest = own[own.length - 1];
-    if (!oldest) throw new BugReportRefused(429, "The bug report store is full; an admin needs to close some reports first.");
-    displaced.push(oldest);
-    await deleteBugReport(oldest.id);
-  }
-  memory().unshift(report);
-  if (memory().length > MAX_BUG_REPORTS) memory().splice(MAX_BUG_REPORTS);
   const r = await redis();
   if (r) {
     try {
-      await r.multi()
-        .set(reportKey(report.id), JSON.stringify(report), { EX: TTL_S })
-        .lPush(indexKey(), report.id)
-        .lTrim(indexKey(), 0, MAX_BUG_REPORTS - 1)
-        .expire(indexKey(), TTL_S)
-        .exec();
+      const out = (await r.eval(INSERT, {
+        keys: [indexKey(), ownersKey(), reportKey(report.id)],
+        arguments: [report.id, report.reporter.userId, JSON.stringify(report), String(TTL_S), String(MAX_BUG_REPORTS), String(MAX_REPORTS_PER_REPORTER)],
+      })) as unknown as (number | string)[];
+      if (Number(out[0]) !== 1) throw new BugReportRefused(429, FULL);
+      const displaced = out.slice(1).map(String);
+      const gone: BugReport[] = [];
+      for (const id of displaced) {
+        gone.push({ id } as BugReport);
+        await r.multi().del(reportKey(id)).del(attKey(id)).exec().catch(() => undefined);
+      }
+      memory().unshift(report);
+      if (memory().length > MAX_BUG_REPORTS) memory().splice(MAX_BUG_REPORTS);
+      return gone;
     } catch (err) {
+      if (err instanceof BugReportRefused) throw err;
       console.warn("[bugreports] write failed, kept in-process:", err);
     }
   }
+  // In process: the same rules, and this instance is the only writer.
+  const mem = memory();
+  const own = mem.filter((x) => x.reporter.userId === report.reporter.userId);
+  const displaced: BugReport[] = [];
+  const drop = (x: BugReport) => {
+    mem.splice(mem.indexOf(x), 1);
+    own.splice(own.indexOf(x), 1);
+    displaced.push(x);
+  };
+  while (own.length >= MAX_REPORTS_PER_REPORTER) drop(own[own.length - 1]);
+  if (mem.length >= MAX_BUG_REPORTS) {
+    const oldest = own[own.length - 1];
+    if (!oldest) throw new BugReportRefused(429, FULL);
+    drop(oldest);
+  }
+  mem.unshift(report);
   return displaced;
 }

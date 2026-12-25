@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from "async_hooks";
 import { getRedis } from "./redis";
-import { withStateLock } from "./mutex";
-import { installDegradedProbe } from "@navwebmcp/server";
+import { isStateLockHeld, releaseStateLockDuring, withStateLock } from "./mutex";
+import { installDegradedProbe, installWaitOutsideLock } from "@navwebmcp/server";
+import { installBookingGuard } from "@/lib/operations/booking-guard";
 export { sharedStateDegraded } from "@navwebmcp/server";
 import { ALL_DESCRIPTORS, type StoreDescriptor } from "./registry";
 import { merge3 } from "./merge";
@@ -270,6 +271,75 @@ export function withSharedState<A extends unknown[], R>(
       }));
     });
 }
+
+/**
+ * 3.13.2 (scan 2026-12-25): run `wait` without holding this instance's state
+ * lock: a wait on a person (an approval page, a secure page) must never stall
+ * every other request here. What this request changed so far is saved first;
+ * the lock is then given up, and once taken again the stores are reloaded, so
+ * the rest of the request works on what others saved meanwhile. Outside a
+ * held lock it just runs `wait`.
+ */
+export async function outsideStateLock<T>(wait: () => Promise<T>): Promise<T> {
+  if (!isStateLockHeld()) return wait();
+  const baseline = baselineContext.getStore();
+  if (baseline) await flush(baseline);
+  try {
+    return await releaseStateLockDuring(wait);
+  } finally {
+    if (baseline) {
+      const fresh = await hydrate();
+      if (fresh) Object.assign(baseline, fresh);
+    }
+  }
+}
+
+// Every bounded wait in @navwebmcp/server (a person's decision, another
+// request's run) gives this instance's lock up meanwhile.
+installWaitOutsideLock(outsideStateLock);
+
+/** 3.13.2: reload one section from Redis into memory (in place), and make it
+ *  this request's baseline for that section. Call after saving this request's
+ *  own changes (flushCurrentSharedState), never in the middle of them. */
+async function reloadSection(key: string): Promise<boolean> {
+  const baseline = baselineContext.getStore();
+  const redis = await getRedis().catch(() => null);
+  const d = ALL_DESCRIPTORS.find((x) => x.key === key);
+  if (!baseline || !redis || !d) return false;
+  const [raw, ver] = (await redis.multi().get(keyFor(key)).get(versionKey(key)).exec()) as unknown as [string | null, string | null];
+  if (raw !== null && raw !== undefined) d.restore(JSON.parse(raw));
+  baseline.snapshots.set(key, JSON.stringify(d.snapshot()));
+  baseline.versions.set(key, Number(ver ?? 0) || 0);
+  baseline.stored.delete(key);
+  return true;
+}
+
+const BOOKING_LOCK_MS = 5_000;
+// 3.13.2 (scan 2026-12-25): a customer's booking decided on the shared store
+// (lib/operations/booking-guard.ts): a per-person lock every instance shares,
+// this request's changes saved, the bookings reloaded, the check and booking
+// run, and saved again, before the lock goes. Without Redis, just `fn`.
+installBookingGuard(async (userId, fn) => {
+  const redis = await getRedis().catch(() => null);
+  if (!redis || !baselineContext.getStore()) return fn();
+  const lock = keyFor(`lock:booking:${userId}`);
+  const token = crypto.randomUUID();
+  const until = Date.now() + BOOKING_LOCK_MS;
+  for (;;) {
+    if ((await redis.set(lock, token, { NX: true, PX: BOOKING_LOCK_MS })) === "OK") break;
+    if (Date.now() >= until) throw new Error("Another booking for this person is in progress; try again in a moment.");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  try {
+    await flushCurrentSharedState();
+    await reloadSection("booking");
+    const out = await fn();
+    await flushCurrentSharedState();
+    return out;
+  } finally {
+    if ((await redis.get(lock).catch(() => null)) === token) await redis.del(lock).catch(() => undefined);
+  }
+});
 
 /** Flush the current request's shared state immediately, using the baseline
  *  hydrate() captured for it. Callable from anywhere within the same request's

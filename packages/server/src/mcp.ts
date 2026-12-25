@@ -20,6 +20,7 @@ import { creditCost } from "./credits-cost.js";
 import { isIdempotentOp } from "./ports/idempotency.js";
 import { approvalsPort } from "./ports/approvals.js";
 import { secureInputPort } from "./ports/secure-input.js";
+import { waitOutsideLock } from "./ports/waits.js";
 import { logCall } from "./ports/call-log.js";
 import { auditRecorder } from "./ports/audit.js";
 import { telemetryObserver } from "./ports/telemetry.js";
@@ -776,7 +777,8 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
       // A service is never sent an elicitation, so it has no answers to give.
       const elicitation = service ? undefined : elicitationAnswer(sdkCtx?.mcpReq);
       // 3.6.0: the user agreed to open the approval page; give them a moment to decide there.
-      if (elicitation?.siteTokens?.length && elicitation.siteAccepted) await waitForSite(elicitation.siteTokens);
+      // 3.13.2: waits on a person run outside the host's lock (ports/waits.ts).
+      if (elicitation?.siteTokens?.length && elicitation.siteAccepted) await waitOutsideLock(() => waitForSite(elicitation.siteTokens!));
       const meta: CallMeta = {
         ...mcpRequestMeta(sdkCtx?.http?.req?.headers),
         creditRequest: creditRequestOf(reqMeta),
@@ -826,7 +828,7 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
         const target = targetOf(op, input);
         if (target) {
           input = withArgs(op, input, secured.args);
-          await waitForSecure(secured.refs);
+          await waitOutsideLock(() => waitForSecure(secured.refs));
         }
       }
 

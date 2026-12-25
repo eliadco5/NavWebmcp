@@ -1,5 +1,5 @@
 import { stamp } from "@/lib/provenance";
-import { LIMITS, atCapacity, newId } from "./limits";
+import { LIMITS, atByteCapacity, atCapacity, newId } from "./limits";
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
 import { ok } from "@navwebmcp/server";
@@ -36,6 +36,8 @@ export const createTask = defineOperation({
     // instances counted to the same one.
     const full = atCapacity(tasks.size, LIMITS.tasks, "tasks");
     if (full) return full;
+    const heavy = atByteCapacity(tasks, "tasks");
+    if (heavy) return heavy;
     let taskId = newId("task");
     while (tasks.has(taskId)) taskId = newId("task");
     const now = new Date().toISOString();
