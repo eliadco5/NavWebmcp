@@ -1,3 +1,4 @@
+import { StoreUnavailable, unavailableResponse } from "@/lib/management/records";
 import { readJsonOrEmpty } from "@/lib/http-limits";
 import { clientQuotaRefusal } from "@/lib/management/client-quota";
 import { cookieWriteRefusal } from "@/lib/http-origin";
@@ -113,7 +114,17 @@ export async function DELETE(req: NextRequest) {
       { status: 404 }
     );
   }
-  await revokeClient(client.clientId, user.id);
+  try {
+    await revokeClient(client.clientId, user.id);
+  } catch (err) {
+    if (!(err instanceof StoreUnavailable)) throw err;
+    // 3.12.2 (security P7): not stored everywhere: told, and audited as such.
+    await auditAuth({
+      action: "auth.agent_client_revoked", outcome: "failure", errorCode: "UNAVAILABLE",
+      actor: humanActor(user, sid), ...requestInfo(req.headers), target: { type: "agentClient", id: client.clientId },
+    });
+    return unavailableResponse("Not revoked", err);
+  }
   await auditAuth({
     action: "auth.agent_client_revoked",
     outcome: "success",

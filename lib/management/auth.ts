@@ -6,7 +6,7 @@
 // heartbeat that drives "who's connected right now". Every API route and the
 // MCP endpoint authenticate through here.
 import { ACCESS_CAP_PREFIX } from "@/lib/oauth/access-cap";
-import { getRecord } from "@/lib/management/records";
+import { getRecord, StoreUnavailable } from "@/lib/management/records";
 import { SESSION_COOKIE } from "@/lib/constants";
 import {
   getOrProvisionUser, claimsForToken, COOKIE_OPTS, type TokenClaims,
@@ -57,7 +57,15 @@ export async function authenticateSession(cookieStore: CookieStore, info: Reques
   let { user } = provisionedUser;
   if (!user || !sid) return { user: null, provisioned: false, reason: "NO_SESSION" };
 
-  const end = provisioned ? null : await getEnd(sid);
+  let end;
+  try {
+    end = provisioned ? null : await getEnd(sid);
+  } catch (err) {
+    // 3.12.2 (security P7): whether it was revoked can't be read: refused for
+    // now (retryable), never accepted unchecked. The cookie stays.
+    if (err instanceof StoreUnavailable) return { user: null, provisioned: false, reason: "UNAVAILABLE", message: err.message };
+    throw err;
+  }
   if (end) {
     cookieStore.delete?.(SESSION_COOKIE);
     // Use of a revoked session is a security signal; a logged-out tab still
@@ -122,10 +130,18 @@ export async function authenticateAgentToken(
   const claims = claimsForToken(bearer);
   if (!claims) return null;
 
-  const [clientEnd, sessionEnd] = await Promise.all([
-    getEnd(claims.clientId),
-    claims.sid ? getEnd(claims.sid) : Promise.resolve(null),
-  ]);
+  let clientEnd, sessionEnd;
+  try {
+    [clientEnd, sessionEnd] = await Promise.all([
+      getEnd(claims.clientId),
+      claims.sid ? getEnd(claims.sid) : Promise.resolve(null),
+    ]);
+  } catch (err) {
+    // 3.12.2 (security P7): a retryable refusal, as for an unreachable
+    // permissions platform; the call never runs unchecked.
+    if (err instanceof StoreUnavailable) return { ...claims, unavailable: err.message };
+    throw err;
+  }
   if (clientEnd || sessionEnd?.reason === "revoked") {
     // A revoked agent still trying to connect: worth seeing.
     await auditAuth({

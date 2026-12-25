@@ -86,6 +86,12 @@ these and lists what's missing.
 - **Redis outage.** While Redis is unreachable, new audit events go to the serving
   instance's memory and are not in the durable trail. Pair it with an export sink, and
   monitor `/api/admin/health` or the logged errors.
+- **Revocations fail closed (3.12.2).** With `REDIS_URL` set, a revocation (session, agent
+  client, service) is reported done only once Redis has it; otherwise the admin gets `503` and
+  the audit trail a failure. While Redis can't be read, a credential is accepted only if this
+  instance checked it successfully in the last `REVOCATION_GRACE_SECONDS` (60; 0 refuses at
+  once); others are refused, retryably. A confirmation token's first use needs Redis to confirm
+  it.
 - **Metrics are best-effort.** Unlike the audit trail, counters may undercount
   during an outage. Use the audit trail, not metrics, as evidence.
 - **Cancelled reservations** are deleted, not soft-deleted; who cancelled one is in the

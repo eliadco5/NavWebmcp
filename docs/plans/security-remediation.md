@@ -18,7 +18,7 @@ without the fix.
 | P4 | Shared state: quotas, growth, locking, merge | 19 | Fixed in 3.11.4 |
 | P5 | Object-level authorization and deny enforcement | 9 | Fixed in 3.12.0 |
 | P6 | Confirmations, approvals and the payment workflow | 5 | Fixed in 3.12.1 |
-| P7 | Failing closed on Redis errors; secrets at rest | 5 | Open |
+| P7 | Failing closed on Redis errors; secrets at rest | 5 | Fixed in 3.12.2 |
 | P8 | Events and service lifecycle | 6 | Open |
 | P9 | Untrusted content reaching agents | 12 | Open |
 | P10 | Audit completeness and integrity | 12 | Open |
@@ -103,12 +103,12 @@ In the report's order (severity, then as found).
 | 72 | Low | Service tokens can subscribe to event webhooks on the experimental control path | Incorrect authorization · CWE-863 | P8 | Open |  |
 | 73 | Low | CSV audit export neutralizes formulas only at the very start of a cell | CSV injection · CWE-1236 | P10 | Open |  |
 | 74 | Low | Restricted admins can mint service credentials for operations their organisation denies them | Incorrect authorization · CWE-863 | P5 | Fixed | object-authz: "an admin can't give a service an operation they are denied" |
-| 75 | Low | Admin freeze of an agent is not enforced when the credit store answers slowly | Failing open · CWE-636 | P7 | Open |  |
-| 76 | Low | Revocations accepted during a Redis outage are never written to Redis and are lost | Failing open · CWE-636 | P7 | Open |  |
+| 75 | Low | Admin freeze of an agent is not enforced when the credit store answers slowly | Failing open · CWE-636 | P7 | Fixed | redis-fail-closed: #75 |
+| 76 | Low | Revocations accepted during a Redis outage are never written to Redis and are lost | Failing open · CWE-636 | P7 | Fixed | redis-fail-closed: #76 |
 | 77 | Low | Audit redaction leaves guest email addresses in error messages and search queries | Sensitive data in logs · CWE-532 | P10 | Open |  |
 | 78 | Low | Live bearer tokens are stored in clear text in shared Redis state | Cleartext credential storage · CWE-312 | P4 | Fixed | shared-state-bounds: "load_tools and Apps state are stored under a hash" |
 | 79 | Low | Audit events are silently dropped from the durable trail under append contention | Insufficient logging · CWE-778 | P10 | Open |  |
-| 80 | Low | Used confirmation token is accepted again when its Redis one-use check times out | Fail-open error handling · CWE-636 | P7 | Open |  |
+| 80 | Low | Used confirmation token is accepted again when its Redis one-use check times out | Fail-open error handling · CWE-636 | P7 | Fixed | redis-fail-closed: #80 |
 | 81 | Low | MCP endpoint buffers DELETE request bodies without the size limit | Uncontrolled resource consumption · CWE-770 | P3 | Fixed | request-bounds: "MCP: a DELETE never has its body read" |
 | 82 | Low | WebMCP tools advertise no untrusted content while returning guest-written comments | Prompt injection · CWE-1427 | P9 | Open |  |
 | 83 | Low | Module-limited agent token can query task counts through the user's open Tasks table | Incorrect authorization · CWE-863 | P5 | Fixed | object-authz: "a token limited to finance sees no tasks table" |
@@ -116,9 +116,9 @@ In the report's order (severity, then as found).
 | 85 | Low | Nested invoke returns guest and staff text unwrapped on wrapping MCP connections | Prompt injection · CWE-1427 | P9 | Open |  |
 | 86 | Low | Concurrent payBill calls charge the same bill twice | Race condition · CWE-367 | P6 | Fixed | approvals-payments: #86 |
 | 87 | Low | Deleted or re-registered service keeps sending outcomes to its previous webhook | Incomplete cleanup · CWE-459 | P8 | Open |  |
-| 88 | Low | Service webhook signing secrets are stored in plaintext in Redis | Cleartext storage · CWE-312 | P7 | Open |  |
+| 88 | Low | Service webhook signing secrets are stored in plaintext in Redis | Cleartext storage · CWE-312 | P7 | Fixed | redis-fail-closed: #88 |
 | 89 | Low | Admin REST routes ignore the organisation's per-operation denies | Incorrect authorization · CWE-863 | P5 | Fixed | object-authz: "admin REST routes follow the organisation's per-operation denies" |
 | 90 | Low | Customers can cancel a checked-in or billed reservation, escaping the bill and locking the table | Improper Workflow Enforcement · CWE-841 | P5 | Fixed | object-authz: "cancelling follows the reservation life cycle" |
-| 91 | Low | Revoked sessions and agent tokens are accepted again when the Redis read fails | Fail-open access control · CWE-636 | P7 | Open |  |
+| 91 | Low | Revoked sessions and agent tokens are accepted again when the Redis read fails | Fail-open access control · CWE-636 | P7 | Fixed | redis-fail-closed: #91; credits-stress S12 |
 | 92 | Low | Payment reported as failed on the page stays redeemable and can still be charged | Improper workflow enforcement · CWE-841 | P6 | Fixed | approvals-payments: #92 |
 | 93 | Low | Events delivery ignores the IdP per-operation denies of the caller | Missing authorization · CWE-862 | P8 | Open |  |

@@ -1,3 +1,4 @@
+import { OverrideNotStored } from "@/lib/credits/ledger";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { managementService } from "@/lib/management/service";
@@ -35,6 +36,15 @@ export async function POST(req: NextRequest) {
     return Response.json({ success: false, error: { code: "INVALID_INPUT", message: parsed.error.issues.map((i) => i.message).join("; ") } }, { status: 400 });
   }
   const { kind, id, ...change } = parsed.data;
-  const override = await managementService.setCreditPolicy({ kind, id }, change, admin.actor, admin.info);
+  let override;
+  try {
+    override = await managementService.setCreditPolicy({ kind, id }, change, admin.actor, admin.info);
+  } catch (err) {
+    // 3.12.2 (security P7): the shared store didn't take it: not in force everywhere.
+    if (err instanceof OverrideNotStored) {
+      return Response.json({ success: false, error: { code: "UNAVAILABLE", message: `Not set: ${err.message}`, retryable: true } }, { status: 503, headers: { "Retry-After": "5" } });
+    }
+    throw err;
+  }
   return Response.json({ success: true, data: { override } });
 }

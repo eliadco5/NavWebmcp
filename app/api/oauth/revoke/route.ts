@@ -6,7 +6,7 @@ import { requestInfo } from "@/lib/management/auth";
 import { readTextCapped } from "@/lib/http-limits";
 import { oauthEnabled } from "@/lib/oauth/config";
 import { ClientError, authenticateClient, getOAuthClient } from "@/lib/oauth/clients";
-import { revokeToken } from "@/lib/oauth/grants";
+import { OAuthError, revokeToken } from "@/lib/oauth/grants";
 
 export const dynamic = "force-dynamic";
 const HEADERS = { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" };
@@ -29,6 +29,12 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: "invalid_client" }, { status: 401, headers: HEADERS });
   }
   if (!authenticateClient(client, secret)) return Response.json({ error: "invalid_client" }, { status: 401, headers: HEADERS });
-  await revokeToken(form.get("token") ?? "", client);
+  try {
+    await revokeToken(form.get("token") ?? "", client);
+  } catch (err) {
+    // 3.12.2 (security P7): not stored yet; RFC 7009 §2.2.1: 503, retry.
+    if (err instanceof OAuthError) return Response.json({ error: err.code, error_description: err.message }, { status: err.status, headers: { ...HEADERS, "Retry-After": "5" } });
+    throw err;
+  }
   return new Response(null, { status: 200, headers: HEADERS });
 }

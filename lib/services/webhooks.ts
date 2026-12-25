@@ -14,6 +14,7 @@ import { actionEventData, installActionObserver, type ActionObserver } from "@na
 import { getRecord, putRecord } from "@/lib/management/records";
 import { checkUrl, GuardedFetchError } from "@/lib/net/guarded-fetch";
 import { newWebhookId, postSigned } from "@/lib/events/webhooks/sign";
+import { openSecret, sealSecret } from "@/lib/events/webhooks/store";
 import { inBackground } from "@/lib/events/webhooks/background";
 
 export interface ServiceWebhook {
@@ -23,7 +24,11 @@ export interface ServiceWebhook {
   by: string;
 }
 
-type Stored = ServiceWebhook | { removed: true; at: string; by: string };
+/** 3.12.2 (security P7): as stored, the secret sealed (AES-GCM under a key
+ *  derived from AUTH_SECRET, as event-subscription secrets), never in clear.
+ *  A record from before has `secret` in clear: sealed on its first read. */
+type StoredHook = Omit<ServiceWebhook, "secret"> & { sealed?: string; secret?: string };
+type Stored = StoredHook | { removed: true; at: string; by: string };
 
 /** The webhook URL, checked statically (https, no credentials, no private literal
  *  address), or why it is refused. */
@@ -43,7 +48,7 @@ export async function setServiceWebhook(id: string, url: string, by: string): Pr
   const secret = `whsec_${crypto.randomBytes(32).toString("base64")}`;
   const u = new URL(url);
   u.hash = "";
-  await putRecord<Stored>("serviceWebhooks", id, { url: u.toString(), secret, createdAt: new Date().toISOString(), by });
+  await putRecord<Stored>("serviceWebhooks", id, { url: u.toString(), sealed: sealSecret(secret), createdAt: new Date().toISOString(), by });
   return secret;
 }
 
@@ -53,7 +58,20 @@ export async function removeServiceWebhook(id: string, by: string): Promise<void
 
 export async function serviceWebhook(id: string): Promise<ServiceWebhook | null> {
   const rec = await getRecord<Stored>("serviceWebhooks", id);
-  return rec && !("removed" in rec) ? rec : null;
+  if (!rec || "removed" in rec) return null;
+  const { sealed, secret: plain, ...rest } = rec;
+  if (sealed) {
+    try {
+      return { ...rest, secret: openSecret(sealed) };
+    } catch (err) {
+      console.warn(`[service-webhooks] service '${id}': its secret can't be opened (AUTH_SECRET changed?); not delivering`, (err as Error)?.message ?? err);
+      return null;
+    }
+  }
+  if (!plain) return null;
+  // Stored before 3.12.2: seal it now (the same secret, so deliveries still verify).
+  await putRecord<Stored>("serviceWebhooks", id, { ...rest, sealed: sealSecret(plain) }).catch(() => undefined);
+  return { ...rest, secret: plain };
 }
 
 /** Waits between attempts: the first try, then 1 s, 5 s, 30 s. */

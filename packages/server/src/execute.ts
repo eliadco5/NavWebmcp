@@ -804,13 +804,25 @@ async function confirmationGate(
     if (rec.status === "declined") return denied();
     if (rec.status === "approved") {
       // 3.8.0: a recorded call runs once, here or from the page's route:
-      // whoever claims it. The other gets that run's outcome.
-      if (rec.call && !(await approvalsPort().claimRun(rec.id))) return ranElsewhere(rec);
-      if ((await redeemConfirmationToken(t, binding)) !== "ok") return null;
+      // whoever claims it. The other gets that run's outcome. 3.12.2 (security
+      // P7): every approved record is claimed, with a recorded call or not (a
+      // dry run's approval), so it runs once even if the token's own one-use
+      // check can't be made; a claim the store can't confirm runs nothing.
+      if (!(await approvalsPort().claimRun(rec.id))) {
+        return rec.call ? ranElsewhere(rec) : { approved: false, result: fail("CONFIRMATION_STALE",
+          `This approval was already used; nothing was done (${op.name}). Call it again without the token for a new approval.`) };
+      }
+      const redeemed = await redeemConfirmationToken(t, binding);
+      if (redeemed === "unavailable") return storeDown();
+      if (redeemed !== "ok") return null;
       return { approved: true, approvedBy: "user-site", ...(rec.call && { action: { id: rec.id, userId: rec.userId, clientId: rec.clientId } }) };
     }
     return pendingOnSite(t, rec);
   };
+  // 3.12.2 (security P7): the shared one-use store didn't confirm a first use.
+  const storeDown = (): Gate => ({ approved: false, result: fail("HANDLER_ERROR",
+    `Couldn't confirm this token hasn't been used (the shared store didn't answer); nothing was done (${op.name}).`,
+    { retryable: true, hint: "Retry the same call, with the same confirmationToken, in a few seconds." }) });
   const ranElsewhere = async (rec: ApprovalRecord): Promise<Gate> => {
     const outcome = rec.outcome ?? (await waitForOutcome(async () => (await approvalsPort().get(rec.id))?.outcome));
     if (outcome?.result) {
@@ -893,6 +905,7 @@ async function confirmationGate(
   if (typeof presentedToken === "string") {
     const check = await redeemConfirmationToken(presentedToken, binding);
     if (check === "ok") return { approved: true, approvedBy: "confirmation-token" };
+    if (check === "unavailable") return storeDown();
     const why = {
       mismatch: "The arguments changed since this token was issued.",
       expired: "This confirmationToken has expired.",

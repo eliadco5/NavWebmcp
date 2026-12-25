@@ -7,7 +7,15 @@
 // enforced on the next request by lib/management/auth.ts.
 import type { Role } from "@/lib/auth";
 import type { TokenScope } from "@navwebmcp/server";
-import { getRecord, listEntries, listRecords, putRecord, putRecordIfAbsent } from "./records";
+import { getRecord, getRecordStrict, listEntries, listRecords, putRecord, putRecordIfAbsent } from "./records";
+
+/** 3.12.2 (security P7): how long a credential checked moments ago stays
+ *  accepted while Redis can't be read (REVOCATION_GRACE_SECONDS, default 60;
+ *  0 refuses at once). Only for that same credential's last good check. */
+function revocationGraceMs(): number {
+  const n = Number(process.env.REVOCATION_GRACE_SECONDS);
+  return (Number.isFinite(n) && n >= 0 ? n : 60) * 1000;
+}
 
 /** Activity within this window counts as a live connection. */
 export const CONNECTED_WINDOW_MS = 5 * 60 * 1000;
@@ -109,8 +117,10 @@ export async function revokeRecord(id: string, by?: string): Promise<boolean> {
   if (current?.reason === "revoked") return false;
   touched().delete(id);
   const end: EndRecord = { at: new Date().toISOString(), reason: "revoked", by };
-  if (!current) return putRecordIfAbsent("ended", id, end);
-  await putRecord("ended", id, end);
+  // 3.12.2 (security P7): with Redis configured, stored there or StoreUnavailable
+  // (this instance refuses it either way); never reported as done when not.
+  if (!current) return putRecordIfAbsent("ended", id, end, { durable: true });
+  await putRecord("ended", id, end, { durable: true });
   return true;
 }
 
@@ -143,8 +153,10 @@ export async function noteAgentSoftware(clientId: string, rawName?: string, rawV
 
 // ── Reads ────────────────────────────────────────────────────────────────────
 
+/** How this session or client ended, or null. 3.12.2 (security P7): with Redis
+ *  configured and unreadable, StoreUnavailable (see getRecordStrict). */
 export function getEnd(id: string): Promise<EndRecord | null> {
-  return getRecord<EndRecord>("ended", id);
+  return getRecordStrict<EndRecord>("ended", id, { graceMs: revocationGraceMs() });
 }
 
 export interface Liveness {

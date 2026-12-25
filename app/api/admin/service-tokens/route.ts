@@ -4,6 +4,7 @@ import { auditAdmin } from "@/lib/audit";
 import { serviceGrantProblems } from "@/lib/services/grant";
 import { requireAdmin, isResponse } from "@/lib/management/guard";
 import { revokeService } from "@/lib/management/service-tokens";
+import { StoreUnavailable, unavailableResponse } from "@/lib/management/records";
 import { removeServiceWebhook, setServiceWebhook, webhookUrlProblem } from "@/lib/services/webhooks";
 import {
   issueServiceToken, serviceTokenProblems, claimsForServiceToken, serviceTokensEnabled,
@@ -89,7 +90,18 @@ export async function DELETE(req: NextRequest) {
     });
     return Response.json({ success: true, data: { service: id, webhook: null } });
   }
-  const rec = await revokeService(id as string, admin.user.id);
+  let rec;
+  try {
+    rec = await revokeService(id as string, admin.user.id);
+  } catch (err) {
+    if (!(err instanceof StoreUnavailable)) throw err;
+    // 3.12.2 (security P7): not stored in the shared store: not in force everywhere.
+    await auditAdmin({
+      action: "admin.service_tokens_revoked", outcome: "failure", errorCode: "UNAVAILABLE", actor: admin.actor,
+      ip: admin.info.ip, userAgent: admin.info.userAgent, target: { type: "service", id: id as string }, detail: { stored: false },
+    });
+    return unavailableResponse("Not revoked", err);
+  }
   await auditAdmin({
     action: "admin.service_tokens_revoked",
     outcome: "success",

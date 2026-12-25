@@ -399,6 +399,7 @@ export const revokeAgentClient = defineOperation({
     if (!s) return UNAVAILABLE();
     const r = await s.revokeClient(clientId, actorOf(ctx), revokeInfo(ctx));
     if (!r.found) return fail("NOT_FOUND", `No agent client ${clientId}`);
+    if (r.unavailable) return fail("HANDLER_ERROR", `Not revoked: ${r.unavailable}`, { retryable: true });
     return ok({ clientId, revoked: r.revoked });
   },
 });
@@ -431,6 +432,7 @@ export const revokeSession = defineOperation({
     if (!s) return UNAVAILABLE();
     const r = await s.revokeSession(sessionId, actorOf(ctx), revokeInfo(ctx));
     if (!r.found) return fail("NOT_FOUND", `No session ${sessionId}`);
+    if (r.unavailable) return fail("HANDLER_ERROR", `Not revoked: ${r.unavailable}`, { retryable: true });
     return ok({ sessionId, revoked: r.revoked });
   },
 });
@@ -538,7 +540,14 @@ export const setClientCreditPolicy = defineOperation({
     }
     const s = svc();
     if (!s) return UNAVAILABLE();
-    const override = await s.setCreditPolicy({ kind, id }, { maxWindow, refillPerSec, frozen, reset }, actorOf(ctx), revokeInfo(ctx));
+    let override;
+    try {
+      override = await s.setCreditPolicy({ kind, id }, { maxWindow, refillPerSec, frozen, reset }, actorOf(ctx), revokeInfo(ctx));
+    } catch (err) {
+      // 3.12.2 (security P7): the shared store didn't take it: not in force everywhere.
+      if ((err as Error)?.name === "OverrideNotStored") return fail("HANDLER_ERROR", `Not set: ${(err as Error).message}`, { retryable: true });
+      throw err;
+    }
     return ok(clean({ principal: `${kind === "agent" ? "a" : "h"}:${id}`, override }) as never);
   },
 });
