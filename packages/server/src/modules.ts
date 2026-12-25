@@ -135,35 +135,68 @@ export function expandWildcard(pattern: string, access: Access, ops: Operation<a
     }));
 }
 
-export function globToRegExp(pattern: string): RegExp {
-  // No slash: match against the function name (last segment) at any depth
-  if (!pattern.includes("/")) {
-    if (!/[*?]/.test(pattern)) {
-      pattern = `**/*${pattern}*`; // bare keyword → **/*keyword*
-    } else {
-      pattern = `**/${pattern}`;   // e.g. *refund* → **/*refund*
-    }
+/** A compiled glob: `test` answers whether a module path matches it. */
+export interface GlobMatcher {
+  test(path: string): boolean;
+}
+
+/** One segment ("*refund*", "?eservation") against one path segment, case-insensitive.
+ *  The classic two-pointer wildcard match: linear in practice, at worst the
+ *  product of the two lengths, never exponential (3.11.3). */
+function segmentMatches(pat: string, text: string): boolean {
+  let p = 0, t = 0, star = -1, mark = 0;
+  while (t < text.length) {
+    if (p < pat.length && (pat[p] === "?" || pat[p] === text[t])) { p++; t++; }
+    else if (p < pat.length && pat[p] === "*") { star = p++; mark = t; }
+    else if (star !== -1) { p = star + 1; t = ++mark; }
+    else return false;
   }
-  const segments = pattern.split("/");
-  const parts: string[] = [];
-  for (const seg of segments) {
-    if (seg === "**") {
-      parts.push(".*");
-    } else {
-      // Escape regex metachars except * and ?, which we handle ourselves
-      const escaped = seg.replace(/[.+^${}()|[\]\\]/g, "\\$&")
-        .replace(/\*/g, "[^/]*")
-        .replace(/\?/g, "[^/]");
-      parts.push(escaped);
-    }
+  while (p < pat.length && pat[p] === "*") p++;
+  return p === pat.length;
+}
+
+/**
+ * Compile a glob over "module/path/function": "**" any number of segments
+ * (zero included), "*" any run within a segment, "?" one character. A pattern
+ * without a slash matches the last segment at any depth; a bare word w means
+ * "**\/*w*". Case-insensitive.
+ *
+ * 3.11.3 (security P3): matched segment by segment, never through a regular
+ * expression. The old translation to a backtracking RegExp made a short pattern
+ * of many wildcards that can't match pin the event loop.
+ */
+export function globMatcher(pattern: string): GlobMatcher {
+  if (!pattern.includes("/")) pattern = /[*?]/.test(pattern) ? `**/${pattern}` : `**/*${pattern}*`;
+  const segs: string[] = [];
+  for (const raw of pattern.toLowerCase().split("/")) {
+    const seg = raw === "**" ? raw : raw.replace(/\*+/g, "*");
+    if (seg === "**" && segs[segs.length - 1] === "**") continue; // "**/**" is "**"
+    segs.push(seg);
   }
-  // When ** appears it already matches zero or more path segments including slashes,
-  // so join with "/" but collapse any ".*/" or "/.*" boundary artifacts.
-  const joined = parts.join("/")
-    .replace(/\/\.\*\//g, "(?:/.*)?/")   // mid-path **
-    .replace(/^\.\*\//,  "(?:.*/)?")     // leading **
-    .replace(/\/\.\*$/, "(?:/.*)?");     // trailing **
-  return new RegExp(`^${joined}$`, "i");
+  return {
+    test(path: string): boolean {
+      const parts = path.toLowerCase().split("/");
+      // reach[j]: the first i pattern segments can match the first j path segments.
+      let reach = new Array<boolean>(parts.length + 1).fill(false);
+      reach[0] = true;
+      for (const seg of segs) {
+        const next = new Array<boolean>(parts.length + 1).fill(false);
+        if (seg === "**") {
+          let any = false;
+          for (let j = 0; j <= parts.length; j++) { any = any || reach[j]; next[j] = any; }
+        } else {
+          for (let j = 0; j < parts.length; j++) if (reach[j] && segmentMatches(seg, parts[j])) next[j + 1] = true;
+        }
+        reach = next;
+      }
+      return reach[parts.length];
+    },
+  };
+}
+
+/** @deprecated The name is kept for callers; it returns a GlobMatcher, not a RegExp (3.11.3). */
+export function globToRegExp(pattern: string): GlobMatcher {
+  return globMatcher(pattern);
 }
 
 export interface SearchResult {
@@ -173,7 +206,7 @@ export interface SearchResult {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function searchTree(pattern: string, access: Access, ops: Operation<any, any>[]): SearchResult {
-  const re = globToRegExp(pattern);
+  const re = globMatcher(pattern);
   const grouped = groupByModule(ops);
 
   const functions = ops

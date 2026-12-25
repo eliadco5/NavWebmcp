@@ -68,8 +68,19 @@ export type DecideResult =
   | { ok: true; record: ApprovalRecord }
   | { ok: false; reason: "not_found" | "expired" | "other_user" | "decided"; record?: ApprovalRecord };
 
+/** 3.12.1: a service already has as many requests waiting as it may. */
+export class ApprovalQueueFull extends Error {
+  constructor(public readonly max: number) {
+    super(`This service already has ${max} requests waiting for its owner; wait for some to be decided.`);
+    this.name = "ApprovalQueueFull";
+  }
+}
+
 export interface ApprovalsPort {
-  create(input: NewApproval): Promise<ApprovalRecord>;
+  /** 3.12.1: for a service's request identical to one still pending (same
+   *  operation and arguments), the pending one (`reused`), which the new token
+   *  then also redeems; throws ApprovalQueueFull past a per-service cap. */
+  create(input: NewApproval): Promise<ApprovalRecord & { reused?: boolean }>;
   /** The approval for this confirmation token, if one was recorded. */
   forToken(token: string): Promise<ApprovalRecord | null>;
   get(id: string): Promise<ApprovalRecord | null>;
@@ -83,6 +94,19 @@ export interface ApprovalsPort {
    *  someone else (a service's requests), newest first. */
   listPending(approverId: string): Promise<ApprovalRecord[]>;
 }
+
+/** 3.12.1 (security P6): how many requests one service may have waiting. */
+export function serviceMaxPending(): number {
+  const n = Number(process.env.SERVICE_MAX_PENDING_APPROVALS);
+  return Number.isInteger(n) && n > 0 ? n : 20;
+}
+
+/** The most requests one approver's list shows (newest first). */
+export const MAX_LISTED_APPROVALS = 100;
+
+/** What makes two service requests the same one. */
+export const serviceDedupeKey = (input: Pick<NewApproval, "service" | "operation" | "argsHash">) =>
+  input.service && input.argsHash ? `${input.service.id}|${input.operation}|${input.argsHash}` : null;
 
 export const tokenHashOf = (token: string) => sha256Hex(`approval:${token}`);
 
@@ -134,7 +158,19 @@ function sweep(now: number) {
 /** Per process. Enough for one instance and for tests. */
 export const memoryApprovalsPort: ApprovalsPort = {
   async create(input) {
-    sweep(Date.now());
+    const now = Date.now();
+    sweep(now);
+    const dedupe = serviceDedupeKey(input);
+    if (dedupe) {
+      const live = [...mem().byId.values()].filter((r) =>
+        r.service?.id === input.service!.id && r.status === "pending" && Date.parse(r.expiresAt) > now);
+      const same = live.find((r) => serviceDedupeKey(r) === dedupe);
+      if (same) {
+        mem().byToken.set(await tokenHashOf(input.token), same.id);
+        return { ...same, reused: true };
+      }
+      if (live.length >= serviceMaxPending()) throw new ApprovalQueueFull(serviceMaxPending());
+    }
     const id = newApprovalId();
     const rec: ApprovalRecord = {
       id, path: approvalPath(id), tokenHash: await tokenHashOf(input.token),
@@ -181,7 +217,8 @@ export const memoryApprovalsPort: ApprovalsPort = {
     return [...mem().byId.values()]
       .filter((r) => r.approvers?.includes(approverId) && r.status === "pending" && Date.parse(r.expiresAt) > now)
       .map((r) => ({ ...r }))
-      .reverse();
+      .reverse()
+      .slice(0, MAX_LISTED_APPROVALS);
   },
 };
 

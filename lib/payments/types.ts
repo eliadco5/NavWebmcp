@@ -30,11 +30,15 @@ export type TokenizeResult =
 
 export type ChargeResult =
   | { ok: true; chargeId: string; status: "succeeded" }
-  | { ok: false; code: "CARD_DECLINED" | "GATEWAY_ERROR"; message: string };
+  | { ok: false; code: "CARD_DECLINED" | "GATEWAY_ERROR"; message: string;
+      /** 3.12.1: true when the gateway may have charged it anyway (it timed
+       *  out, was unreachable mid-request or answered a server error). */
+      unknown?: boolean };
 
 /** What the payment page needs to render: which gateway, and its public settings. */
 export interface ClientConfig {
-  gateway: "simulated" | "stripe";
+  /** "unavailable" (3.11.1): no gateway is configured, every payment is refused. */
+  gateway: "simulated" | "stripe" | "unavailable";
   /** Stripe only: the publishable key. */
   publishableKey?: string;
   /** Google Pay / Payment Request: TEST or PRODUCTION. */
@@ -43,7 +47,7 @@ export interface ClientConfig {
 }
 
 export interface PaymentsPort {
-  readonly gateway: "simulated" | "stripe";
+  readonly gateway: "simulated" | "stripe" | "unavailable";
   clientConfig(): ClientConfig;
   /** A card the user typed on the page. Simulated mode only: with Stripe, the
    *  card goes from the browser straight to Stripe (Payment Element). */

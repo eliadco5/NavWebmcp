@@ -176,7 +176,8 @@ export function RestrictedTokenCard() {
           <p style={{ fontSize: 12, color: "#374151", marginBottom: 4 }}>
             Copy it now: it isn&apos;t shown again. Expires {new Date(minted.expiresAt).toLocaleString()}.
           </p>
-          <pre style={{ background: "#f3f4f6", borderRadius: 6, padding: 8, fontSize: 11, overflowX: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all", margin: 0 }}>
+          {/* 3.13.0 (security P9): kept out of every bug-report capture. */}
+          <pre data-bug-reporter-secret="" style={{ background: "#f3f4f6", borderRadius: 6, padding: 8, fontSize: 11, overflowX: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all", margin: 0 }}>
             {command}
           </pre>
           <button type="button" style={{ marginTop: 6, fontSize: 11, padding: "2px 8px" }}

@@ -35,7 +35,7 @@ import { z } from "zod";
 import { eventLog, eventsRetentionMs, posMs, wrapUntrusted, comparePos, type LogPosition } from "@navwebmcp/server";
 import { EVENT_TYPE_BY_NAME } from "../types";
 import { argsHash, mintCursor, visible, type Viewer } from "../poll";
-import { currentAccess, terminationError, type Revocation } from "../access";
+import { currentViewer, recheck, terminationError, type Revocation } from "../access";
 import { backend, openSecret, type PendingDelivery, type WebhookRecord } from "./store";
 import { newWebhookId, postSigned, MAX_BODY_BYTES, POST_TIMEOUT_MS } from "./sign";
 
@@ -67,7 +67,8 @@ type Record_ = Omit<WebhookRecord, "pending"> & { pending: PendingEvent[]; ackPo
 /** The subscriber as they subscribed (the role their token carried); access.ts brings the role up to date. */
 function subscriberViewer(rec: Pick<WebhookRecord, "subscriber">): Viewer {
   const s = rec.subscriber;
-  return { userId: s.userId, role: s.role, clientId: s.clientId, ...(s.scope && { scope: s.scope }) };
+  // The role as it is now, where the user still exists; else as it was.
+  return currentViewer({ userId: s.userId, role: s.role, clientId: s.clientId, ...(s.scope && { scope: s.scope }), ...(s.tokenExp !== undefined && { tokenExp: s.tokenExp }) });
 }
 
 /** The webhook cursors are bound to the user, the type and the arguments (not
@@ -87,10 +88,6 @@ function secretsOf(rec: WebhookRecord, now: number): string[] {
   return out;
 }
 
-/** The subscriber's access to this event type as it is now, and their viewer as they are now (../access.ts). */
-function accessOf(rec: WebhookRecord) {
-  return currentAccess(rec.name, rec.arguments, subscriberViewer(rec), rec.subscriber.sid);
-}
 
 /** Tell the endpoint (best effort) and remove the subscription, unless it was refreshed meanwhile. */
 async function terminate(rec: WebhookRecord, why: Revocation, now: number): Promise<void> {
@@ -129,9 +126,102 @@ export async function drainSubscription(id: string, now = Date.now(), opts: Drai
   if (!lease) return null;
   const leaseUntil = Date.now() + LEASE_MS;
   try {
-    // From here the log is read after the signal: whatever was appended before is seen.
-    await b.takeRescan(id);
-    return await passLeased(b, id, now, Math.min(leaseUntil, opts.deadline ?? Infinity), leaseUntil);
+    const stored = await b.get(id);
+    if (!stored) return null;
+    const rec = stored as Record_;
+    const result: DrainResult = { delivered: 0, failed: 0, abandoned: 0 };
+    // An expired grant just ends: the client stopped refreshing.
+    if (rec.refreshBefore <= now) {
+      await b.del(id);
+      return { ...result, expired: true };
+    }
+    // 3.12.3 (security P8): the subscriber as they are now (../access.ts):
+    // token unexpired, not a service, current grants and denies.
+    const checked = await recheck(rec.name, rec.arguments, viewerOf(rec), rec.subscriber.sid, now);
+    if ("why" in checked) {
+      await terminate(rec, checked.why, now);
+      return { ...result, terminated: true };
+    }
+    const type = EVENT_TYPE_BY_NAME.get(rec.name)!;
+    const viewer = checked.viewer;
+
+    // 1. Read the log past scanPos. A position older than the retention may have
+    //    lost events: resume from the floor, and tell the client (a gap).
+    const floor = now - eventsRetentionMs();
+    if (rec.scanT < floor) {
+      rec.gapPending = true;
+      if (posMs(rec.scanPos) < floor) rec.scanPos = `${floor}-0`;
+    }
+    // 3.11.4: entries after scanPos removed by the count limit are a gap too.
+    const trimmed = (await eventLog().trimmedUpTo?.(rec.name)) ?? "0-0";
+    if (comparePos(rec.scanPos, trimmed) < 0) {
+      rec.gapPending = true;
+      rec.scanPos = trimmed;
+    }
+    // Where the watermark starts: nothing before here is owed to this subscription.
+    if (rec.ackPos === undefined) rec.ackPos = rec.scanPos;
+    const batch = await eventLog().read(rec.name, rec.scanPos, rec.scanT < floor ? floor : 0, SCAN_BATCH);
+    for (const entry of batch) {
+      rec.scanPos = entry.pos;
+      const e = entry.event;
+      if (!visible(type, viewer, e.owner, e.audience) || !type.matches(rec.arguments, e.data)) continue;
+      rec.pending.push({
+        pos: entry.pos, eventId: e.eventId, webhookId: newWebhookId(), attempts: 0, firstAt: now, nextAt: now,
+        event: { eventId: e.eventId, name: e.name, timestamp: e.timestamp, data: wrapUntrusted(z.object(type.payload), e.data) as Record<string, unknown> },
+      });
+    }
+    rec.scanT = batch.length < SCAN_BATCH ? now : posMs(rec.scanPos);
+    if (rec.pending.length > MAX_PENDING) {
+      const dropped = rec.pending.splice(0, rec.pending.length - MAX_PENDING);
+      rec.ackPos = dropped[dropped.length - 1].pos;
+      result.abandoned += dropped.length;
+      rec.gapPending = true;
+    }
+
+    const secrets = secretsOf(rec, now);
+    // 2. A gap the client doesn't know about yet.
+    if (rec.gapPending) {
+      const out = await postSigned({ url: rec.url, secrets, webhookId: newWebhookId("gap"), subscriptionId: rec.id, body: JSON.stringify({ type: "gap", cursor: await watermarkCursor(rec) }) });
+      if (out.ok) rec.gapPending = false;
+    }
+
+    // 3. Attempt what is due, oldest first.
+    let posts = 0;
+    for (const p of rec.pending) {
+      if (p.done || p.nextAt > now) continue;
+      if (posts >= MAX_POSTS_PER_DRAIN) break;
+      posts++;
+      const body = JSON.stringify({ ...p.event, cursor: await watermarkCursor(rec) });
+      const out = body.length > MAX_BODY_BYTES
+        ? ({ ok: false, reason: "http_4xx", retryable: false } as const)
+        : await postSigned({ url: rec.url, secrets, webhookId: p.webhookId, subscriptionId: rec.id, body });
+      p.attempts++;
+      if (out.ok) {
+        p.done = true;
+        result.delivered++;
+        rec.status = { active: true, lastDeliveryAt: new Date(now).toISOString(), lastError: null };
+        continue;
+      }
+      result.failed++;
+      rec.status = { ...rec.status, lastError: out.reason, failedSince: rec.status.failedSince ?? new Date(now).toISOString() };
+      if (!out.retryable || p.attempts >= MAX_ATTEMPTS || now - p.firstAt >= RETRY_WINDOW_MS) {
+        p.done = true;
+        result.abandoned++;
+      } else {
+        p.nextAt = now + BACKOFF_MS[Math.min(p.attempts - 1, BACKOFF_MS.length - 1)];
+      }
+    }
+
+    // 4. Advance the watermark past every finished event at the front.
+    while (rec.pending.length && rec.pending[0].done) rec.ackPos = rec.pending.shift()!.pos;
+    // Finished events behind an unfinished one stay as markers until it finishes.
+    const next = rec.pending.filter((p) => !p.done).reduce<number | null>((m, p) => (m === null || p.nextAt < m ? p.nextAt : m), null);
+    if (!rec.pending.length) rec.ackPos = rec.scanPos;
+    // More of the log still to read: come back soon.
+    const more = batch.length === SCAN_BATCH;
+    await b.setDue(id, more ? now : next !== null ? next : rec.gapPending ? now + BACKOFF_MS[0] : null);
+    await b.put(rec as WebhookRecord);
+    return result;
   } finally {
     await b.release(`sub:${id}`, lease);
     // Someone appended while this pass held the lease and couldn't run: keep the signal.

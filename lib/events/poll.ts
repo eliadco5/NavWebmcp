@@ -17,7 +17,7 @@ import { wrappedSchema, wrapUntrusted } from "@navwebmcp/server";
 import { issueDetails } from "@navwebmcp/server";
 import { comparePos, eventLog, eventsRetentionMs, posMs, type LogPosition } from "@navwebmcp/server";
 import { EVENT_TYPES, EVENT_TYPE_BY_NAME, type EventType } from "./types";
-import { reachesModules, roleOf, type Access, type TokenScope } from "@navwebmcp/server";
+import { canAccess, reachesModules, roleOf, type Access, type TokenScope } from "@navwebmcp/server";
 import { registry } from "@navwebmcp/server";
 
 export const EVENTS_EXTENSION_ID = "io.modelcontextprotocol/events";
@@ -46,11 +46,23 @@ export interface Viewer {
   clientId: string;
   /** The token's scope (2.10.0), checked at subscribe time and at delivery. */
   scope?: TokenScope;
+  /** 3.12.3 (security P8): the person's per-operation grants and denies (IdP), as they are now. */
+  grants?: readonly string[];
+  denies?: readonly string[];
+  /** 3.12.3: when the token that authorised it expires (ms); a webhook grant never outlives it. */
+  tokenExp?: number;
 }
 
-/** Whether a scoped token reaches the event type's modules. */
+/** Whether the caller reaches the event type: a scoped token one of its modules
+ *  (2.10.0), and (3.12.3) one of its reader operations with the caller's
+ *  current denies and scope applied, scoped token or not. */
 function inScope(type: EventType, access: Access): boolean {
-  return reachesModules(access, type.modules, registry);
+  if (!reachesModules(access, type.modules, registry)) return false;
+  if (!type.readers) return true;
+  return type.readers.some((name) => {
+    const op = registry.find((o) => o.name === name);
+    return op !== undefined && canAccess(access, op);
+  });
 }
 
 /** Recommended wait between polls (EVENTS_POLL_MS, default 5 s). */
@@ -192,7 +204,7 @@ export function checkSubscription(name: string, args: unknown, viewer: Viewer): 
     throw new EventsError(EVENTS_ERRORS.Forbidden, `Role '${viewer.role}' may not subscribe to '${name}'.`, { reason: "role" });
   }
   if (!inScope(type, viewer)) {
-    throw new EventsError(EVENTS_ERRORS.Forbidden, `This agent token's scope doesn't include '${name}'.`, { reason: "scope" });
+    throw new EventsError(EVENTS_ERRORS.Forbidden, `'${name}' isn't available to this caller: its token's scope or the organisation's access policy leaves out every operation that reads it.`, { reason: "scope" });
   }
   const parsed = inputObject(type.args).safeParse(args ?? {});
   if (!parsed.success) {
@@ -244,7 +256,9 @@ export async function startPoint(
   const opened = await openCursor(cursor, bind);
   // Replay starts at the later of the retention floor and the client's own maxAgeMs.
   if (maxAgeMs !== undefined) floor = Math.max(floor, now - maxAgeMs);
-  const truncated = opened.t < floor;
+  // 3.11.4: or entries after the cursor were removed by the count limit.
+  const trimmed = (await eventLog().trimmedUpTo?.(type.name)) ?? "0-0";
+  const truncated = opened.t < floor || comparePos(opened.p, trimmed) < 0;
   return { bind, pos: opened.p, fromMs: truncated ? floor : 0, truncated, fresh: false, given: opened.p, t: truncated ? floor : opened.t, floor };
 }
 

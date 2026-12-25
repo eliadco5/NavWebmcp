@@ -14,6 +14,34 @@ export function authMode(): SignInMode {
   return process.env.AUTH_MODE === "idp" ? "idp" : "local";
 }
 
+// ── Demo mode (3.11.1: opt-in) ───────────────────────────────────────────────
+//
+// The demo shortcuts: the built-in users (alice, bob, carol) and their published
+// password, the role switcher, "Reset demo data" and the simulated payment
+// gateway. They are for a demo, and work only where someone chose one:
+//
+//   DEMO_MODE=on     the shortcuts, sign-in required
+//   DEMO_MODE=true   the shortcuts, and a first-time visitor is signed in as alice
+//   DEMO_MODE=false  none of them, anywhere
+//   unset            none in production (NODE_ENV=production: `next start`,
+//                    Vercel); on in `next dev` and the tests
+//
+// Never with AUTH_MODE=idp: there the organisation decides who signs in.
+
+/** True when the demo shortcuts are on (see above). One decision for all of them. */
+export function demoEnabled(): boolean {
+  if (authMode() === "idp") return false;
+  const v = process.env.DEMO_MODE;
+  if (v === "true" || v === "on") return true;
+  if (v === "false") return false;
+  return process.env.NODE_ENV !== "production";
+}
+
+/** DEMO_MODE=true: a visitor with no session is signed in as alice. */
+export function demoAutoSignIn(): boolean {
+  return process.env.DEMO_MODE === "true" && demoEnabled();
+}
+
 export interface OidcSettings {
   issuer: string;
   clientId: string;

@@ -53,7 +53,7 @@ async function signIn(userId: string) {
 async function admin(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', body?: unknown) {
   const route = await import('@/app/api/admin/service-clients/route')
   const res = await (route as Any)[method](new NextRequest(`${ORIGIN}/api/admin/service-clients`, {
-    method, ...(body !== undefined && { body: JSON.stringify(body) }),
+    headers: { 'Content-Type': 'application/json', Origin: ORIGIN }, method, ...(body !== undefined && { body: JSON.stringify(body) }),
   }))
   return { status: res.status, body: await res.json() }
 }
@@ -69,7 +69,7 @@ async function token(form: Record<string, string>, basic?: { id: string; secret:
 async function serviceCall(name: string, params: unknown, bearer: string) {
   const { POST } = await import('@/app/api/service/call/route')
   const res = await POST(new Request(`${ORIGIN}/api/service/call`, {
-    method: 'POST', body: JSON.stringify({ name, params }), headers: { authorization: `Bearer ${bearer}` },
+    method: 'POST', body: JSON.stringify({ name, params }), headers: { 'Content-Type': 'application/json', authorization: `Bearer ${bearer}` },
   }) as Any)
   return { status: res.status, body: await res.json() }
 }
@@ -167,7 +167,7 @@ describe('client_credentials with a secret', () => {
     expect((await token({ grant_type: 'client_credentials' }, { id: clientId, secret: 'nope' })).body.error).toBe('invalid_client')
     const reg = await import('@/app/api/oauth/register/route')
     const dcr = await (await reg.POST(new NextRequest(`${ORIGIN}/api/oauth/register`, {
-      method: 'POST', body: JSON.stringify({ client_name: 'App', redirect_uris: ['http://127.0.0.1:9/cb'], token_endpoint_auth_method: 'client_secret_post' }),
+      headers: { 'Content-Type': 'application/json' }, method: 'POST', body: JSON.stringify({ client_name: 'App', redirect_uris: ['http://127.0.0.1:9/cb'], token_endpoint_auth_method: 'client_secret_post' }),
     }))).json()
     const r = await token({ grant_type: 'client_credentials', client_id: dcr.client_id, client_secret: dcr.client_secret })
     expect(r.body.error).toBe('unauthorized_client')

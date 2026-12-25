@@ -84,6 +84,7 @@ export function TaskSearchCard({ isAdmin }: { isAdmin: boolean }) {
   useAgentComponent({
     id: "tasks.table",
     kind: "table",
+    operation: "searchTasks",
     title: "Task Search",
     description: "The Tasks tab's task list. Filters and sort change what the user sees; rows come from searchTasks.",
     schema: TABLE_SCHEMA,

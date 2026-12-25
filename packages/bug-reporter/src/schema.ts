@@ -3,6 +3,7 @@
 // part (@navwebmcp/bug-reporter-server) and operations that read reports can
 // import it.
 export * from "./types.js";
+export * from "./secrets.js";
 export { buildRepro, toInvokeScript, toPlaywright } from "./repro.js";
 export { provenanceVerdict } from "./verdict.js";
 export { bugSource, bugComponent, valueAtPath, type BugSourceProps } from "./annotate.js";

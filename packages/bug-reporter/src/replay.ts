@@ -27,7 +27,8 @@ export async function startReplay(onOverflow?: () => void): Promise<boolean> {
       },
       maskAllInputs: false,
       maskInputOptions: { password: true },
-      blockSelector: "[data-bug-reporter-ui]",
+      // 3.13.0: elements that show credentials are blocked like the reporter's own UI.
+      blockSelector: "[data-bug-reporter-ui], [data-bug-reporter-secret]",
       sampling: { mousemove: 50, scroll: 150, input: "last" },
       // Re-snapshot periodically so a long recording still seeks quickly.
       checkoutEveryNms: 60_000,

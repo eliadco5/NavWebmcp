@@ -11,10 +11,10 @@ import type { User } from "@/lib/auth";
 import { registry } from "@navwebmcp/server";
 import { auditAuth } from "@/lib/audit";
 import { listClients, listSessions, revokeRecord } from "@/lib/management/sessions";
-import { permissionMap, permissionsSource, roleMap } from "./config";
+import { demoEnabled, permissionMap, permissionsSource, roleMap } from "./config";
 import { getIdpUser, isIdpUserId, type IdpUser } from "./idp-users";
 import { PlatformUnavailable, askPlatform } from "./platform";
-import { accessFromGroups, type ResolvedAccess } from "./policy";
+import { accessFromGroups, narrowerAccess, type ResolvedAccess } from "./policy";
 import type { Principal } from "@navwebmcp/server";
 
 export type ResolveFailure = "NO_ACCESS" | "DEPROVISIONED" | "UNAVAILABLE";
@@ -45,22 +45,35 @@ function principalFor(record: IdpUser, access: ResolvedAccess, groups: string[])
 /** End every session and agent client of a person the organisation removed. */
 export async function deprovision(userId: string, why: string): Promise<number> {
   const [sessions, clients] = await Promise.all([listSessions({ userId }), listClients({ userId })]);
-  let ended = 0;
+  let ended = 0, unstored = 0;
   for (const id of [...sessions.map((s) => s.sid), ...clients.map((c) => c.clientId)]) {
-    if (await revokeRecord(id, "idp")) ended++;
+    // 3.12.2: one the shared store didn't take is counted and audited as such.
+    try {
+      if (await revokeRecord(id, "idp")) ended++;
+    } catch {
+      unstored++;
+    }
   }
   await auditAuth({
     action: "auth.idp_deprovisioned",
-    outcome: "success",
+    outcome: unstored ? "failure" : "success",
+    ...(unstored && { errorCode: "UNAVAILABLE" }),
     actor: { type: "system", userId, role: "customer", assurance: "verified" },
     target: { type: "user", id: userId },
-    detail: { why, ended },
+    detail: { why, ended, ...(unstored && { unstored }) },
   });
   return ended;
 }
 
 export async function resolveUser(user: User): Promise<Resolution> {
-  if (!isIdpUserId(user.id)) return { ok: true, user };
+  // A built-in user (alice, bob, carol): only while demo mode is on (3.11.1).
+  // The one place every credential passes (sessions, agent tokens, OAuth codes
+  // and refreshes), so turning demo mode off, or AUTH_MODE=idp, ends them all.
+  if (!isIdpUserId(user.id)) {
+    return demoEnabled()
+      ? { ok: true, user }
+      : { ok: false, reason: "NO_ACCESS", message: "The built-in demo accounts are turned off on this server." };
+  }
   const record = await getIdpUser(user.id);
   if (!record) return { ok: false, reason: "NO_ACCESS", message: "This SSO account is not known here; sign in again." };
 
@@ -102,5 +115,27 @@ export async function resolveUser(user: User): Promise<Resolution> {
       role: access.role,
       principal: principalFor(record, access, groups),
     },
+  };
+}
+
+/** 3.11.2: a resolved IdP user, capped at what `groups` give (an ID-JAG's
+ *  groups, for an identity linked to another account). Null when the groups
+ *  give no access at all. */
+export function capToGroups(user: User, groups: readonly string[]): User | null {
+  const cap = accessForGroups(groups);
+  if (!cap) return null;
+  const own: ResolvedAccess = { role: user.role, grants: user.principal?.grants ?? [], denies: user.principal?.denies ?? [] };
+  const access = narrowerAccess(own, cap);
+  return {
+    ...user,
+    role: access.role,
+    ...(user.principal && {
+      principal: (({ grants: _g, denies: _d, ...rest }) => ({
+        ...rest,
+        role: access.role,
+        ...(access.grants.length && { grants: access.grants }),
+        ...(access.denies.length && { denies: access.denies }),
+      }))(user.principal),
+    }),
   };
 }

@@ -94,7 +94,7 @@ describe('POST /api/call actor classification', () => {
     const { getUserById, SESSION_COOKIE } = await import('@/lib/auth')
     jar.set(SESSION_COOKIE, createSession(getUserById('u_alice')!))
     const { POST } = await import('@/app/api/call/route')
-    const req = new Request('http://localhost/api/call', { method: 'POST', body: JSON.stringify(body), headers })
+    const req = new Request('http://localhost/api/call', { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'x-navwebmcp-channel': 'ui', ...headers } })
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return POST(req as any)
   }

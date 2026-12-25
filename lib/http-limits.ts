@@ -14,7 +14,9 @@ export function maxBodyBytes(): number {
 function tooLarge(limit: number): Response {
   return Response.json(
     fail("PAYLOAD_TOO_LARGE", `Request body exceeds ${limit} bytes.`, { hint: "Send a smaller request; split large batches into several calls." }),
-    { status: 413 }
+    // 3.11.2: the rest of the body is never read, so the connection can't carry
+    // another request: close it rather than leave the client a dead keep-alive.
+    { status: 413, headers: { Connection: "close" } }
   );
 }
 

@@ -1,4 +1,6 @@
 import { cookies } from "next/headers";
+import { consumeRateLimit } from "@/lib/rate-limit";
+import { cookieWriteRefusal } from "@/lib/http-origin";
 import { z } from "zod";
 import { authenticateSession } from "@/lib/management/auth";
 import { TabRef } from "@navwebmcp/server";
@@ -23,10 +25,15 @@ const Body = z.object({
 });
 
 export async function POST(req: Request) {
+  const refused = cookieWriteRefusal(req);
+  if (refused) return refused;
   const { user } = await authenticateSession(await cookies());
   if (!user) {
     return Response.json({ success: false, error: { code: "UNAUTHENTICATED", message: "Login required." } }, { status: 401 });
   }
+  // 3.11.4: a bounded rate per person, well above several tabs' heartbeats and polls.
+  const rate = await consumeRateLimit(`ui-relay:${user.id}`, 1200, 60);
+  if (!rate.allowed) return Response.json({ success: false, error: { code: "RATE_LIMITED", message: "Too many page updates; slow down." } }, { status: 429, headers: { "Retry-After": String(Math.ceil(rate.retryAfterMs / 1000)) } });
   const body = await readJsonCapped(req);
   if (body instanceof Response) return body;
   const parsed = Body.safeParse(body);

@@ -85,7 +85,7 @@ State is in memory and resets when the server restarts, unless `REDIS_URL` is se
 | carol | password | support |
 | bob | password | admin |
 
-Sign-in is required; `DEMO_MODE` changes that ([deployment](docs/deployment.md#demo-mode)).
+These accounts exist only in demo mode: in `npm run dev`, or with `DEMO_MODE=on` (or `true`). A production build (`npm start`, Vercel) has none unless you set it, and needs `AUTH_SECRET`; `npm run start:demo` runs one locally with both. Sign-in is required; `DEMO_MODE=true` signs visitors in as alice ([deployment](docs/deployment.md#demo-mode)).
 
 ## Connect an agent
 

@@ -4,7 +4,9 @@ import { auditAdmin } from "@/lib/audit";
 import { serviceGrantProblems } from "@/lib/services/grant";
 import { requireAdmin, isResponse } from "@/lib/management/guard";
 import { revokeService } from "@/lib/management/service-tokens";
-import { removeServiceWebhook, setServiceWebhook, webhookUrlProblem } from "@/lib/services/webhooks";
+import { StoreUnavailable, unavailableResponse } from "@/lib/management/records";
+import { applyWebhookChoice, removeServiceWebhook, webhookSummary, webhookUrlProblem } from "@/lib/services/webhooks";
+import { removeSubscriptionsOf } from "@/lib/events/webhooks/store";
 import {
   issueServiceToken, serviceTokenProblems, claimsForServiceToken, serviceTokensEnabled,
 } from "@/lib/auth-tokens";
@@ -31,9 +33,13 @@ export async function POST(req: NextRequest) {
   if (!serviceTokensEnabled()) {
     return Response.json({ success: false, error: { code: "HANDLER_ERROR", message: "Service tokens need AUTH_SECRET set on this server." } }, { status: 503 });
   }
-  const body = (await readJsonOrEmpty(req)) as { id?: unknown; operations?: unknown; expiresInS?: unknown; owner?: unknown; webhook?: unknown };
+  const body = (await readJsonOrEmpty(req)) as { id?: unknown; operations?: unknown; expiresInS?: unknown; owner?: unknown; webhook?: unknown; keepWebhook?: unknown };
   const owner = body.owner === undefined ? admin.user.id : body.owner;
-  const problems = serviceGrantProblems(body.id, body.operations, owner);
+  const problems = serviceGrantProblems(body.id, body.operations, owner, admin.user);
+  // 3.11.4: delegating what the admin is denied is a denial, on the record.
+  if (problems.some((x) => x.includes("not permitted for you"))) {
+    await auditAdmin({ action: "admin.service_token_issued", outcome: "denied", errorCode: "FORBIDDEN", actor: admin.actor, ...admin.info, detail: { operations: body.operations } });
+  }
   if (body.expiresInS !== undefined && (typeof body.expiresInS !== "number" || !Number.isFinite(body.expiresInS))) {
     problems.push("expiresInS: a number of seconds.");
   }
@@ -47,7 +53,8 @@ export async function POST(req: NextRequest) {
   const operations = body.operations as string[];
   const token = issueServiceToken(id, operations, { expiresInS: body.expiresInS as number | undefined, owner: owner as string });
   const claims = claimsForServiceToken(token)!;
-  const webhookSecret = webhook ? await setServiceWebhook(id, webhook.url as string, admin.user.id) : undefined;
+  // 3.12.3: without a webhook (and without keepWebhook: true), the previous one goes.
+  const webhookSecret = await applyWebhookChoice(id, webhook ? { url: webhook.url as string } : undefined, body.keepWebhook === true, admin.user.id);
   await auditAdmin({
     action: "admin.service_token_issued",
     outcome: "success",
@@ -65,6 +72,7 @@ export async function POST(req: NextRequest) {
     data: {
       token, service: id, operations: claims.operations, owner: claims.owner, expiresAt: new Date(claims.exp).toISOString(),
       ...(webhookSecret && { webhookSecret }),
+      webhook: await webhookSummary(id),
     },
   });
 }
@@ -85,7 +93,18 @@ export async function DELETE(req: NextRequest) {
     });
     return Response.json({ success: true, data: { service: id, webhook: null } });
   }
-  const rec = await revokeService(id as string, admin.user.id);
+  let rec;
+  try {
+    rec = await revokeService(id as string, admin.user.id);
+  } catch (err) {
+    if (!(err instanceof StoreUnavailable)) throw err;
+    // 3.12.2 (security P7): not stored in the shared store: not in force everywhere.
+    await auditAdmin({
+      action: "admin.service_tokens_revoked", outcome: "failure", errorCode: "UNAVAILABLE", actor: admin.actor,
+      ip: admin.info.ip, userAgent: admin.info.userAgent, target: { type: "service", id: id as string }, detail: { stored: false },
+    });
+    return unavailableResponse("Not revoked", err);
+  }
   await auditAdmin({
     action: "admin.service_tokens_revoked",
     outcome: "success",
@@ -95,5 +114,9 @@ export async function DELETE(req: NextRequest) {
     target: { type: "service", id: id as string },
     detail: { notBefore: new Date(rec.notBefore).toISOString() },
   });
-  return Response.json({ success: true, data: { service: id, revokedBefore: rec.at } });
+  // 3.12.3 (security P8): its event subscriptions end now; its webhook gets
+  // nothing more (delivery skips a webhook set before the revocation) until a
+  // new mint gives or keeps one.
+  await removeSubscriptionsOf(`user:service:${id as string}`);
+  return Response.json({ success: true, data: { service: id, revokedBefore: rec.at, webhook: await webhookSummary(id as string) } });
 }

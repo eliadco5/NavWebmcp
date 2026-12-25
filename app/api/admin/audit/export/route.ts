@@ -1,3 +1,4 @@
+import { csvCell } from "@/lib/audit/csv";
 import { NextRequest } from "next/server";
 import { auditAdmin } from "@/lib/audit";
 import { managementService } from "@/lib/management/service";
@@ -21,13 +22,6 @@ const CSV_COLUMNS: [string, (e: AuditEvent) => unknown][] = [
   ["reportedBy", (e) => e.reportedBy], ["id", (e) => e.id], ["prevHash", (e) => e.prevHash], ["hash", (e) => e.hash],
 ];
 
-function csvCell(v: unknown): string {
-  if (v === undefined || v === null) return "";
-  const s = String(v);
-  // Quote, and defuse spreadsheet formula injection (=, +, -, @ at the start).
-  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
-  return /[",\n\r]/.test(safe) || safe !== s ? `"${safe.replace(/"/g, '""')}"` : safe;
-}
 
 // GET /api/admin/audit/export?format=ndjson|csv&<same filters as /api/admin/audit>
 // Oldest first, full events (NDJSON) or a flat summary (CSV) with the chain

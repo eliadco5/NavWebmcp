@@ -1,4 +1,5 @@
 import { stamp } from "@/lib/provenance";
+import { LIMITS, atCapacity, newId } from "./limits";
 import { z } from "zod";
 import { defineOperation } from "@navwebmcp/server";
 import { ok, fail } from "@navwebmcp/server";
@@ -90,7 +91,10 @@ export const issueRefund = defineOperation({
     if (limited) return limited;
 
     const isPartial = refundAmount < payment.amount;
-    const adjustmentId = `adj_${Date.now()}`;
+    // 3.11.4: bounded, and an id unique across instances (two in one millisecond collided).
+    const full = atCapacity(adjustments.size, LIMITS.adjustments, "adjustments");
+    if (full) return full;
+    const adjustmentId = newId("adj");
     const timestamp = new Date().toISOString();
 
     const adjustment: Adjustment = {

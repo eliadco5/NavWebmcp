@@ -124,12 +124,18 @@ describe('customer allowed operations', () => {
     }
   })
 
-  it('getLoyaltyStatus → NOT FORBIDDEN', async () => {
-    const inner = await run('getLoyaltyStatus', { guestId: 'g_001' }, customerCtx)
-    // Customer can call this even if guestId lookup may fail — but should not be FORBIDDEN
-    if (!inner.success) {
-      expect(inner.error.code).not.toBe('FORBIDDEN')
-    }
+  // 3.12.0 (security P5): a customer reads only the guest record linked to them
+  // (its id is their user id); any other answers NOT_FOUND, confirming nothing.
+  it.each([
+    ['getLoyaltyStatus', { guestId: 'g_001' }],
+    ['getLoyaltyStatus', { guestId: 'g_002' }],
+    ['getGuestPreferences', { guestId: 'g_001' }],
+    ['getGuestPreferences', { guestId: 'g_003' }],
+    ['updateGuestPreferences', { guestId: 'g_002', specialNotes: 'x' }],
+  ])("%s on another guest's record → NOT_FOUND", async (name, args) => {
+    const inner = await run(name, args, customerCtx)
+    expect(inner.success).toBe(false)
+    expect(inner.error.code).toBe('NOT_FOUND')
   })
 
   it('getMyTasks → NOT FORBIDDEN', async () => {

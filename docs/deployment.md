@@ -16,24 +16,44 @@ What Redis holds: the business stores, the audit trail, metrics, sessions and ag
 
 Sign-in is required: opening the app without a session takes you to `/login`.
 
+The demo shortcuts are the built-in accounts (alice, bob, carol) with the password published in the README, the role switcher, "Reset demo data" and the simulated payment gateway. Since 3.11.1 they are **opt-in**: a production deployment has none of them unless you choose demo mode.
+
 | `DEMO_MODE` | Behaviour |
 |---|---|
-| unset (default) | Login required. Once signed in, the role switcher in the header works. |
-| `true` | No login: a first-time visitor lands signed in as alice (customer). Role switcher works. |
-| `false` | Login required, and the demo shortcuts (role switcher, "Reset demo data") are disabled. |
+| unset | Production (`next start`, Vercel): **no demo shortcuts**, so with `AUTH_MODE=local` nobody can sign in; use `AUTH_MODE=idp`. `next dev` and the tests: as `on`. |
+| `on` | The demo shortcuts. Login required. |
+| `true` | The demo shortcuts, and no login: a first-time visitor lands signed in as alice (customer). |
+| `false` | No demo shortcuts, anywhere. |
+
+`AUTH_MODE=idp` always turns the demo shortcuts off, whatever `DEMO_MODE` says. Turning them off also ends every existing session, agent token and OAuth grant of a built-in account. `GET /api/admin/health` reports the mode (`deployment`), and the server logs a warning at startup while demo mode is on in production.
+
+A public demo deployment sets `DEMO_MODE=on` (or `true`) and its own `AUTH_SECRET`. Locally, `npm run start:demo` runs the production build that way.
 
 ## Configuration reference
 
-Every environment variable the app reads. All are optional: with none set, the app runs locally with in-memory state and demo secrets.
+Every environment variable the app reads. In `npm run dev` all are optional: with none set, the app runs with in-memory state, the demo accounts and built-in development keys. In production (`NODE_ENV=production`) the built-in keys are never used (3.11.1).
 
-**Secrets and identity.** Set the first two on any deployment that isn't a local demo.
+**Secrets and identity.** Set the first two on every deployment.
 
 | Variable | Default | What it does |
 |---|---|---|
-| `AUTH_SECRET` | insecure built-in default | Signs session cookies and agent tokens |
-| `AUDIT_HMAC_KEY` | `AUTH_SECRET`, then an insecure built-in default | Key for the audit hash chain. Keep it apart from `AUTH_SECRET` |
+| `AUTH_SECRET` | development: a built-in key; production: **none** | Signs session cookies, agent tokens, OAuth codes, sign-in state and service tokens. In production without it nothing is issued or accepted, so nobody can sign in; the startup log and `/api/admin/health` say so |
+| `AUDIT_HMAC_KEY` | `AUTH_SECRET`; development: a built-in key; production: none (the chain is unkeyed) | Key for the audit hash chain. Keep it apart from `AUTH_SECRET` |
+| `CONFIRMATION_SECRET` | `AUTH_SECRET`; development: a built-in key; production: none (confirmations refused) | Signs confirmation tokens and paging cursors |
+| `EVENTS_WEBHOOK_KEY` | `AUTH_SECRET`; development: a built-in key; production: none (no webhooks) | Seals webhook signing secrets at rest |
 | `MCP_RESOURCE_URL` | `https://$VERCEL_PROJECT_PRODUCTION_URL/api/mcp`, else `http://localhost:3000/api/mcp` | The audience agent tokens are bound to (RFC 8707). Must match the URL agents connect to |
-| `DEMO_MODE` | unset | See [Demo mode](#demo-mode) |
+| `DEMO_MODE` | unset | `on`, `true` or `false`; see [Demo mode](#demo-mode) |
+
+**Payments** (3.8.0; 3.11.1: the simulated gateway only when chosen). `payBill` takes the card on this site's own page.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `STRIPE_SECRET_KEY`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | unset | Both set: payments go through Stripe. Only one set is a configuration error: every payment is refused, even in demo mode |
+| `PAYMENTS_GATEWAY` | unset | `simulated`: the simulated gateway outside demo mode (a test deployment). It approves Stripe's test cards and moves no money |
+| `PAYMENTS_CURRENCY` | `USD` | The currency bills are charged in |
+| `PAYMENTS_MERCHANT_NAME` | `AgentBridge Hospitality` | Shown on the payment page and to wallets |
+
+Without Stripe, the simulated gateway runs only in demo mode or with `PAYMENTS_GATEWAY=simulated`. Otherwise there is none: `payBill` answers `GATEWAY_ERROR` before a payment page opens. Each payment names its `gateway` and `chargeId`, and `/api/admin/health` warns while payments are simulated.
 
 **OAuth for MCP clients** (2.12.0). The app is its own OAuth 2.1 authorization server: an MCP client that connects without a token discovers it, registers, signs the person in in a browser and gets its tokens. Pasted tokens from the Agent tab keep working.
 
@@ -44,16 +64,17 @@ Every environment variable the app reads. All are optional: with none set, the a
 | `OAUTH_ACCESS_TOKEN_TTL_SECONDS` | `3600` | Access token lifetime, 900 to 28800 |
 | `OAUTH_REFRESH_TOKENS` | on | `false`: no refresh tokens; clients sign the person in again when the access token expires |
 | `OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `2592000` (30 days) | How long a refresh token lives unused, 1 hour to 90 days. Each use issues a new one; reusing an old one revokes the connection |
-| `OAUTH_TRUSTED_CLIENT_HOSTS` | unset (any public https host) | Comma-separated hosts allowed as Client ID Metadata Document client_ids |
+| `OAUTH_REFRESH_CHAIN_MAX_SECONDS` | `7776000` (90 days) | 3.11.2: how long a connection lives at most, from its consent, however often it refreshes; then the person signs in again. 1 hour to 365 days |
+| `OAUTH_TRUSTED_CLIENT_HOSTS` | unset (any public https host) | Comma-separated hosts allowed as Client ID Metadata Document client_ids. 3.11.2: an authorization error is redirected back to the client only for these (and loopback redirects); otherwise it is shown on this server's page |
 
 **Enterprise-managed authorization** (2.13.0). An MCP client that signed the person in at the organisation's IdP sends an ID-JAG (an identity assertion the IdP issues for this app, after applying its own policy) to `/api/oauth/token` with the JWT bearer grant, and gets an access token with no browser and no consent screen here. On when at least one IdP is trusted and OAuth is on.
 
 | Variable | Default | What it does |
 |---|---|---|
 | `EMA_ENABLED` | on | `false`: the ID-JAG grant is refused and not advertised |
-| `EMA_TRUSTED_ISSUERS` | unset | JSON array of extra ID-JAG issuers: a string, or `{ "issuer", "jwks_uri"?, "algorithms"?, "groups_claim"?, "tenant"? }`. Without `jwks_uri` the keys come from the issuer's discovery document. Asymmetric algorithms only. The sign-in IdP (`IDP_ISSUER`) is always trusted |
+| `EMA_TRUSTED_ISSUERS` | unset | JSON array of extra ID-JAG issuers: a string, or `{ "issuer", "jwks_uri"?, "algorithms"?, "groups_claim"?, "tenant"?, "link_email_domains"? }`. Without `jwks_uri` the keys come from the issuer's discovery document. Asymmetric algorithms only. The sign-in IdP (`IDP_ISSUER`) is always trusted; list it here to set its `link_email_domains` |
 
-The person's role and grants come from the same `IDP_ROLE_MAP`, `IDP_PERMISSION_MAP` or permissions platform as SSO sign-in. Only confidential OAuth clients (registered with a client secret) may use the grant. Each ID-JAG is accepted once and may live at most 15 minutes; no refresh token is issued, so the client asks the IdP for a new ID-JAG when its access token expires.
+The person's role and grants come from the same `IDP_ROLE_MAP`, `IDP_PERMISSION_MAP` or permissions platform as SSO sign-in. A new identity is linked to an existing SSO account by email only when (3.11.2) the ID-JAG says `email_verified: true`, the email's domain is in that issuer's `link_email_domains`, and the account belongs to another issuer; otherwise it is a new person. When the ID-JAG carries groups, the token never does more than those groups give, also for a linked account, on every request; an empty groups claim is `access_denied`. Only confidential OAuth clients (registered with a client secret) may use the grant. Each ID-JAG is accepted once and may live at most 15 minutes; no refresh token is issued, so the client asks the IdP for a new ID-JAG when its access token expires.
 
 **Organisation sign-in** (2.11.0). With `AUTH_MODE=idp`, people sign in with the organisation's IdP and there are no app passwords or role switcher. Configure OIDC, SAML or both; the login page offers whichever is set.
 
@@ -74,6 +95,7 @@ The person's role and grants come from the same `IDP_ROLE_MAP`, `IDP_PERMISSION_
 | `IDP_PERMISSIONS_SOURCE` | `claims` | `claims`: the groups the IdP sent at the last sign-in. `platform`: ask `IDP_PERMISSIONS_URL` on every request (cached) |
 | `IDP_PERMISSIONS_URL`, `IDP_PERMISSIONS_TOKEN` | unset | The organisation's permissions service and its bearer token: `GET ?issuer=&subject=&email=` → `{ active, groups }` or `{ active, role, grants, denies }`; 404 or `active: false` deprovisions the person |
 | `IDP_PERMISSIONS_CACHE_SECONDS`, `IDP_PERMISSIONS_TIMEOUT_MS` | `60`, `2000` | How long an answer is reused, and how long to wait for one. Unreachable: the call is refused as retryable, never widened |
+| `IDP_CLAIMS_MAX_AGE_SECONDS` | `604800` (7 days) | 3.11.2, `claims` source: an OAuth refresh needs an SSO sign-in no older than this, so a person removed at the IdP keeps an agent connection at most this long (plus one access token lifetime). 1 hour to 90 days |
 
 **Shared state.**
 
@@ -131,6 +153,8 @@ The person's role and grants come from the same `IDP_ROLE_MAP`, `IDP_PERMISSION_
 | Control | Implementation |
 |---|---|
 | Browser authentication | HMAC-signed session cookie carrying a session id; ended server-side on logout or admin revocation |
+| Cross-site requests (3.11.2) | Every cookie-authenticated `POST`/`PUT`/`PATCH`/`DELETE` refuses an `Origin` other than the app's (403) and a JSON body not sent as `application/json` (415). `/api/admin/*` also refuses a missing `Origin`, and `/api/call` requires `x-navwebmcp-channel: ui` or `webmcp` (400 otherwise): only `ui` is a person |
+| SSO sign-in binding (3.11.2) | A SAML sign-in finishes only in the browser that started it (a nonce cookie bound to the RelayState), and each assertion is remembered for as long as it could be accepted (refused outright beyond 24 h). Each OIDC and SAML transaction finishes once |
 | MCP HTTP authentication | RFC 8707 audience-bound Bearer token, 8-hour TTL, naming an agent client that can be revoked on its own |
 | Single execution path | `execute()` — every call from every surface gets the same RBAC, validation, audit and metrics |
 | Input validation | Zod schema on every call |
@@ -141,7 +165,11 @@ The person's role and grants come from the same `IDP_ROLE_MAP`, `IDP_PERMISSION_
 | Admin access | `/api/admin/*` and `admin.*` operations behind one guard; denied attempts are audited |
 | Activity feed scoping | `/api/audit` shows non-admins only their own calls in full |
 | Flow control | SMB-style credits per agent client and per person: charged by op type, size and run time, granted back under server control; plain-language hints in results ([Credits](credits.md)) |
-| Request shape limits | Nesting ≤ 3 levels and ≤ 200 operations per request (`FANOUT_LIMIT`), 15 s handler deadline, 64 KB JSON bodies |
+| Request shape limits | Nesting ≤ 3 levels, ≤ 200 operations and ≤ 4 MB of results per request (`FANOUT_LIMIT`), `$ref` arguments ≤ 64 KB once filled in, ≤ 20 messages per JSON-RPC batch, 15 s handler deadline, 64 KB JSON bodies counted as received on every route (16 KB OAuth, 256 KB SAML ACS), operation names ≤ 128 characters, search globs matched in linear time (3.11.3) |
+| Shared-state bounds (3.11.4) | Per customer at most `MAX_ACTIVE_RESERVATIONS` (10) active reservations; slots only from today to `BOOKING_HORIZON_DAYS` (180) ahead; staff collections capped (`MAX_GUESTS` 5,000, `MAX_TASKS` 2,000, `MAX_SHIFT_NOTES` 1,000, `MAX_COMMUNICATIONS` 5,000, `MAX_INSPECTIONS` 2,000, `MAX_ADJUSTMENTS` 5,000, `MAX_RESERVATIONS` 5,000; `LIMIT_REACHED` past them); at most `MAX_AGENT_CLIENTS_PER_USER` (20) live agents per person, `MAX_AGENT_CLIENTS_PER_HOUR` (30) new; 50 bug reports of at most 512 kB, 10 submissions an hour per person; 16 UI tabs per person. Section sizes on `/api/admin/health` |
+| Approvals and payments (3.12.1) | A service may have at most `SERVICE_MAX_PENDING_APPROVALS` (20) requests waiting for its owner (`RATE_LIMITED` past it); an identical request returns the waiting one. A bill is claimed for 15 minutes while its payment runs; a gateway timeout leaves it claimed (the outcome is unknown), so check the gateway before paying again |
+| Redis fails closed (3.12.2) | With `REDIS_URL` set, revocations, credit policies and used confirmation tokens need Redis: a revocation or policy Redis didn't take answers `503`; a credential not checked within `REVOCATION_GRACE_SECONDS` (60) is refused while Redis can't be read; a token's first use is refused (retryable) until Redis confirms it. Service webhook secrets are sealed at rest with a key derived from `AUTH_SECRET` (rotating it means registering the webhooks again) |
+| Anonymous outbound fetches (3.11.3) | Client metadata documents: at most 20 uncached lookups per address per 5 minutes, a cache of at most 1,000 clients, each URI ≤ 500 characters |
 | Sign-in throttle | 10 failed sign-ins per IP per 5 minutes, then HTTP 429 |
 | Capability versioning | DJB2 hash over each operation's full schemas, flags and cost — agents detect registry changes |
 | Idempotent writes | A keyed write runs at most once per user, operation and key, across instances ([protocol § 5](protocol.md#5-execute)) |

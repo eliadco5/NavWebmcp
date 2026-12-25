@@ -13,6 +13,16 @@ function mem(): Map<string, number> {
   return (globalThis.__oneUse ??= new Map());
 }
 
+/** 3.12.1: give a mark back (a claim whose work definitely didn't happen). */
+export async function releaseOnce(space: string, id: string): Promise<void> {
+  const key = `${space}:${id}`;
+  mem().delete(key);
+  const r = await getRedis().catch(() => null);
+  if (!r) return;
+  await r.del(`webmcp:once:${process.env.VERCEL_ENV ?? "dev"}:${key}`).catch((err: unknown) =>
+    console.warn(`[one-use] ${space}: release failed:`, (err as Error)?.message ?? err));
+}
+
 /** True the first time `id` is marked in `space` (for `ttlMs`), on any instance. */
 export async function markOnce(space: string, id: string, ttlMs: number, now = Date.now()): Promise<boolean> {
   const m = mem();

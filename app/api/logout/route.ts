@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { crossSiteRefusal } from "@/lib/http-origin";
 import { SESSION_COOKIE } from "@/lib/auth";
 import { sessionForCookie } from "@/lib/auth-tokens";
 import { endSession, requestInfo } from "@/lib/management/auth";
@@ -10,6 +11,8 @@ import { auditAuth, humanActor } from "@/lib/audit";
 // connected keep working: logging out of the browser doesn't disconnect them
 // (revoke them individually, or an admin can revoke the whole session).
 export async function POST(req: Request) {
+  const refused = crossSiteRefusal(req);
+  if (refused) return refused;
   const cookieStore = await cookies();
   const raw = cookieStore.get(SESSION_COOKIE)?.value;
   const session = raw ? sessionForCookie(raw) : null;

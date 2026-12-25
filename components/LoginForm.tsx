@@ -4,8 +4,9 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 
 interface LoginFormProps {
-  /** "idp" (2.11.0): people sign in with the organisation's SSO, no passwords. */
-  mode?: "local" | "idp";
+  /** "idp" (2.11.0): people sign in with the organisation's SSO, no passwords.
+   *  "off" (3.11.1): local sign-in without demo mode, so no account can sign in. */
+  mode?: "local" | "idp" | "off";
   sso?: { oidc: boolean; saml: boolean };
   /** A sign-in error to show, from an SSO round trip. */
   error?: string;
@@ -53,7 +54,11 @@ export function LoginForm({ mode = "local", sso = { oidc: false, saml: false }, 
         Sign in to book and manage reservations.
       </p>
 
-      {mode === "idp" ? (
+      {mode === "off" ? (
+        <p role="alert" style={{ fontSize: 13, color: "#b91c1c" }}>
+          Sign-in isn&apos;t set up on this server: it has no demo accounts and no single sign-on.
+        </p>
+      ) : mode === "idp" ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {sso.oidc && (
             <a href={`/api/auth/oidc/start${back}`} className="sso-button" data-sso="oidc"

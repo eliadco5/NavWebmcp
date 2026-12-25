@@ -231,6 +231,9 @@ export function SecurePaymentCard({ id, amount, currency, description, operation
         </p>
       )}
 
+      {done === null && !expired && config.gateway === "unavailable" && (
+        <p role="alert" style={{ fontSize: 14 }}>Payments aren&apos;t set up on this server. Nothing was charged.</p>
+      )}
       {done === null && !expired && config.gateway === "simulated" && (
         <>
           {walletReady && (

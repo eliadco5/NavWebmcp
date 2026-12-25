@@ -20,6 +20,9 @@ export interface AgentComponentOptions<S extends Record<string, unknown>> {
   actions?: Record<string, UiActionDef>;
   /** What the user currently sees, e.g. { total: 12, shown: 12 }. */
   view?: { total?: number; shown?: number };
+  /** 3.12.0: the operation whose data it shows. A token that may not call it
+   *  can't list, read or drive the component. */
+  operation?: string;
 }
 
 /**
@@ -61,6 +64,7 @@ export function useAgentComponent<S extends Record<string, unknown>>(opts: Agent
       setState: set,
       actions: allActions,
       getView: () => optsRef.current.view,
+      ...(opts.operation && { operation: opts.operation }),
     });
     // Registration is per id + schema (keep the schema referentially stable:
     // module-level, or useMemo). State, setters and view are read through refs.

@@ -78,7 +78,7 @@ export interface CallMeta {
   depth?: number;
   /** Shared by every call of one request (by reference): how many operations
    *  ran underneath the top-level one. Set by execute(); caps fan-out. */
-  fanout?: { count: number };
+  fanout?: { count: number; bytes?: number };
   /** The idempotency key this call runs under (its own idempotencyKey, or one
    *  derived from its parent's for a write inside a keyed composite). Set by
    *  execute(); never inherited as-is. */
@@ -216,6 +216,11 @@ export interface Operation<
     input: z.infer<z.ZodObject<TShape>>,
     ctx: OperationContext
   ) => Promise<Result<ActionPreview>>;
+  /** 3.13.0 (security P9): the shape of `preview.data`, with its free text
+   *  marked (UntrustedText). On a wrapping MCP connection the preview's data is
+   *  read through it; a `preview` without one has every string in its data
+   *  sent as `{ untrusted }`, as the server can't vouch for it. */
+  previewSchema?: z.ZodRawShape;
   /** A list operation (2.7.0): `limit`, `cursor` and `fields` are published on
    *  it and execute() pages the handler's full result. All optional for the
    *  caller: without them the full list comes back, as before. */

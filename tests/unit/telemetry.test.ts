@@ -29,7 +29,8 @@ function obs(over: Partial<CallObservation> & { actorType?: 'human' | 'agent' | 
   }
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await import('@/lib/operations/index')
   jar.clear()
   delete process.env.REDIS_URL
   delete process.env.OTEL_EXPORTER_OTLP_ENDPOINT
@@ -108,7 +109,7 @@ describe('wired into execute()', () => {
     jar.set(SESSION_COOKIE, createSession(getUserById('u_alice')!, newSessionId()))
     const { POST } = await import('@/app/api/call/route')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await POST(new Request('http://localhost/api/call', { method: 'POST', body: JSON.stringify({ name: 'getWaitTime', params: {} }), headers: { 'x-navwebmcp-channel': 'webmcp' } }) as any)
+    await POST(new Request('http://localhost/api/call', { method: 'POST', body: JSON.stringify({ name: 'getWaitTime', params: {} }), headers: { 'Content-Type': 'application/json', 'x-navwebmcp-channel': 'webmcp' } }) as any)
     const { getUsageSummary } = await import('@/lib/telemetry')
     const s = await getUsageSummary({ includeConnections: false })
     expect(s.byChannel.webmcp.calls).toBe(1)

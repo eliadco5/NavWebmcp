@@ -17,6 +17,7 @@ export const GUIDES: Record<string, OpGuide> = {
   getReservation: { nextSteps: ["cancelReservation: reservation.id"] },
   listAllReservations: { nextSteps: ["cancelAnyReservation: reservations[].id", "getEntityHistory: type reservation, id"] },
   cancelAnyReservation: { sideEffects: "Cancels anyone's reservation and frees its slot." },
+  releaseUserReservations: { sideEffects: "Cancels every pending reservation of one user and frees their slots.", preconditions: "Find the user holding many tables with listAllReservations." },
   book: { sideEffects: "Creates a reservation.", compensatedBy: "cancelReservation" },
   // CRM
   searchGuests: { nextSteps: ["getGuest: guests[].guestId"] },
@@ -68,6 +69,7 @@ export const GUIDES: Record<string, OpGuide> = {
   listBugReports: { nextSteps: ["getBugReport: reports[].id"] },
   getBugReport: { nextSteps: ["updateBugReportStatus: id"] },
   updateBugReportStatus: { sideEffects: "Moves the report to the new status." },
+  deleteBugReport: { sideEffects: "Removes the report and its attachments for good." },
   // admin
   queryAudit: { nextSteps: ["getEntityHistory: a record's type and id"] },
   getEntityHistory: {},

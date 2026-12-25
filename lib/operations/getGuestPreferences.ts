@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { guestRefusal } from "./ownership";
 import { defineOperation } from "@navwebmcp/server";
 import { ok } from "@navwebmcp/server";
 import { crmPreferences, type GuestPreferences } from "@/lib/seed";
@@ -20,6 +21,9 @@ export const getGuestPreferences = defineOperation({
   outputSchema: { preferences: PreferencesSchema.describe("Defaults are returned for a guest with no saved preferences") },
   untrustedOutput: true,
   async handler({ guestId }, ctx) {
+    // 3.11.4: a customer reads only their own record (lib/operations/ownership.ts).
+    const refused = guestRefusal(ctx, guestId);
+    if (refused) return refused;
     const preferences = preferencesMap.get(guestId) ?? {
       guestId,
       dietaryRestrictions: [],

@@ -14,15 +14,18 @@
 //   token of the chain. Revoking the agent client, or the session it came from,
 //   ends refresh too.
 import crypto from "node:crypto";
+import { clientQuotaRefusal } from "@/lib/management/client-quota";
 import { MCP_RESOURCE, claimsForToken, issueToken, newClientId, signTransient, verifyTransient } from "@/lib/auth-tokens";
 import { getUserById, type Role, type User } from "@/lib/auth";
 import { auditAuth } from "@/lib/audit";
-import { getRecord, putRecord, putRecordIfAbsent } from "@/lib/management/records";
+import { getRecord, putRecord, putRecordIfAbsent, StoreUnavailable } from "@/lib/management/records";
 import { getEnd, recordClient, revokeRecord } from "@/lib/management/sessions";
 import { markOnce } from "@/lib/one-use";
 import { resolveUser } from "@/lib/access/resolve";
+import { permissionsSource } from "@/lib/access/config";
+import { getIdpUser, isIdpUserId } from "@/lib/access/idp-users";
 import { normaliseScope, type TokenScope } from "@navwebmcp/server";
-import { accessTokenTtlS, refreshTokenTtlS, refreshTokensEnabled } from "./config";
+import { accessTokenTtlS, claimsMaxAgeS, refreshChainMaxS, refreshTokenTtlS, refreshTokensEnabled, trustedClientHosts } from "./config";
 import { ClientError, getOAuthClient, redirectUriMatches, type OAuthClient } from "./clients";
 
 export const SUPPORTED_SCOPES = ["booking:read", "booking:write"] as const;
@@ -31,6 +34,17 @@ const CODE_TTL_MS = 60 * 1000;
 export class OAuthError extends Error {
   constructor(public code: string, message: string, public status = 400) {
     super(message);
+  }
+}
+
+/** 3.12.2 (security P7): how a session or client ended; when the store can't
+ *  say, the grant is refused for now (503), never issued unchecked. */
+async function endOf(id: string) {
+  try {
+    return await getEnd(id);
+  } catch (err) {
+    if (err instanceof StoreUnavailable) throw new OAuthError("temporarily_unavailable", err.message, 503);
+    throw err;
   }
 }
 
@@ -79,13 +93,27 @@ export function errorRedirect(redirectUri: string, error: string, description: s
   return u.href;
 }
 
+function isLoopback(uri: string): boolean {
+  try {
+    const h = new URL(uri).hostname;
+    return h === "127.0.0.1" || h === "localhost" || h === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+/** Whether an authorization error may be redirected to the client unasked (3.11.2). */
+export function mayRedirectErrors(client: OAuthClient, redirectUri: string): boolean {
+  return isLoopback(redirectUri) || (client.kind === "cimd" && trustedClientHosts() !== null);
+}
+
 /** Validate GET /oauth/authorize's parameters (OAuth 2.1 §4.1.1, RFC 8707). */
-export async function checkAuthorizeRequest(params: URLSearchParams, iss: string): Promise<AuthorizeCheck> {
+export async function checkAuthorizeRequest(params: URLSearchParams, iss: string, source?: string): Promise<AuthorizeCheck> {
   const clientId = params.get("client_id") ?? "";
   const redirectUri = params.get("redirect_uri") ?? "";
   let client: OAuthClient;
   try {
-    client = await getOAuthClient(clientId);
+    client = await getOAuthClient(clientId, source);
   } catch (err) {
     return { ok: false, error: "invalid_client", description: err instanceof ClientError ? err.message : "Unknown client." };
   }
@@ -94,8 +122,13 @@ export async function checkAuthorizeRequest(params: URLSearchParams, iss: string
     return { ok: false, error: "invalid_request", description: "redirect_uri is not one this client registered." };
   }
   const state = params.get("state") ?? undefined;
+  // 3.11.2: an error goes back to the client automatically only where that
+  // can't send a visitor somewhere untrusted: a loopback redirect, or a client
+  // an operator vouched for (a CIMD client under OAUTH_TRUSTED_CLIENT_HOSTS).
+  // Anyone can register a client, so otherwise the error stays on our page.
+  const back = mayRedirectErrors(client, redirectUri);
   const fail = (error: string, description: string): AuthorizeCheck =>
-    ({ ok: false, error, description, redirect: errorRedirect(redirectUri, error, description, state, iss) });
+    ({ ok: false, error, description, ...(back && { redirect: errorRedirect(redirectUri, error, description, state, iss) }) });
   if (params.get("response_type") !== "code") return fail("unsupported_response_type", "Only response_type=code is supported.");
   const challenge = params.get("code_challenge") ?? "";
   if (params.get("code_challenge_method") !== "S256" || !/^[A-Za-z0-9_-]{43,128}$/.test(challenge)) {
@@ -153,6 +186,19 @@ export interface TokenResponse {
   scope: string;
 }
 
+/** 3.11.2: with the claims source, the groups behind an SSO user's refresh
+ *  were sent at their last sign-in; past claimsMaxAgeS() they no longer count,
+ *  and the person signs in through the IdP again. The platform source asks the
+ *  organisation on every request, so it needs no limit. */
+async function requireFreshClaims(userId: string, now: number): Promise<void> {
+  if (!isIdpUserId(userId) || permissionsSource() !== "claims") return;
+  const record = await getIdpUser(userId);
+  const at = record ? Date.parse(record.lastSignInAt) : NaN;
+  if (!Number.isFinite(at) || now - at > claimsMaxAgeS() * 1000) {
+    throw new OAuthError("invalid_grant", "Your organisation's sign-in is too old to renew this connection; sign in again.");
+  }
+}
+
 /** The person behind a grant, as they are now. */
 async function currentUser(userId: string, role: Role): Promise<User> {
   const base: User = getUserById(userId) ? { ...getUserById(userId)!, role } : { id: userId, username: userId, displayName: "SSO user", role };
@@ -175,6 +221,9 @@ interface RefreshRecord {
   sid?: string;
   scope?: TokenScope;
   exp: number;
+  /** 3.11.2: when the chain began (ms): the consent behind it. Carried through
+   *  every rotation; past refreshChainMaxS() the chain ends. */
+  chainStartedAt?: number;
 }
 
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
@@ -186,11 +235,11 @@ async function newRefreshToken(base: Omit<RefreshRecord, "id" | "secretHash" | "
   return `rt1.${id}.${secret}`;
 }
 
-async function issue(user: User, agentClientId: string, oauthClientId: string, sid: string | undefined, scope: TokenScope | undefined): Promise<TokenResponse> {
+async function issue(user: User, agentClientId: string, oauthClientId: string, sid: string | undefined, scope: TokenScope | undefined, chainStartedAt = Date.now()): Promise<TokenResponse> {
   const ttl = accessTokenTtlS();
   const access = issueToken(user, { clientId: agentClientId, sid, scope, expiresInS: ttl });
   const refresh = refreshTokensEnabled()
-    ? await newRefreshToken({ agentClientId, oauthClientId, userId: user.id, role: user.role, ...(sid && { sid }), ...(scope && { scope }) })
+    ? await newRefreshToken({ agentClientId, oauthClientId, userId: user.id, role: user.role, ...(sid && { sid }), ...(scope && { scope }), chainStartedAt })
     : undefined;
   return { access_token: access, token_type: "Bearer", expires_in: ttl, ...(refresh && { refresh_token: refresh }), scope: oauthScopeString(scope) };
 }
@@ -212,9 +261,12 @@ export async function redeemCode(
     throw new OAuthError("invalid_grant", "The PKCE code_verifier doesn't match.");
   }
   if (!(await markOnce("oauth-code", body.j, CODE_TTL_MS * 2))) throw new OAuthError("invalid_grant", "The authorization code was already used.");
-  if (body.s && (await getEnd(body.s))?.reason === "revoked") throw new OAuthError("invalid_grant", "The session that approved this was revoked.");
+  if (body.s && (await endOf(body.s))?.reason === "revoked") throw new OAuthError("invalid_grant", "The session that approved this was revoked.");
 
   const user = await currentUser(body.i, body.o);
+  // 3.11.4: each code makes a new agent client; one person may hold only so many.
+  const quota = await clientQuotaRefusal(user.id);
+  if (quota) throw new OAuthError("access_denied", quota);
   const agentClientId = newClientId();
   await recordClient({
     clientId: agentClientId,
@@ -248,7 +300,8 @@ export async function refresh(token: string, client: OAuthClient, now = Date.now
   if (rec.exp <= now) throw new OAuthError("invalid_grant", "The refresh token expired; sign in again.");
   if (!(await putRecordIfAbsent("refreshUsed", rec.id, { at: new Date(now).toISOString() }))) {
     // Used before: someone holds a copy. End the whole chain.
-    await revokeRecord(rec.agentClientId, "oauth-refresh-reuse");
+    // Refused either way; a revocation the store didn't take is retried by the next use.
+    await revokeRecord(rec.agentClientId, "oauth-refresh-reuse").catch((err) => console.warn("[oauth] revoking a reused chain failed:", err?.message ?? err));
     await auditAuth({
       action: "auth.oauth_refresh_reused",
       outcome: "denied",
@@ -258,11 +311,27 @@ export async function refresh(token: string, client: OAuthClient, now = Date.now
     });
     throw new OAuthError("invalid_grant", "This refresh token was already used; the connection has been revoked.");
   }
-  const [clientEnd, sessionEnd] = await Promise.all([getEnd(rec.agentClientId), rec.sid ? getEnd(rec.sid) : Promise.resolve(null)]);
+  const [clientEnd, sessionEnd] = await Promise.all([endOf(rec.agentClientId), rec.sid ? endOf(rec.sid) : Promise.resolve(null)]);
   if (clientEnd) throw new OAuthError("invalid_grant", "This connection was revoked.");
   if (sessionEnd?.reason === "revoked") throw new OAuthError("invalid_grant", "The session that approved this was revoked.");
+  // 3.11.2: an absolute lifetime. A record from before it has no start: count
+  // from when it was written (its expiry less the idle lifetime), never unlimited.
+  const chainStartedAt = rec.chainStartedAt ?? rec.exp - refreshTokenTtlS() * 1000;
+  if (now - chainStartedAt > refreshChainMaxS() * 1000) {
+    throw new OAuthError("invalid_grant", "This connection has reached its maximum age; sign in again.");
+  }
+  await requireFreshClaims(rec.userId, now);
   const user = await currentUser(rec.userId, rec.role);
-  return issue(user, rec.agentClientId, rec.oauthClientId, rec.sid, rec.scope);
+  const issued = await issue(user, rec.agentClientId, rec.oauthClientId, rec.sid, rec.scope, chainStartedAt);
+  // 3.13.1 (security P10): a refresh hands out a live credential: on the record.
+  await auditAuth({
+    action: "auth.oauth_token_refreshed",
+    outcome: "success",
+    actor: { type: "agent", userId: user.id, role: user.role, assurance: "verified", ...(rec.sid && { sessionId: rec.sid }), agent: { clientId: rec.agentClientId } },
+    target: { type: "agentClient", id: rec.agentClientId },
+    detail: { oauthClientId: rec.oauthClientId },
+  });
+  return issued;
 }
 
 /** RFC 7009: revoke a refresh or access token; the agent client behind it ends. */
@@ -280,5 +349,23 @@ export async function revokeToken(token: string, client: OAuthClient): Promise<v
     }
   }
   // RFC 7009 §2.2: an unknown or foreign token is answered the same, 200.
-  if (agentClientId) await revokeRecord(agentClientId, "oauth-revoke");
+  // 3.12.2 (security P7): not stored is an error (RFC 7009 §2.2.1: 503), never a silent 200.
+  if (agentClientId) {
+    try {
+      await revokeRecord(agentClientId, "oauth-revoke");
+    } catch (err) {
+      if (err instanceof StoreUnavailable) throw new OAuthError("temporarily_unavailable", err.message, 503);
+      throw err;
+    }
+    // 3.13.1 (security P10): a connection ended: on the record (an unknown or
+    // foreign token ends nothing and is still answered 200, RFC 7009).
+    const agent = await getRecord<{ userId?: string; role?: Role }>("clients", agentClientId);
+    await auditAuth({
+      action: "auth.oauth_revoked",
+      outcome: "success",
+      actor: { type: "agent", userId: agent?.userId ?? "unknown", role: agent?.role ?? "customer", assurance: "verified", agent: { clientId: agentClientId } },
+      target: { type: "agentClient", id: agentClientId },
+      detail: { oauthClientId: client.clientId },
+    });
+  }
 }

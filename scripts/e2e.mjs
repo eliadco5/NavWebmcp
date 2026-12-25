@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // End-to-end check of the NavWebMcp protocol over real MCP Streamable HTTP and
-// POST /api/call, against a running server (npm run build && npm start).
+// POST /api/call, against a running server (npm run build && npm run start:demo).
 //
 //   node scripts/e2e.mjs [--base=http://localhost:3000] [--era=modern|legacy]
 //
@@ -16,6 +16,8 @@ import { pathToFileURL } from "node:url";
 const req = createRequire(pathToFileURL(process.cwd() + "/package.json"));
 const { Client, StreamableHTTPClientTransport } = await import(pathToFileURL(req.resolve("@modelcontextprotocol/client")));
 
+/** 3.13.0: people's text arrives as { untrusted } on MCP; its value. */
+const txt = (v) => (v && typeof v === "object" && typeof v.untrusted === "string" ? v.untrusted : v);
 const argv = Object.fromEntries(process.argv.slice(2).map((a) => { const [k, v] = a.replace(/^--/, "").split("="); return [k, v ?? true]; }));
 const BASE = argv.base ?? "http://localhost:3000";
 const ERA = argv.era === "legacy" ? "legacy" : "modern";
@@ -136,7 +138,7 @@ check("same key + args → same reservation, replayed in _meta and a text block"
   k2._meta?.["navwebmcp/idempotency"]?.replayed === true && k2.content.some((b) => b.text?.startsWith("[idempotency]")), k2);
 check("a replay is charged 1 credit", k2._meta?.["navwebmcp/credits"]?.charged === 1, k2._meta);
 const mine = (await c.callTool({ name: "invoke", arguments: { name: "listReservations", args: {} } })).structuredContent.reservations;
-check("one reservation in the store", mine.filter((x) => x.name === keyed.name && x.status !== "cancelled").length === 1, mine.length);
+check("one reservation in the store", mine.filter((x) => txt(x.name) === txt(keyed.name) && x.status !== "cancelled").length === 1, mine.length);
 const k3 = await c.callTool({ name: "invoke", arguments: { name: "book", args: { ...keyed, partySize: 3 } } });
 check("same key + other args → IDEMPOTENCY_CONFLICT, not retryable", k3.isError && text(k3).code === "IDEMPOTENCY_CONFLICT" && text(k3).retryable === false, text(k3));
 const rk = k1.structuredContent?.reservation?.id;
@@ -298,7 +300,7 @@ console.log("confirmation previews, tokens and dry-run (2.6.0)");
   await ce.close();
 
   // /api/call: a person's confirm: true still works; the WebMCP agent gets the preview.
-  const apiCall = (cookie, name, params, channel) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie, ...(channel && { "x-navwebmcp-channel": channel }) }, body: JSON.stringify({ name, params }) });
+  const apiCall = (cookie, name, params, channel) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie, "x-navwebmcp-channel": channel ?? "ui" }, body: JSON.stringify({ name, params }) });
   const h1 = await bookOne("ui");
   const ui = await (await apiCall(alice.cookie, "cancelReservation", { reservationId: h1, confirm: true })).json();
   check("/api/call: a person's confirm: true runs", ui.success === true, ui);
@@ -521,7 +523,7 @@ console.log("2.9.0: events, the skill over MCP, untrusted text, load_tools inlin
 
   // A person's action in the UI (/api/call) is an event an agent sees over MCP.
   const tStart = await ext(cb, "events/poll", { name: "table.status_changed", arguments: { aspect: "cleaning" }, cursor: null });
-  const apiCall = (cookie, name, params) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify({ name, params }) }).then((x) => x.json());
+  const apiCall = (cookie, name, params) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", "x-navwebmcp-channel": "ui", Cookie: cookie }, body: JSON.stringify({ name, params }) }).then((x) => x.json());
   const ui = await apiCall(carol.cookie, "updateTableStatus", { tableId: "t_05", status: "dirty", updatedBy: "staff_e2e" });
   const tNext = await ext(cb, "events/poll", { name: "table.status_changed", arguments: { aspect: "cleaning" }, cursor: tStart.cursor });
   check("a write from the UI (/api/call) reaches an agent as an event",
@@ -653,7 +655,7 @@ console.log("2.7.0: optional paging and field selection");
   const nat = await cn.callTool({ name: "searchTasks", arguments: { limit: 2, fields: ["title"] } });
   check("a native tool's projected page passes the SDK's output check",
     !nat.isError && nat.structuredContent?.tasks?.length === 2 && Object.keys(nat.structuredContent.tasks[0]).sort().join() === "taskId,title", nat.isError ? nat.content : nat.structuredContent);
-  const callApi = (cookie, name, params) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify({ name, params }) }).then((x) => x.json());
+  const callApi = (cookie, name, params) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", "x-navwebmcp-channel": "ui", Cookie: cookie }, body: JSON.stringify({ name, params }) }).then((x) => x.json());
   const w1 = await callApi(bob.cookie, "listAllReservations", { limit: 1 });
   const w2 = await callApi(bob.cookie, "listAllReservations", { cursor: w1.data?.nextCursor });
   check("/api/call pages too", w1.data?.reservations?.length === 1 && w2.data?.reservations?.length === 1 && w2.data.reservations[0].id !== w1.data.reservations[0].id, { w1, w2 });
@@ -676,7 +678,7 @@ for (const gone of ["sse", "message"]) {
 }
 
 console.log("/api/call (UI + in-page surface)");
-const call = (cookie, name, params) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie }, body: JSON.stringify({ name, params }) });
+const call = (cookie, name, params) => fetch(`${BASE}/api/call`, { method: "POST", headers: { "Content-Type": "application/json", "x-navwebmcp-channel": "ui", Cookie: cookie }, body: JSON.stringify({ name, params }) });
 let r = await call(alice.cookie, "nope", {});
 let j = await r.json();
 check("unknown op → 404 UNKNOWN_TOOL", r.status === 404 && j.error.code === "UNKNOWN_TOOL", { status: r.status, j });
@@ -766,7 +768,7 @@ console.log("3.1.0: MCP Apps (io.modelcontextprotocol/ui)");
   // A new Apps connection: on the 2025 handshake the token's Apps answer comes from
   // its latest initialize, and plainClient's (without the extension) replaced it.
   const host2 = await appsClient(alice.token);
-  const slots = (await host2.callTool({ name: "searchAvailability", arguments: { date: "2026-12-22", partySize: 2 } })).structuredContent.slots;
+  const slots = (await host2.callTool({ name: "searchAvailability", arguments: { date: new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10), partySize: 2 } })).structuredContent.slots;
   const slot = slots.find((s) => s.available);
   const booked = (await host2.callTool({ name: "book", arguments: { date: slot.date, time: slot.time, partySize: 2, name: "E2E review", offersShown: true } })).structuredContent.reservation;
   const review = await host2.callTool({ name: "review_action", arguments: { name: "cancelReservation", args: { reservationId: booked.id } } });
@@ -814,7 +816,7 @@ console.log("3.3.0: the server asks for what's missing");
   await e.connect(t);
   const r4 = await e.callTool({ name: "invoke", arguments: { name: "book", args: {} } });
   if (ERA === "modern") {
-    check("with elicitation: two forms (details and the optional comment, then the times), then booked", forms.length === 2 && forms[0].includes("comment") && forms[1].join() === "time" && !r4.isError && r4.structuredContent?.reservation?.name === "E2E form", { forms, r: r4.structuredContent ?? r4.content });
+    check("with elicitation: two forms (details and the optional comment, then the times), then booked", forms.length === 2 && forms[0].includes("comment") && forms[1].join() === "time" && !r4.isError && txt(r4.structuredContent?.reservation?.name) === "E2E form", { forms, r: r4.structuredContent ?? r4.content });
   } else {
     // The 2025 handshake has no stateless elicitation (as for confirmation, above): the agent is asked instead.
     check("legacy era: no form; INPUT_REQUIRED for the agent instead", forms.length === 0 && r4.isError && text(r4).code === "INPUT_REQUIRED", { forms, r: r4.content });

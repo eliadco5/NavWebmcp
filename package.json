@@ -14,6 +14,7 @@
     "prebuild": "npm run build:packages",
     "build": "next build",
     "start": "next start",
+    "start:demo": "node scripts/start-demo.mjs",
     "pretype-check": "npm run build:packages",
     "type-check": "tsc --noEmit && tsc --noEmit -p tsconfig.tests.json && tsc -p packages/server/tsconfig.test.json",
     "pretest": "npm run build:packages",

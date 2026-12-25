@@ -82,7 +82,7 @@ How each surface is classified:
 
 | Surface | `actor.type` | `channel` | `assurance` | Identity comes from |
 |---|---|---|---|---|
-| A person clicking in the app | `human` | `ui` | `asserted` | the signed session cookie |
+| A person clicking in the app | `human` | `ui` | `asserted` | the signed session cookie, plus the `x-navwebmcp-channel: ui` header the app sends (3.11.2: required; a call from another origin is refused) |
 | The in-page WebMCP agent | `agent` | `webmcp` | `asserted` | the signed session cookie, plus the `x-navwebmcp-channel: webmcp` header the page adds to the agent's calls (`x-navwebmcp-agent` carries its name) |
 | An external MCP agent | `agent` | `mcp` | `verified` | the server-issued bearer token, which names the agent client |
 | In-process calls (tests, scripts) | `system` | `internal` | `asserted` | — |
@@ -341,6 +341,14 @@ drift.
 | `GET /api/admin/users` | The user roster (now behind the same guard) |
 | `GET /api/admin/credits?kind=agent\|human` · `POST { kind, id, maxWindow?, refillPerSec?, frozen?, reset? }` | Every caller's credit ledger · cap, freeze or reset one caller ([credits](credits.md#12-admin-controls)) |
 
+Since 3.12.0 each route is also authorised like its operation twin, so an organisation's
+per-operation denies hold on it: `audit`, `audit/verify` and `audit/export` → `queryAudit`;
+`sessions` → `listUserSessions` / `revokeSession`; `clients` → `listAgentClients` /
+`revokeAgentClient`; `credits` → `getCreditLedgers` / `setClientCreditPolicy`; `metrics` →
+`getUsageMetrics`; a bug-report attachment download → `getBugReport`. `health`, `users` and
+the service-token and service-client routes have no twin and need the admin role. Minting a
+service token or registering a service client refuses any operation the admin is denied.
+
 **Operations for admins' agents** — module `admin.*`, discovered through `explore` /
 `search` like any other business operation:
 
@@ -398,7 +406,7 @@ and they add no new error codes.
 | `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` | — | Set to `none` to switch either off |
 | `REDIS_CONNECT_TIMEOUT_MS` | `1500` | How long the first Redis connection may take before falling back to memory |
 | `REDIS_RETRY_COOLDOWN_MS` | `30000` | After a failure, how long requests skip Redis while it reconnects in the background |
-| `DEMO_MODE` | unset | `true` auto-signs-in visitors; leave unset or `false` in production |
+| `DEMO_MODE` | unset | `on`: the demo accounts and shortcuts; `true`: also auto-signs-in visitors. Unset is off in production (on in `next dev`); leave it unset or `false` there ([deployment](deployment.md#demo-mode)) |
 
 ## Testing it
 

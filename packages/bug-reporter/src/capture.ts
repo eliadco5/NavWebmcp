@@ -1,4 +1,5 @@
 import type { ConsoleEntry, NetworkEntry } from "./types.js";
+import { scrubSecretText, scrubSecretValue } from "./secrets.js";
 
 // Browser-side ring buffers that run from page load, so that when a user hits
 // "Report a bug" the last few minutes of console output and network traffic
@@ -16,8 +17,6 @@ export const MAX_BODY_CHARS = 20_000;
 export const DEFAULT_IGNORED_URLS: readonly RegExp[] = [/\/api\/bug-report/, /\/__nextjs/, /\/_next\/static\/webpack\//];
 /** NavWebMcp's call endpoint: POST { name, params } → { success, data | error }. */
 export const DEFAULT_OPERATION_URL = /\/api\/call(\?|$)/;
-/** Response keys whose values are secrets the bundle must never carry. */
-const SECRET_KEYS = new Set(["agentToken", "token", "access_token", "refresh_token", "password"]);
 
 interface CaptureState {
   console: ConsoleEntry[];
@@ -74,30 +73,22 @@ export function safeStringify(value: unknown): string {
   }
 }
 
-/** Replaces secret-looking keys anywhere in a JSON string. Non-JSON is returned as-is. */
+/** Replaces secret keys and credential-shaped text anywhere in a JSON string
+ *  (3.13.0: the text too). Non-JSON has its credential-shaped text scrubbed. */
 export function redactJson(text: string): string {
   try {
-    const parsed = JSON.parse(text);
-    const walk = (v: unknown): unknown => {
-      if (Array.isArray(v)) return v.map(walk);
-      if (v && typeof v === "object") {
-        return Object.fromEntries(
-          Object.entries(v as Record<string, unknown>).map(([k, val]) => [k, SECRET_KEYS.has(k) ? "[redacted]" : walk(val)]),
-        );
-      }
-      return v;
-    };
-    return JSON.stringify(walk(parsed));
+    return JSON.stringify(scrubSecretValue(JSON.parse(text)));
   } catch {
-    return text;
+    return scrubSecretText(text);
   }
 }
+
 
 export function recordConsole(level: ConsoleEntry["level"], args: unknown[], stack?: string) {
   push(state().console, {
     level,
     ts: new Date().toISOString(),
-    message: clip(args.map(safeStringify).join(" "), MAX_ARG_CHARS),
+    message: clip(scrubSecretText(args.map(safeStringify).join(" ")), MAX_ARG_CHARS),
     ...(stack ? { stack: clip(stack, MAX_ARG_CHARS) } : {}),
   }, MAX_CONSOLE);
 }
@@ -123,7 +114,8 @@ function parseOp(url: string, method: string, reqBody: string | undefined, resBo
         errorCode = r.error?.code;
       } catch { /* truncated/non-JSON body */ }
     }
-    return { name, params: params ?? {}, success, ...(errorCode ? { errorCode } : {}) };
+    // 3.13.0: the raw request's params go through the same secret filter.
+    return { name, params: scrubSecretValue(params ?? {}), success, ...(errorCode ? { errorCode } : {}) };
   } catch {
     return undefined;
   }
@@ -240,7 +232,8 @@ export function noteResponse(opName: string, data: unknown): void {
   state().lastData.set(opName, data);
 }
 
-/** Tests only. */
+/** Forget the captured console, network and last responses (3.13.0: also
+ *  on sign-out and role changes; see resetDiagnostics). */
 export function resetCapture(): void {
   const s = state();
   s.console.length = 0;

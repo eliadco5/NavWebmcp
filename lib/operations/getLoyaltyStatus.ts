@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { guestRefusal } from "./ownership";
 import { defineOperation } from "@navwebmcp/server";
 import { ok, fail } from "@navwebmcp/server";
 import { crmLoyalty } from "@/lib/seed";
@@ -19,6 +20,8 @@ export const getLoyaltyStatus = defineOperation({
   },
   outputSchema: { loyalty: LoyaltySchema },
   async handler({ guestId }, ctx) {
+    // 3.11.4: a customer reads only their own account (lib/operations/ownership.ts).
+    if (guestRefusal(ctx, guestId)) return fail("NOT_FOUND", `No loyalty account found for guest ${guestId}`);
     const loyalty = loyaltyMap.get(guestId);
     if (!loyalty) return fail("NOT_FOUND", `No loyalty account found for guest ${guestId}`);
     return ok({ loyalty });

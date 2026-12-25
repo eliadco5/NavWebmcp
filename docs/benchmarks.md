@@ -80,7 +80,7 @@ It's the same Zod validation, the same RBAC and the same handler code as every o
 ## Reproduce
 
 ```bash
-npm run build && REDIS_URL= npm start          # separate terminal; both scripts need a running server
+npm run build && REDIS_URL= npm run start:demo # separate terminal; both scripts need a running server
 
 node scripts/bench.mjs --n=5                   # agent transports: booking, checkin, journey, vip
 node scripts/bench.mjs --n=5 --lane=a,b --format=compact   # MCP lanes with compact text

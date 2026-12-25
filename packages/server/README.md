@@ -190,6 +190,8 @@ for (const op of registry) bridge.register({ ...op, handler: (input) => postToSe
 
 Every operation the user's role may call is registered on `document.modelContext`. Calls go to your server, which runs `execute()`, so the in-page agent gets the same checks as everyone else.
 
+`onConfirmation` is required for any write that needs confirmation. When the server answers `CONFIRMATION_REQUIRED`, the bridge calls it with the server's preview, and only a `true` re-sends the call with the server's token. It is the only human check an in-page agent meets. Without it, every such write is refused with `CONFIRMATION_DENIED` (since 3.11.1; before, it was approved), and the bridge warns once in the console. A test or scripted page that means to approve everything passes `onConfirmation: "auto-approve"`.
+
 ## What you plug in
 
 `execute()` reaches everything with state through ports. Each port has an in-memory default for one instance or for tests, and you install your own for production.

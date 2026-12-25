@@ -27,7 +27,7 @@ export const updateGuest = defineOperation({
     if (!guest) return fail("NOT_FOUND", `Guest ${guestId} not found`);
     if (email !== undefined && email !== guest.email) {
       const conflict = Array.from(guestsMap.values()).find((g) => g.email === email);
-      if (conflict) return fail("CONFLICT", `Email ${email} is already in use`);
+      if (conflict) return fail("CONFLICT", "This email is already in use by another guest.", { details: [{ path: "email", message: "Already in use" }] });
     }
     const updated: Guest = {
       ...guest,
