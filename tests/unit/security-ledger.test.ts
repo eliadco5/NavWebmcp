@@ -97,3 +97,14 @@ describe('security remediation ledger 2: the PR 7 review', () => {
     }
   })
 })
+
+// 3.13.4: the PR 8 review section, Q1–Q11.
+describe('security remediation ledger 2: the PR 8 review', () => {
+  const doc2 = readFileSync(path.join(__dirname, '../../docs/plans/security-remediation-2.md'), 'utf8')
+  const rowsQ = doc2.slice(doc2.indexOf('## The PR 8 review')).split('\n').filter((l) => /^\| Q\d+ \|/.test(l)).map((l) => l.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim()))
+  it('lists Q1–Q11 once each; Q1–Q10 fixed in 3.13.4 with a test, Q11 answered', () => {
+    expect(rowsQ.map((r) => r[0])).toEqual(Array.from({ length: 11 }, (_, i) => `Q${i + 1}`))
+    for (const r of rowsQ.slice(0, 10)) expect(r[2], r[0]).toBe('Fixed in 3.13.4')
+    expect(rowsQ[10][2]).toBe('Answered')
+  })
+})

@@ -23,6 +23,29 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.13.4
+
+The Copilot review of the 3.13.3 sync ([priority-hospitality/NavWebmcp PR 8](https://github.com/priority-hospitality/NavWebmcp/pull/8)),
+11 comments (`docs/plans/security-remediation-2.md`, Q1–Q11): all on 3.13.2/3.13.3 code, none
+from the sync. PATCH: no capability field, meta-op, error code or Result shape changed.
+
+- **Access.** A capped ID-JAG client keeps its capped role when a stream first reads the log (it
+  briefly used the linked account's). An access cap that can't be read right now is "try again",
+  never "revoked": event re-checks retry, bearer authentication answers a retryable refusal,
+  deferred runs refuse retryably, and a stream ends as at its deadline.
+- **The state lock.** A wait gives up the instance's lock only when it is the request's only run:
+  never inside a batch (`invoke`) or beside the other tool calls of one JSON-RPC batch, whose
+  writes a reload could otherwise overwrite.
+- **Bookings with Redis configured.** A customer booking needs Redis, a confirmed shared lock
+  (no fallback to this instance alone) and a confirmed reload of the bookings; otherwise it is
+  refused, retryably.
+- **Webhooks.** A pass that finds the old client revoked ends the subscription only at the
+  revision it read, so one refreshed meanwhile is kept, and the receiver is told only after the
+  delete held. A subscription created again with the same id starts its revisions past any
+  earlier one, so a stale pass can't write over it.
+- **Bug reports.** Every report accepted in memory with Redis configured (Redis down or failing)
+  is remembered as this instance's, and forgotten again with it.
+
 ## 3.13.3
 
 The Copilot review of the 3.13.2 sync ([priority-hospitality/NavWebmcp PR 7](https://github.com/priority-hospitality/NavWebmcp/pull/7)),
