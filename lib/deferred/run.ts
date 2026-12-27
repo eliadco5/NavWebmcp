@@ -54,7 +54,13 @@ async function personNow(userId: string, role: User["role"], clientId?: string):
   const resolved = await resolveUser(builtIn ?? { id: userId, username: userId, displayName: "SSO user", role });
   if (!resolved.ok) return { ok: false, message: resolved.message };
   // 3.13.2 (scan 2026-12-25): an ID-JAG client capped at its groups stays capped.
-  const user = clientId ? await capForClient(clientId, resolved.user) : resolved.user;
+  let user: User | null;
+  try {
+    user = clientId ? await capForClient(clientId, resolved.user) : resolved.user;
+  } catch (err) {
+    // PR 8 review: unreadable right now: nothing runs, and the caller may retry.
+    return { ok: false, message: `The agent's access cap can't be read right now (${(err as Error)?.message ?? err}); try again shortly.` };
+  }
   return user ? { ok: true, user } : { ok: false, message: "The agent's access cap can't be read, or gives no access." };
 }
 

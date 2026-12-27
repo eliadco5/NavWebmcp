@@ -75,13 +75,18 @@ function secretsOf(rec: WebhookRecord, now: number): string[] {
 }
 
 
-async function terminate(rec: WebhookRecord, why: Revocation, now: number): Promise<void> {
+/** End the subscription the pass read, at the revision it read (and found no
+ *  longer authorised). PR 8 review: a record refreshed meanwhile was never
+ *  checked here: it is left alone (false), never deleted at its new revision. */
+async function terminate(rec: WebhookRecord, why: Revocation, now: number): Promise<boolean> {
+  const b = await backend();
+  const fresh = await b.get(rec.id);
+  if (!fresh || (fresh.rev ?? 0) !== (rec.rev ?? 0)) return false;
   await postSigned({
     url: rec.url, secrets: secretsOf(rec, now), webhookId: newWebhookId("terminated"), subscriptionId: rec.id,
     body: JSON.stringify({ type: "terminated", error: terminationError(why) }),
   }).catch(() => undefined);
-  // 3.13.2: only the record this pass read (a refresh meanwhile keeps it).
-  await (await backend()).delIf(rec.id, rec.rev ?? 0);
+  return b.delIf(rec.id, rec.rev ?? 0);
 }
 
 /** 3.13.2 (scan 2026-12-25): save the pass's progress onto the stored record.
@@ -199,9 +204,11 @@ export async function drainSubscription(id: string, now = Date.now(), deadline?:
       // review: the first one too (log reads and a gap POST came before it).
       const again = await recheck(rec.name, rec.arguments, viewerOf(rec), rec.subscriber.sid, Date.now());
       if ("why" in again) {
+        // At the revision this pass authorised; if it was refreshed meanwhile,
+        // keep the pass's progress on the new version and stop (PR 8 review).
+        if (await terminate(rec, again.why, now)) return { ...result, terminated: true };
         await savePass(b, rec);
-        await terminate(rec, again.why, now);
-        return { ...result, terminated: true };
+        return result;
       }
       current = again.viewer;
       if (!visible(type, current, p.owner, p.audience)) {

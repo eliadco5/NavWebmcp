@@ -180,6 +180,7 @@ export async function deleteBugReport(id: string): Promise<boolean> {
   const mem = memory();
   const i = mem.findIndex((x) => x.id === id);
   if (i >= 0) mem.splice(i, 1);
+  localOnly().delete(id);
   const r = await redis();
   if (!r) return i >= 0;
   try {
@@ -267,14 +268,13 @@ export async function addBugReport(report: BugReport): Promise<BugReport[]> {
       }
       // PR 7 review: what Redis displaced leaves this instance's copy too.
       const mem = memory();
-      for (const id of displaced) { const i = mem.findIndex((x) => x.id === id); if (i >= 0) mem.splice(i, 1); }
+      for (const id of displaced) { const i = mem.findIndex((x) => x.id === id); if (i >= 0) mem.splice(i, 1); localOnly().delete(id); }
       mem.unshift(report);
-      if (mem.length > MAX_BUG_REPORTS) mem.splice(MAX_BUG_REPORTS);
+      if (mem.length > MAX_BUG_REPORTS) for (const x of mem.splice(MAX_BUG_REPORTS)) localOnly().delete(x.id);
       return gone;
     } catch (err) {
       if (err instanceof BugReportRefused) throw err;
       console.warn("[bugreports] write failed, kept in-process:", err);
-      localOnly().add(report.id);
     }
   }
   // In process: the same rules, and this instance is the only writer.
@@ -286,12 +286,14 @@ export async function addBugReport(report: BugReport): Promise<BugReport[]> {
     own.splice(own.indexOf(x), 1);
     displaced.push(x);
   };
+  if (mem.length >= MAX_BUG_REPORTS && own.length === 0) throw new BugReportRefused(429, FULL);
   while (own.length >= MAX_REPORTS_PER_REPORTER) drop(own[own.length - 1]);
-  if (mem.length >= MAX_BUG_REPORTS) {
-    const oldest = own[own.length - 1];
-    if (!oldest) throw new BugReportRefused(429, FULL);
-    drop(oldest);
-  }
+  if (mem.length >= MAX_BUG_REPORTS) drop(own[own.length - 1]);
   mem.unshift(report);
+  // PR 8 review: with REDIS_URL set, every report accepted here (Redis threw,
+  // or couldn't be reached at all) is one Redis doesn't have: remembered as
+  // this instance's, and forgotten again with the report.
+  for (const x of displaced) localOnly().delete(x.id);
+  if (process.env.REDIS_URL) localOnly().add(report.id);
   return displaced;
 }

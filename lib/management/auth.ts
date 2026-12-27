@@ -194,7 +194,18 @@ export async function authenticateAgentToken(
   // 3.11.2: an ID-JAG identity linked to another account: never more than the
   // groups its last ID-JAG carried (lib/oauth/id-jag.ts).
   if (claims.clientId.startsWith(ACCESS_CAP_PREFIX)) {
-    const capped = await capForClient(claims.clientId, claims.user);
+    let capped;
+    try {
+      capped = await capForClient(claims.clientId, claims.user);
+    } catch (err) {
+      // PR 8 review: the cap can't be read right now: a retryable refusal, as
+      // above, and never with the linked account's uncapped role attached.
+      if (err instanceof StoreUnavailable) {
+        const { principal: _p, ...rest } = claims.user; // eslint-disable-line @typescript-eslint/no-unused-vars
+        return { ...claims, user: { ...rest, role: "customer" }, unavailable: err.message };
+      }
+      throw err;
+    }
     if (!capped) return null;
     claims.user = capped;
   }

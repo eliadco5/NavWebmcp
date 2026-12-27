@@ -11,9 +11,11 @@ import { capToGroups } from "@/lib/access/resolve";
 /** 3.13.2 (scan 2026-12-25): `user` held to the groups of the ID-JAG that
  *  `clientId` was issued for, wherever the person behind an agent client is
  *  worked out again (bearer authentication, event re-checks, webhook delivery,
- *  deferred runs). Null when the client's cap can't be read or gives no access. */
+ *  deferred runs). Null when the client has no cap record, or its groups give
+ *  no access. PR 8 review: throws StoreUnavailable when the cap can't be read
+ *  right now, so callers retry instead of treating it as revoked. */
 export async function capForClient(clientId: string, user: User): Promise<User | null> {
   if (!clientId.startsWith(ACCESS_CAP_PREFIX)) return user;
-  const cap = await getRecordStrict<{ groups: string[] }>("accessCaps", clientId).catch(() => null);
+  const cap = await getRecordStrict<{ groups: string[] }>("accessCaps", clientId);
   return cap ? capToGroups(user, cap.groups) : null;
 }

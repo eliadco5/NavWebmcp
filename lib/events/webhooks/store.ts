@@ -356,7 +356,10 @@ export async function upsert(input: UpsertInput, operationId: string): Promise<{
       scanPos: input.start.pos, scanT: input.start.t, pending: [], status: { active: true, lastError: null },
     };
   }
-  record.rev = (existing?.rev ?? 0) + 1;
+  // PR 8 review: a new subscription (the same id after an unsubscribe) starts
+  // its revisions from the clock, far past any pass still holding an earlier
+  // subscription's, so that pass's putIf / delIf can never match it.
+  record.rev = live ? (existing!.rev ?? 0) + 1 : Math.max((existing?.rev ?? 0) + 1, Date.now() * 1000 + Math.floor(Math.random() * 1000));
   await b.put(record);
   await b.unreserve(input.id);
   // Something to deliver straight away (a replay) is picked up by the next drain.

@@ -340,7 +340,7 @@ export async function resolveSecureFields(
     if (r.reason === "used" && r.record) {
       // Already run (by the server, or an earlier retry): its outcome, once there.
       const id = r.record.id;
-      const outcome = r.record.outcome ?? (await waitForOutcome(async () => (await secureInputPort().get(id))?.outcome));
+      const outcome = r.record.outcome ?? (await waitForOutcome(async () => (await secureInputPort().get(id))?.outcome, { nested: (ctx.meta?.depth ?? 0) > 0 }));
       if (outcome?.result) {
         // Nothing ran again: audited and charged as a replay.
         if (ctx.meta) ctx.meta.idempotencyReplayed = true;
