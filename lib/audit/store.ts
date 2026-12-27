@@ -437,8 +437,12 @@ export async function verifyAuditChain(
   if (toEnd && head.seq > 0) {
     const hwm = await b.highWater();
     if (head.signed && !head.valid) return fail("head_mismatch");
-    // Once a signed mark exists, an unsigned head is a replacement.
-    if (!head.signed && hwm !== null) return fail("head_unsigned");
+    // Scan 2026-12-27 (S4, A4): every append since 3.13.1 writes a signed head
+    // and the high-water mark together; an unsigned head is a replacement, and
+    // a head above zero without its mark means the mark was removed (a
+    // rollback: reported as one, which the published problem values cover).
+    if (!head.signed) return fail("head_unsigned");
+    if (hwm === null) return fail("head_rolled_back");
     if (hwm === -1) return fail("head_mismatch");
     if ((hwm !== null && head.seq < hwm) || head.seq < (globalThis.__auditSeen ?? 0)) return fail("head_rolled_back");
   }

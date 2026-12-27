@@ -188,6 +188,8 @@ async function gatedMcp(req: Request): Promise<Response> {
     actor: {
       type: "agent", userId: (auth?.extra?.userId as string | undefined) ?? "anonymous", role: (auth?.extra?.role as Role | undefined) ?? "customer",
       assurance: "verified", ...(auth?.extra?.sid ? { sessionId: auth.extra.sid as string } : {}), agent: { clientId: auth?.clientId ?? "" },
+      // Scan 2026-12-27 (S4, A2): a service refused here is a service event.
+      ...(service && { service: { id: service.id } }),
     },
     channel: "mcp",
     operation: first.find((m) => m.method === "tools/call") ? String((first.find((m) => m.method === "tools/call")!.params as { name?: unknown } | undefined)?.name ?? "tools/call") : String(first[0]?.method ?? "mcp"),

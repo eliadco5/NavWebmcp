@@ -169,7 +169,7 @@ export function auditOperation(a: OperationAudit): Promise<AuditEvent | null> {
     ...(a.meta.reason && { reason: a.meta.reason }),
     ...(a.internal && { internal: true as const }),
     ...(a.internalOutput && { internalOutput: true as const }),
-    ...((a.service || a.actor.service) && { service: true as const }),
+    ...((a.service || actorIsService(a.actor)) && { service: true as const }),
     marked: true as const,
   });
 }
@@ -185,6 +185,9 @@ export interface ControlAudit {
   target?: AuditTarget;
   /** Extra non-sensitive facts (redacted anyway). */
   detail?: Record<string, unknown>;
+  /** Scan 2026-12-27 (S4, A2): this event is about a service, though nothing
+   *  else in it says so (a summary of a service token's rejections). */
+  service?: boolean;
 }
 
 /** 3.13.1 (security P10): the caller's address and user agent for every
@@ -197,16 +200,27 @@ export function withRequestSeen<T>(seen: { ip?: string; userAgent?: string }, fn
 
 const SERVICE_ACTION = /^(admin|auth)\.service[_.]|\.service_/;
 const SERVICE_TARGETS = new Set(["service", "serviceToken", "serviceClient"]);
-function concernsService(a: ControlAudit): boolean {
-  return Boolean(a.actor.service) || a.channel === "service" || SERVICE_ACTION.test(a.action) || (a.target !== undefined && SERVICE_TARGETS.has(a.target.type));
+/** Scan 2026-12-27 (S4, A2): an actor that is a service, however the writer
+ *  built it (a door refusal names it only in its ids). */
+export function actorIsService(actor: Actor): boolean {
+  return Boolean(actor.service) || actor.userId.startsWith("service:") || Boolean(actor.agent?.clientId?.startsWith("service:"));
 }
-/** Whether `detail` names an operation that is internal (from the registry). */
-function namesInternal(detail: unknown): boolean {
-  if (detail === undefined) return false;
+function concernsService(a: ControlAudit): boolean {
+  return a.service === true || actorIsService(a.actor) || a.channel === "service" || SERVICE_ACTION.test(a.action) || (a.target !== undefined && SERVICE_TARGETS.has(a.target.type));
+}
+/** Whether `detail` names an operation that is internal (from the registry).
+ *  Scan 2026-12-27 (S4, A1): only where the server itself names operations,
+ *  each checked against the registry before it is written: `operation`,
+ *  `operations` and `scope`. Never a field a caller fills in (a client_id, a
+ *  grant type, a username): whether that equals an internal name must not
+ *  change how the event is shown. */
+const NAMES_OPERATIONS = ["operation", "operations", "scope"] as const;
+function namesInternal(detail: Record<string, unknown> | undefined): boolean {
+  if (!detail) return false;
   const internal = [...getOpByName().values()].filter((o) => o.visibility === "internal").map((o) => o.name);
   if (!internal.length) return false;
   let text = "";
-  try { text = JSON.stringify(detail) ?? ""; } catch { return true; }
+  try { text = JSON.stringify(NAMES_OPERATIONS.map((k) => detail[k])) ?? ""; } catch { return true; }
   return new RegExp(`\\b(?:${internal.join("|")})\\b`).test(text);
 }
 

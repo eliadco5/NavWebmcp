@@ -35,8 +35,8 @@ afterEach(() => {
 /** A record in the shared store only (another instance wrote it). */
 async function sharedOnly(kind: string, id: string, value: object) {
   const { putRecord } = await import('@/lib/management/records')
-  await putRecord(kind as never, id, value)
-  globalThis.__mgmtRecords?.get(kind)?.delete(id)
+  await putRecord(kind as Parameters<typeof putRecord>[0], id, value)
+  globalThis.__mgmtRecords?.get(kind as Parameters<typeof putRecord>[0])?.delete(id)
 }
 
 describe('R1 an old remembered revocation never lets a newer token through an outage', () => {

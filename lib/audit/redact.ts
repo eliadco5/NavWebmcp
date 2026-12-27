@@ -38,9 +38,28 @@ function luhn(digits: string): boolean {
   return sum % 10 === 0;
 }
 /** 3.13.1 (security P10): email addresses and phone numbers inside any text.
- *  3.13.2: an email starts only where a run of its characters starts, so a
- *  long run without "@" is scanned once, not once per position. */
-const EMAIL = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}/g;
+ *  Scan 2026-12-27 (S4, A3): an email is found from its "@": the local part
+ *  runs back to the previous address (or anything not of its characters), so
+ *  addresses joined by %2C, +, - or _ are each masked; one pass, linear. */
+const LOCAL_CHAR = /[A-Za-z0-9._%+-]/;
+const DOMAIN = /[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}/y;
+function scrubEmails(s: string): string {
+  let out = "";
+  let from = 0;
+  for (let at = s.indexOf("@"); at !== -1; at = s.indexOf("@", at + 1)) {
+    if (at < from) continue;
+    let start = at;
+    while (start > from && LOCAL_CHAR.test(s[start - 1])) start--;
+    if (start === at) continue;
+    DOMAIN.lastIndex = at + 1;
+    const d = DOMAIN.exec(s);
+    if (!d) continue;
+    out += s.slice(from, start) + "[EMAIL]";
+    from = at + 1 + d[0].length;
+    at = from - 1;
+  }
+  return out + s.slice(from);
+}
 const PHONE = /(?<![\w])\+?\d[\d ().-]{7,40}\d(?![\w])/g;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?!\d)/;
 
@@ -48,12 +67,26 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}(?!\d)/;
  *  than is kept, so a value straddling the cut is still seen whole). */
 const SCAN_CHARS = MAX_STRING + 128;
 
+/** Scan 2026-12-27 (S4, A3): what directly follows a masked number: more of
+ *  a list (separators and digits, ending in a digit), masked with it. */
+const NUMBER_TAIL = /[ ().+-]*\d(?:[\d ().+-]*\d)?(?![\w])/y;
+const SEPARATORS = /^[ ().+-]*$/;
+
 /** Phone numbers masked; a leading ISO date is kept and the rest scanned
- *  again, in a loop (constant stack, whatever the input). */
+ *  again, in a loop (constant stack, whatever the input). Scan 2026-12-27:
+ *  a number right after a masked one (a list longer than one match covers)
+ *  is masked too, however few digits it has, so none of a list is left. */
 function scrubPhones(s: string): string {
   let out = "";
   let from = 0;
+  let masked = -1; // where the last masked number ended
   PHONE.lastIndex = 0;
+  const absorbTail = () => {
+    NUMBER_TAIL.lastIndex = from;
+    const t = NUMBER_TAIL.exec(s);
+    if (t) { from += t[0].length; PHONE.lastIndex = from; }
+    masked = from;
+  };
   for (let m = PHONE.exec(s); m; m = PHONE.exec(s)) {
     const hit = m[0];
     const date = ISO_DATE.exec(hit);
@@ -64,8 +97,15 @@ function scrubPhones(s: string): string {
       PHONE.lastIndex = from;
       continue;
     }
-    out += s.slice(from, m.index) + (hit.replace(/\D/g, "").length >= 9 ? "[PHONE]" : hit);
-    from = m.index + hit.length;
+    const listed = masked >= 0 && SEPARATORS.test(s.slice(masked, m.index));
+    if (hit.replace(/\D/g, "").length >= 9 || listed) {
+      out += s.slice(from, m.index) + "[PHONE]";
+      from = m.index + hit.length;
+      absorbTail();
+    } else {
+      out += s.slice(from, m.index) + hit;
+      from = m.index + hit.length;
+    }
   }
   return out + s.slice(from);
 }
@@ -80,9 +120,7 @@ export function scrubCards<T>(v: T, depth = 0): T {
 
 /** Card numbers, emails and phone numbers masked in free text, whatever its key. */
 export function scrubText(s: string): string {
-  return scrubPhones(s
-    .replace(PAN_RUN, (m) => (luhn(m.replace(/[ -]/g, "")) ? "[CARD]" : m))
-    .replace(EMAIL, "[EMAIL]"));
+  return scrubPhones(scrubEmails(s.replace(PAN_RUN, (m) => (luhn(m.replace(/[ -]/g, "")) ? "[CARD]" : m))));
 }
 
 /** 3.13.2: a string as stored: cut to MAX_STRING before any pattern runs (so
@@ -90,8 +128,16 @@ export function scrubText(s: string): string {
  *  falls inside a word, that partial word is dropped too. */
 export function boundedText(value: string): string {
   if (value.length <= MAX_STRING) return scrubText(value);
-  const scanned = scrubText(value.slice(0, SCAN_CHARS));
-  if (scanned.length <= MAX_STRING) return `${scanned}…[+${value.length - SCAN_CHARS}]`;
+  // Scan 2026-12-27 (S4, A3): the value the scan limit cuts through is never
+  // kept, however much masking shortens what comes before it: the word it
+  // splits, and a number (spaces and all) running up to the cut.
+  let raw = value.slice(0, SCAN_CHARS);
+  if (value.length > SCAN_CHARS) {
+    if (!/\s/.test(value.charAt(SCAN_CHARS))) raw = raw.replace(/\S+$/, "");
+    raw = raw.replace(/[\d().+-][\d\s().+-]*$/, (run) => (/\d/.test(run) ? "" : run));
+  }
+  const scanned = scrubText(raw);
+  if (scanned.length <= MAX_STRING) return `${scanned}…[+${value.length - raw.length}]`;
   let s = scanned.slice(0, MAX_STRING);
   // The cut is inside a run of non-space characters: drop the run's head, so
   // nothing of a value the patterns didn't see whole is kept.
