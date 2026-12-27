@@ -11,7 +11,9 @@ It answers three questions for every action in the app:
 - **What did it touch?** The operation, the record (e.g. `reservation res_…`), and
   the outcome (`success`, `failure`, `denied`).
 - **Can we prove it?** Every event is in an append-only, hash-chained audit trail
-  that detects any edit, deletion, reordering or truncation.
+  that detects any edit, deletion, reordering or truncation of what it holds. Wiping the
+  whole audit store at once leaves nothing to compare against: keep the off-platform
+  copy (`AUDIT_WEBHOOK_URL`) for that.
 
 ## Architecture in one paragraph
 
