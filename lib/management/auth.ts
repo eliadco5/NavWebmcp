@@ -226,7 +226,13 @@ export async function readSession(cookieStore: Pick<CookieStore, "get">): Promis
   const raw = cookieStore.get(SESSION_COOKIE)?.value;
   const session = raw ? sessionForCookie(raw) : null;
   if (!session) return null;
-  if (await getEnd(session.sid)) return null;
+  try {
+    if (await getEnd(session.sid)) return null;
+  } catch (err) {
+    // Whether it was revoked can't be read right now: not signed in, for now.
+    if (err instanceof StoreUnavailable) return null;
+    throw err;
+  }
   const resolved = await resolveUser(session.user);
   return resolved.ok ? { user: resolved.user, sid: session.sid } : null;
 }

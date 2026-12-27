@@ -21,6 +21,9 @@ declare global {
   var __bugReports: BugReport[] | undefined;
 }
 
+/** Ids this instance kept in memory because Redis didn't take them. */
+const localOnly = (): Set<string> => ((globalThis as unknown as { __bugReportsLocalOnly?: Set<string> }).__bugReportsLocalOnly ??= new Set());
+
 /** In-process fallback (no Redis, or while it is down), newest first. */
 function memory(): BugReport[] {
   return (globalThis.__bugReports ??= []);
@@ -111,7 +114,9 @@ export async function findBugReport(id: string): Promise<BugReport | undefined> 
       const [raw, atts] = (await r.multi().get(reportKey(id)).hGetAll(attKey(id)).exec()) as unknown as [string | null, Record<string, string> | null];
       // PR 7 review: Redis answered, so its answer stands; a copy this
       // instance still holds (a report displaced or expired there) isn't one.
-      return raw ? withAttachments(JSON.parse(raw) as BugReport, atts) : undefined;
+      if (raw) return withAttachments(JSON.parse(raw) as BugReport, atts);
+      // Only one this instance stored when Redis couldn't take it is still ours.
+      return localOnly().has(id) ? memory().find((x) => x.id === id) : undefined;
     } catch (err) {
       console.warn("[bugreports] read failed, using in-process state:", err);
     }
@@ -158,7 +163,8 @@ export async function addBugAttachment(reportId: string, meta: AttachmentMeta): 
       const ok = Number(await r.eval(ADD_ATTACHMENT, { keys: [reportKey(reportId), attKey(reportId)], arguments: [meta.kind, JSON.stringify(meta), String(TTL_S)] })) === 1;
       const own = memory().find((x) => x.id === reportId);
       if (ok && own) own.attachments = [...own.attachments.filter((a) => a.kind !== meta.kind), meta];
-      return ok;
+      // A report only this instance holds (Redis didn't take it) takes its entry here.
+      if (ok || !localOnly().has(reportId)) return ok;
     } catch (err) {
       console.warn("[bugreports] attachment entry write failed, kept in-process:", err);
     }
@@ -189,6 +195,8 @@ export async function deleteBugReport(id: string): Promise<boolean> {
  *  across instances. Only the reporter's own reports are ever displaced: past
  *  their share, or when the store is full; with none to displace in a full
  *  store, the insert is refused. Returns { 1, displaced ids… } or { 0 }. */
+// Reads each indexed report's key (ARGV[7] .. id), keys not listed in KEYS:
+// fine on a single Redis (this app's deployment), not on Redis Cluster.
 const INSERT = `
 local all = redis.call('LRANGE', KEYS[1], 0, -1)
 local ids = {}
@@ -266,6 +274,7 @@ export async function addBugReport(report: BugReport): Promise<BugReport[]> {
     } catch (err) {
       if (err instanceof BugReportRefused) throw err;
       console.warn("[bugreports] write failed, kept in-process:", err);
+      localOnly().add(report.id);
     }
   }
   // In process: the same rules, and this instance is the only writer.

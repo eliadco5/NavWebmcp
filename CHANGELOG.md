@@ -23,6 +23,35 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.13.3
+
+The Copilot review of the 3.13.2 sync ([priority-hospitality/NavWebmcp PR 7](https://github.com/priority-hospitality/NavWebmcp/pull/7)),
+20 comments (`docs/plans/security-remediation-2.md`, R1–R20). PATCH: no capability field, meta-op,
+error code or Result shape changed.
+
+- **The mirror's own work is merged back.** The 3.13.2 sync took downstream as a whole and dropped
+  what had been fixed on the mirror (8 of the 20 comments): IPv6 destinations are classified by
+  their bytes (`::ffff:7f00:1` is private); one declined approval page no longer denies the
+  batch's others; a batch holding a dispatcher that may have written isn't replayed for an
+  approval; typed multi-select answers; registry batches are all-or-nothing and discovery caches
+  are cleared when it changes; the approve page reads the session read-only; e2e allows the
+  opted-out webhook check; a shared cross-instance lock (`lib/shared-lock.ts`), under which agent
+  clients are now created (no counter to go negative).
+- **Gaps in the 3.13.2 fixes, closed test first (12 comments).** Retention stops at a broken link
+  instead of trimming over it. Every queued webhook event is re-checked before its POST, the first
+  too, and an unsubscribe during a pass leaves nothing due. Saves report whether they happened:
+  nothing gives up the lock or reloads over unsaved changes, and a customer booking whose own
+  save fails is undone and refused (retryable); a second booking for the same person while one is
+  in progress is refused at once rather than waiting under the instance's lock. JWTs are found by
+  a linear scan, after `-` or `_` too, and app patterns are used as given. The bug-report insert
+  drops expired ids and backfills the owners of reports from 3.13.1; Redis's answer stands over an
+  instance's copy (except a report Redis never took); an attachment entry is added only to a report
+  that still exists and is open; an inline screenshot to a full store gets the same 507 as an
+  upload.
+- **A review of this change before Copilot's** (the in-repo code review): the booking checks its
+  own section's save, `LockTimeout` is recognised, the approve page survives a Redis outage, the
+  daily Cron stays daily on Vercel Hobby, and the mirror's notes file isn't kept at the root.
+
 ## 3.13.2
 
 The 2026-12-25 security scan and the Copilot review of the 3.13.1 sync
@@ -778,7 +807,7 @@ webhook delivery only). Additive: polling is unchanged.
   `cursor` is a safe watermark. Each event is retried on its own (5 attempts within 15
   minutes); `410` and `413` aren't retried. The subscriber is re-checked before every
   attempt, and a revoked one gets a signed `terminated` envelope. The event log is the
-  queue: deliveries run right after the write, on later requests, and from a Cron every minute.
+  queue: deliveries run right after the write, on later requests, and from a daily Cron.
 - **SSRF:** callback addresses are checked when connecting, on the very address used; no
   redirects. The same guard now fetches OAuth client metadata documents.
 - **`events/list`** lists `delivery: ["poll", "webhook"]`.

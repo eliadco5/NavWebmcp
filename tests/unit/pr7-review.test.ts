@@ -311,3 +311,73 @@ describe('R19 search finds an operation registered after the index was built', (
     expect(JSON.stringify(r)).toContain('zebraTelescopeProbe')
   })
 })
+
+// ── The self-review of this change (before Copilot) ─────────────────────────
+
+describe('self-review: the booking guard', () => {
+  it('another section failing to save does not undo a booking that was saved', async () => {
+    process.env.REDIS_URL = 'redis://fake:6379'
+    fake.r.mode = 'up'
+    unlockStandIn()
+    // booking saves; every other section loses its compare-and-set.
+    fake.r.scripts.push({ match: "local v = tonumber(redis.call('GET', KEYS[2])", run: (keys, args, r) => {
+      const v = Number(r.strings.get(keys[1]) ?? 0)
+      if (!keys[0].endsWith(':booking') || v !== Number(args[0])) return [0, r.strings.get(keys[0]) ?? null, v + 1]
+      r.strings.set(keys[0], args[1]); r.strings.set(keys[1], String(v + 1)); return [1, null, v + 1]
+    } })
+    const { withSharedState } = await import('@/lib/shared-state')
+    const { execute } = await import('@navwebmcp/server')
+    const { shiftNotes } = await import('@/lib/seed/frontoffice')
+    const d = new Date(); d.setDate(d.getDate() + 7)
+    const s = (await execute('searchAvailability', { date: d.toISOString().slice(0, 10), partySize: 2 }, agentCtx('u_alice', 'customer'))) as Any
+    const r = await withSharedState(async () => {
+      shiftNotes().push({ id: `sr-${crypto.randomUUID()}`, note: 'other section', author: 'u_bob', createdAt: new Date().toISOString(), date: d.toISOString().slice(0, 10) } as Any)
+      return execute('createReservation', { slotId: s.data.slots[0].id, name: 'SR1', partySize: 2 }, agentCtx('u_alice', 'customer'))
+    })() as Any
+    expect(r.success).toBe(true)
+  })
+
+  it('a second booking for the same person while the lock is taken: refused at once, retryable', async () => {
+    process.env.REDIS_URL = 'redis://fake:6379'
+    fake.r.mode = 'up'
+    casStandIn()
+    unlockStandIn()
+    fake.r.strings.set(`webmcp:lock:${process.env.VERCEL_ENV ?? 'dev'}:booking:u_alice`, 'another-instance')
+    const { withSharedState } = await import('@/lib/shared-state')
+    const { execute } = await import('@navwebmcp/server')
+    const d = new Date(); d.setDate(d.getDate() + 8)
+    const s = (await execute('searchAvailability', { date: d.toISOString().slice(0, 10), partySize: 2 }, agentCtx('u_alice', 'customer'))) as Any
+    const t = performance.now()
+    const r = await withSharedState(async () => execute('createReservation', { slotId: s.data.slots[0].id, name: 'SR2', partySize: 2 }, agentCtx('u_alice', 'customer')))() as Any
+    expect(performance.now() - t).toBeLessThan(1000)
+    expect(r.success).toBe(false)
+    expect(r.error.retryable).toBe(true)
+  })
+})
+
+describe('self-review: readSession during an outage', () => {
+  it('Redis configured but failing: not signed in (no throw), so the approve page redirects', async () => {
+    process.env.REDIS_URL = 'redis://fake:6379'
+    fake.r.mode = 'failing'
+    const { createSession, newSessionId } = await import('@/lib/auth-tokens')
+    const { getUserById, SESSION_COOKIE } = await import('@/lib/auth')
+    const { readSession } = await import('@/lib/management/auth')
+    const store = { get: (n: string) => (n === SESSION_COOKIE ? { value: createSession(getUserById('u_alice')!, newSessionId()) } : undefined) }
+    await expect(readSession(store as Any)).resolves.toBeNull()
+  })
+})
+
+describe('self-review: a report only this instance holds', () => {
+  it('its Redis insert failed: it stays findable here, and takes attachment entries', async () => {
+    process.env.REDIS_URL = 'redis://fake:6379'
+    fake.r.mode = 'up' // no stand-in for the insert script: the eval fails, the report stays in memory
+    const { submitBugReport, addAttachment } = await import('@/lib/bugreport/server')
+    const { findBugReport } = await import('@/lib/bugreports')
+    const r = await submitBugReport({ id: 'u_alice', role: 'customer', displayName: 'A' } as Any, JSON.stringify({ ...BUG_REPORT_FIXTURE, screenshot: undefined }))
+    if (!r.ok) throw new Error(r.message)
+    expect((await findBugReport(r.report.id))?.id).toBe(r.report.id)
+    fake.r.scripts.push({ match: "cjson.decode(s)['finalized']", run: () => 0 })
+    const out = await addAttachment(r.report.id, 'screenshot', r.uploadToken, 'image/png', Buffer.from('89504e470d0a1a0a0000', 'hex'))
+    expect(out.ok).toBe(true)
+  })
+})

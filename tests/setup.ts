@@ -62,6 +62,8 @@ const SINGLETON_KEYS = [
   "__mgmtStrictSeen",
   "__clientReservations",
   "__dcrClients",
+  "__bugReportsLocalOnly",
+  "__sharedLocks",
 ] as const;
 
 // 3.11.4: most tests book fixed dates (some now in the past) and many tables

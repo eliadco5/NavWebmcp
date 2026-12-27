@@ -338,21 +338,30 @@ installBookingGuard(async (userId, fn) => {
   const redis = await getRedis().catch(() => null);
   const baseline = baselineContext.getStore();
   if (!redis || !baseline) return fn();
+  const d = ALL_DESCRIPTORS.find((x) => x.key === "booking")!;
+  // Whether this request's bookings are all in Redis: a save sets the baseline
+  // to what it saved. Only this section matters here (the reload replaces it
+  // alone); another section failing to save is that section's own concern.
+  const bookingSaved = () => baseline.snapshots.get("booking") === JSON.stringify(d.snapshot());
   return withSharedLock(`booking:${userId}`, async () => {
-    if (!(await flushCurrentSharedState())) throw new BookingNotSaved();
+    await flushCurrentSharedState();
+    if (!bookingSaved()) throw new BookingNotSaved();
     await reloadSection("booking");
     const before = baseline.snapshots.get("booking");
     const out = await fn();
-    if (!(await flushCurrentSharedState())) {
-      const d = ALL_DESCRIPTORS.find((x) => x.key === "booking");
-      if (d && before !== undefined) {
+    await flushCurrentSharedState();
+    if (!bookingSaved()) {
+      if (before !== undefined) {
         d.restore(JSON.parse(before));
         baseline.snapshots.set("booking", before);
       }
       throw new BookingNotSaved();
     }
     return out;
-  }, { ttlMs: 10_000, waitMs: 5_000 });
+    // Taken while this request holds the instance's state lock, so it never waits
+    // for another instance's holder: a second booking for the same person is
+    // refused at once (retryable) rather than stalling every request here.
+  }, { ttlMs: 10_000, waitMs: 0 });
 });
 
 /** Flush the current request's shared state immediately, using the baseline

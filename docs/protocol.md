@@ -534,7 +534,8 @@ events/unsubscribe { name: "reservation.created", arguments: {}, delivery: { url
   revoked agent, or a role that no longer allows the type, gets a signed
   `{ "type": "terminated", "error": … }` and the subscription ends.
 - **On Vercel:** deliveries run right after the write that caused them, retries on later
-  requests, and a Cron every minute (`/api/cron/webhooks`, `CRON_SECRET`; Vercel Pro) sweeps the rest.
+  requests, and a daily Cron (`/api/cron/webhooks`, `CRON_SECRET`) sweeps the rest; on Vercel Pro
+  it can run every minute (`vercel.json`).
 - **For admins:** `listWebhookSubscriptions` shows each subscription and its delivery
   health.
 

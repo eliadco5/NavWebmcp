@@ -8,6 +8,7 @@ import { getRedis } from "@/lib/shared-state/redis";
 export class LockTimeout extends Error {
   constructor(key: string) {
     super(`Could not take the lock ${key} in time.`);
+    this.name = "LockTimeout";
   }
 }
 

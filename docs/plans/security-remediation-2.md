@@ -127,3 +127,42 @@ old commit. Each row gives its row in the first ledger, the phase that fixed it,
 | Low | Revoked sessions and agent tokens are accepted again when the Redis read fails | #91 | P7 | redis-fail-closed: #91; credits-stress S12 |
 | Low | Payment reported as failed on the page stays redeemable and can still be charged | #92 | P6 | approvals-payments: #92 |
 | Low | Events delivery ignores the IdP per-operation denies of the caller | #93 | P8 | events-lifecycle: #93 |
+
+## The PR 7 review (3.13.3)
+
+The 3.13.2 sync (priority-hospitality/NavWebmcp PR 7) got 20 Copilot comments. Eight came from
+the sync itself: it took downstream as a whole and dropped work already on the mirror. 3.13.3
+merges the mirror's `main` back in. The other twelve are gaps in the 3.13.2 fixes, each closed
+test first. Each test was seen failing on the PR 7 code: R4, R9, R11, R16 and R19 with the
+mirror's files put back, and R12, R13 and R17 against a real Redis. R3 needed no test of its own:
+the mirror's shared lock, now used, keeps no counter that could go wrong.
+
+| Row | Comment | Source | Status | Test |
+|---|---|---|---|---|
+| R1 | Retention trims over a broken link and signs a floor past it | 3.13.2 gap | Fixed in 3.13.3 | pr7-review: "R1 retention stops at a broken link instead of trimming over it" |
+| R2 | The first queued webhook event skips the fresh re-check after a gap POST | 3.13.2 gap | Fixed in 3.13.3 | pr7-webhooks: "R2 the first queued event is re-checked too, after a gap POST" |
+| R3 | Client-quota release can drive the Redis counter below zero | 3.13.2 gap | Fixed in 3.13.3 | scan2-medium: "C15 agent-client creation reserves a slot atomically" (the mirror's shared lock keeps no counter) |
+| R4 | IPv6 text checks miss private addresses such as `::ffff:7f00:1` | dropped mirror fix | Fixed in 3.13.3 | pr7-review: "R4 private IPv6 destinations are refused however they are written" |
+| R5 | A save that fails is treated as done before yielding, reloading or reporting a booking | 3.13.2 gap | Fixed in 3.13.3 | pr7-review: "R5 nothing reloads over, or reports, changes that were not saved" |
+| R6 | The booking lock is released with GET then DEL | 3.13.2 gap | Fixed in 3.13.3 | pr7-review: "R6 the booking lock is released only by its owner, atomically" |
+| R7 | The JWT lookbehind and the app-pattern guard miss tokens right after `-` | 3.13.2 gap | Fixed in 3.13.3 | pr7-review: "R7 a JWT or app token right after a hyphen is still redacted" |
+| R8 | One declined approval page denies every token in the batch | dropped mirror fix | Fixed in 3.13.3 | approvals: "a batch of two site approvals: declining to open one page does not deny the other" |
+| R9 | A batch with a dispatcher that wrote is elicited and replayed | dropped mirror fix | Fixed in 3.13.3 | pr7-review: "R9 a batch holding a nested dispatcher that wrote is not replayed for an approval" |
+| R10 | A duplicate later in a batch leaves earlier operations half-registered | dropped mirror fix | Fixed in 3.13.3 | server: "registers nothing when a batch fails halfway" |
+| R11 | The approve page sets and deletes cookies while it renders | dropped mirror fix | Fixed in 3.13.3 | pr7-review: "R11 /approve/[id] uses the read-only live-session check" |
+| R12 | Expired report ids still count as places in the store | 3.13.2 gap | Fixed in 3.13.3 | redis-live: "R12/R13: expired ids hold no place, and reports from before 3.13.2 get their owner back" |
+| R13 | On upgrade, reports from 3.13.1 have no owner, so a full store refuses everyone | 3.13.2 gap | Fixed in 3.13.3 | redis-live: "R12/R13: …" |
+| R14 | Displaced reports stay readable from the in-process copy | 3.13.2 gap | Fixed in 3.13.3 | pr7-review: "R14 a report Redis no longer holds is gone, whatever this instance remembers" |
+| R15 | An unsubscribe during a pass leaves its due entry for ever | 3.13.2 gap | Fixed in 3.13.3 | pr7-webhooks: "R15 an unsubscribe during a pass leaves nothing due" |
+| R16 | An inline screenshot to a full store throws instead of answering 507 | 3.13.2 gap | Fixed in 3.13.3 | pr7-review: "R16 an inline screenshot with the attachment store full is a structured refusal" |
+| R17 | An upload that finishes after finalize is still added | 3.13.2 gap | Fixed in 3.13.3 | pr7-review: "R17 an upload that finishes after finalize is refused, not added"; redis-live: "R17" |
+| R18 | Multi-select numbers and booleans come back as strings | dropped mirror fix | Fixed in 3.13.3 | approvals: "a multi-select of numbers or booleans gets them back as numbers or booleans" |
+| R19 | Search and module discovery go stale after a registration | dropped mirror fix | Fixed in 3.13.3 | pr7-review: "R19 search finds an operation registered after the index was built" |
+| R20 | e2e counts the opted-out webhook check as a failure | dropped mirror fix | Fixed in 3.13.3 | e2e: the conformance-kit check (scripts/e2e.mjs) |
+
+Before Copilot saw it, the change got its own code review: 9 findings, 7 fixed and 2 noted. The
+booking now checks its own section's save. `LockTimeout` is recognised. A second booking waits
+for no lock under the instance's lock. The approve page survives a Redis outage, and a report
+only one instance holds stays findable. The Cron stays daily (Vercel Hobby), and the mirror's
+notes file is gone. Noted, not changed: the re-check before every webhook POST is the cost of L35's
+fix criteria, and the bug-report insert script needs a single, non-cluster Redis.
