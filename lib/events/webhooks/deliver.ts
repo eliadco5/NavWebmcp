@@ -94,7 +94,11 @@ async function savePass(b: Awaited<ReturnType<typeof backend>>, rec: Record_): P
   for (let attempt = 0; attempt < 3; attempt++) {
     if (await b.putIf(next, base)) { rec.rev = base + 1; return; }
     const fresh = await b.get(rec.id);
-    if (!fresh) return; // unsubscribed meanwhile: stays gone
+    if (!fresh) {
+      // Unsubscribed meanwhile: stays gone, and nothing of it stays due (PR 7 review).
+      await b.setDue(rec.id, null);
+      return;
+    }
     next = {
       ...fresh,
       scanPos: rec.scanPos, scanT: rec.scanT, pending: rec.pending, status: rec.status,
@@ -120,7 +124,10 @@ export async function drainSubscription(id: string, now = Date.now(), deadline?:
   if (!lease) return null;
   try {
     const stored = await b.get(id);
-    if (!stored) return null;
+    if (!stored) {
+      await b.setDue(id, null); // an orphan entry in the due set: never due again
+      return null;
+    }
     const rec = stored as Record_;
     const result: DrainResult = { delivered: 0, failed: 0, abandoned: 0 };
     // An expired grant just ends: the client stopped refreshing.
@@ -188,16 +195,15 @@ export async function drainSubscription(id: string, now = Date.now(), deadline?:
       if (posts >= MAX_POSTS_PER_DRAIN || !fitsBefore(deadline)) break;
       // 3.13.2 (scan 2026-12-25): right before each POST, the subscriber as
       // they are now (grant, revocation, role, denies), and the event as they
-      // may see it now; one they no longer may see is dropped unsent.
-      if (posts > 0) {
-        const again = await recheck(rec.name, rec.arguments, viewerOf(rec), rec.subscriber.sid, Date.now());
-        if ("why" in again) {
-          await savePass(b, rec);
-          await terminate(rec, again.why, now);
-          return { ...result, terminated: true };
-        }
-        current = again.viewer;
+      // may see it now; one they no longer may see is dropped unsent. PR 7
+      // review: the first one too (log reads and a gap POST came before it).
+      const again = await recheck(rec.name, rec.arguments, viewerOf(rec), rec.subscriber.sid, Date.now());
+      if ("why" in again) {
+        await savePass(b, rec);
+        await terminate(rec, again.why, now);
+        return { ...result, terminated: true };
       }
+      current = again.viewer;
       if (!visible(type, current, p.owner, p.audience)) {
         p.done = true;
         result.abandoned++;

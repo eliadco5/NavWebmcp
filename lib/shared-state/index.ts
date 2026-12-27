@@ -2,7 +2,8 @@ import { AsyncLocalStorage } from "async_hooks";
 import { getRedis } from "./redis";
 import { isStateLockHeld, releaseStateLockDuring, withStateLock } from "./mutex";
 import { installDegradedProbe, installWaitOutsideLock } from "@navwebmcp/server";
-import { installBookingGuard } from "@/lib/operations/booking-guard";
+import { BookingNotSaved, installBookingGuard } from "@/lib/operations/booking-guard";
+import { withSharedLock } from "@/lib/shared-lock";
 export { sharedStateDegraded } from "@navwebmcp/server";
 import { ALL_DESCRIPTORS, type StoreDescriptor } from "./registry";
 import { merge3 } from "./merge";
@@ -147,13 +148,16 @@ async function hydrate(): Promise<HydrationBaseline | null> {
   return { descriptors: ALL_DESCRIPTORS, snapshots, versions, stored: new Map() };
 }
 
-async function flush(baseline: HydrationBaseline | null): Promise<void> {
-  if (!baseline) return;
+/** Save this request's changes. True when every changed section is in Redis
+ *  (or there's no Redis to save to); false when any wasn't saved. */
+async function flush(baseline: HydrationBaseline | null): Promise<boolean> {
+  if (!baseline) return !process.env.REDIS_URL;
   // One retry: a write is already in memory here, and a flush that fails
   // loses it for every other instance.
   for (let attempt = 1; attempt <= 2; attempt++) {
-    if (await flushOnce(baseline, attempt === 2)) return;
+    if (await flushOnce(baseline, attempt === 2)) return true;
   }
+  return false;
 }
 
 async function flushOnce(baseline: HydrationBaseline, last: boolean): Promise<boolean> {
@@ -163,6 +167,7 @@ async function flushOnce(baseline: HydrationBaseline, last: boolean): Promise<bo
     return false;
   }
 
+  let saved = true;
   try {
     await flushFeed(redis);
     for (const d of baseline.descriptors) {
@@ -175,9 +180,10 @@ async function flushOnce(baseline: HydrationBaseline, last: boolean): Promise<bo
         continue;
       }
       if (next === baseline.snapshots.get(d.key)) continue; // untouched since last flush
-      await casSave(redis, baseline, d.key, next);
+      // PR 7 review: a section whose compare-and-set never won wasn't saved.
+      if (!(await casSave(redis, baseline, d.key, next))) saved = false;
     }
-    return true;
+    return saved;
   } catch (err) {
     console.warn(`[shared-state] flush failed${last ? "" : ", retrying"}:`, err);
     return false;
@@ -196,7 +202,7 @@ const CAS_ATTEMPTS = 5;
  *  what Redis holds (`stored`), which a later save in the same request builds
  *  on. Memory isn't restored from the merge: the next request hydrates it, and
  *  this may run outside the state lock (the MCP tool's flush). */
-async function casSave(redis: Redis, baseline: HydrationBaseline, key: string, local: string): Promise<void> {
+async function casSave(redis: Redis, baseline: HydrationBaseline, key: string, local: string): Promise<boolean> {
   const parse = (x: string | undefined) => (x === undefined ? undefined : JSON.parse(x));
   const mineBefore = baseline.snapshots.get(key);
   const stored = baseline.stored.get(key);
@@ -216,7 +222,7 @@ async function casSave(redis: Redis, baseline: HydrationBaseline, key: string, l
       baseline.versions.set(key, Number(currentVersion));
       if (ours === local) baseline.stored.delete(key);
       else baseline.stored.set(key, ours);
-      return;
+      return true;
     }
     // Someone saved first: merge their version with ours, against what we read.
     ours = JSON.stringify(merge3(parse(base), parse(ours), current === null ? undefined : JSON.parse(current)));
@@ -224,6 +230,7 @@ async function casSave(redis: Redis, baseline: HydrationBaseline, key: string, l
     version = Number(currentVersion);
   }
   console.warn(`[shared-state] "${key}" kept changing under this save (${CAS_ATTEMPTS} attempts); this instance's change may be lost`);
+  return false;
 }
 
 /** Push this instance's new activity-feed entries onto the shared list. */
@@ -283,7 +290,13 @@ export function withSharedState<A extends unknown[], R>(
 export async function outsideStateLock<T>(wait: () => Promise<T>): Promise<T> {
   if (!isStateLockHeld()) return wait();
   const baseline = baselineContext.getStore();
-  if (baseline) await flush(baseline);
+  // PR 7 review: give the lock up (and reload after) only once this request's
+  // changes are confirmed saved. Unsaved, the wait keeps the lock: slower for
+  // others on this instance, but nothing reloads over this request's writes.
+  if (baseline && !(await flush(baseline))) {
+    console.warn("[shared-state] couldn't save before a wait; waiting with the lock held");
+    return wait();
+  }
   try {
     return await releaseStateLockDuring(wait);
   } finally {
@@ -314,40 +327,50 @@ async function reloadSection(key: string): Promise<boolean> {
   return true;
 }
 
-const BOOKING_LOCK_MS = 5_000;
 // 3.13.2 (scan 2026-12-25): a customer's booking decided on the shared store
-// (lib/operations/booking-guard.ts): a per-person lock every instance shares,
-// this request's changes saved, the bookings reloaded, the check and booking
-// run, and saved again, before the lock goes. Without Redis, just `fn`.
+// (lib/operations/booking-guard.ts): a per-person lock every instance shares
+// (lib/shared-lock.ts: released only by its owner, atomically), this request's
+// changes saved, the bookings reloaded, the check and booking run, and saved
+// again, before the lock goes. PR 7 review: each save must be confirmed. If
+// the first isn't, nothing runs; if the last isn't, the booking is undone here
+// and refused, never reported as made. Without Redis, just `fn`.
 installBookingGuard(async (userId, fn) => {
   const redis = await getRedis().catch(() => null);
-  if (!redis || !baselineContext.getStore()) return fn();
-  const lock = keyFor(`lock:booking:${userId}`);
-  const token = crypto.randomUUID();
-  const until = Date.now() + BOOKING_LOCK_MS;
-  for (;;) {
-    if ((await redis.set(lock, token, { NX: true, PX: BOOKING_LOCK_MS })) === "OK") break;
-    if (Date.now() >= until) throw new Error("Another booking for this person is in progress; try again in a moment.");
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  try {
+  const baseline = baselineContext.getStore();
+  if (!redis || !baseline) return fn();
+  const d = ALL_DESCRIPTORS.find((x) => x.key === "booking")!;
+  // Whether this request's bookings are all in Redis: a save sets the baseline
+  // to what it saved. Only this section matters here (the reload replaces it
+  // alone); another section failing to save is that section's own concern.
+  const bookingSaved = () => baseline.snapshots.get("booking") === JSON.stringify(d.snapshot());
+  return withSharedLock(`booking:${userId}`, async () => {
     await flushCurrentSharedState();
+    if (!bookingSaved()) throw new BookingNotSaved();
     await reloadSection("booking");
+    const before = baseline.snapshots.get("booking");
     const out = await fn();
     await flushCurrentSharedState();
+    if (!bookingSaved()) {
+      if (before !== undefined) {
+        d.restore(JSON.parse(before));
+        baseline.snapshots.set("booking", before);
+      }
+      throw new BookingNotSaved();
+    }
     return out;
-  } finally {
-    if ((await redis.get(lock).catch(() => null)) === token) await redis.del(lock).catch(() => undefined);
-  }
+    // Taken while this request holds the instance's state lock, so it never waits
+    // for another instance's holder: a second booking for the same person is
+    // refused at once (retryable) rather than stalling every request here.
+  }, { ttlMs: 10_000, waitMs: 0 });
 });
 
 /** Flush the current request's shared state immediately, using the baseline
  *  hydrate() captured for it. Callable from anywhere within the same request's
  *  async chain (see baselineContext above) — a no-op outside of one. */
-export async function flushCurrentSharedState(): Promise<void> {
+export async function flushCurrentSharedState(): Promise<boolean> {
   const baseline = baselineContext.getStore();
-  if (baseline === undefined) return; // not inside a withSharedState() call
-  await flush(baseline);
+  if (baseline === undefined) return true; // not inside a withSharedState() call
+  return flush(baseline);
 }
 
 /** Dedicated read path for GET /api/audit, which the UI polls every 4s per open

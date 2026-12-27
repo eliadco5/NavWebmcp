@@ -13,6 +13,7 @@ import "@/lib/confirmation";
 import "@/lib/events";
 import "@/lib/management/service";
 import "@/lib/audit";
+import "@/lib/events/webhooks/install";
 import { drainDue } from "@/lib/events/webhooks/deliver";
 
 export const dynamic = "force-dynamic";

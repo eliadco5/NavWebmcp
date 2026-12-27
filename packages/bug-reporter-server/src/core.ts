@@ -89,7 +89,13 @@ export async function submitBugReport(deps: BugReportDeps, reporter: Reporter, r
     const mime = /data:([^;]+)/.exec(meta)?.[1] ?? "image/jpeg";
     const data = Buffer.from(b64, "base64");
     if (!checkAttachment("screenshot", mime, data.length)) {
-      await deps.attachments.put(report.id, "screenshot", { mime, data });
+      try {
+        await deps.attachments.put(report.id, "screenshot", { mime, data });
+      } catch (err) {
+        // PR 7 review: the same structured refusal as an upload's.
+        if (err instanceof AttachmentStoreFull) return fail(507, "STORE_FULL", err.message);
+        throw err;
+      }
       report.attachments.push({ kind: "screenshot", mime, bytes: data.length });
     }
   }
@@ -128,15 +134,18 @@ export async function addAttachment(
   }
   const meta = { kind: kind.data, mime: cleanMime, bytes: data.length };
   // 3.13.2: the reporter uploads in parallel; each upload's entry must survive.
-  if (deps.store.addAttachment) {
-    await deps.store.addAttachment(reportId, meta);
-  } else {
-    await perReport(reportId, async () => {
-      const fresh = (await deps.store.get(reportId)) ?? report;
+  // PR 7 review: finalize may have run while the bytes were being stored; the
+  // entry is added only to a report that still exists and is still open.
+  const added = deps.store.addAttachment
+    ? (await deps.store.addAttachment(reportId, meta)) !== false
+    : await perReport(reportId, async () => {
+      const fresh = await deps.store.get(reportId);
+      if (!fresh || fresh.finalized) return false;
       fresh.attachments = [...fresh.attachments.filter((a) => a.kind !== meta.kind), meta];
       await deps.store.update(fresh);
+      return true;
     });
-  }
+  if (!added) return fail(409, "FINALIZED", "Report is already finalized (or gone); the attachment wasn't added.");
   return { ok: true, bytes: data.length };
 }
 

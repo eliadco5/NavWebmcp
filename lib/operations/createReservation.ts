@@ -5,7 +5,7 @@ import { defineOperation } from "@navwebmcp/server";
 import { store } from "@/lib/store";
 import { ok, fail } from "@navwebmcp/server";
 import { Id, ShortText, ReservationComment, ReservationSchema } from "./schemas";
-import { withBookingGuard } from "./booking-guard";
+import { BookingNotSaved, withBookingGuard } from "./booking-guard";
 
 export const createReservation = defineOperation({
   name: "createReservation",
@@ -59,6 +59,13 @@ export const createReservation = defineOperation({
     };
     // 3.13.2 (scan 2026-12-25): a customer's limit is decided on the shared
     // store, under a per-person lock every instance shares (./booking-guard.ts).
-    return ctx.role === "customer" ? withBookingGuard(ctx.userId, book) : book();
+    if (ctx.role !== "customer") return book();
+    try {
+      return await withBookingGuard(ctx.userId, book);
+    } catch (err) {
+      if (err instanceof BookingNotSaved) return fail("HANDLER_ERROR", err.message, { retryable: true, hint: "Nothing was booked; try again in a moment." });
+      if (err instanceof Error && err.name === "LockTimeout") return fail("HANDLER_ERROR", "Another booking for this person is in progress; try again in a moment.", { retryable: true });
+      throw err;
+    }
   },
 });

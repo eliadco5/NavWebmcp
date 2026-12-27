@@ -14,8 +14,9 @@ export interface ReportStore {
    *  same kind), so parallel uploads can't overwrite each other's entry. A
    *  store shared by several instances should implement it; without it, the
    *  handler reads, changes and saves the report, serialised per report on
-   *  this instance only. */
-  addAttachment?(reportId: string, meta: BugReport["attachments"][number]): Promise<void> | void;
+   *  this instance only. Return false when the report is gone or finalized: the
+   *  upload is then refused (409). */
+  addAttachment?(reportId: string, meta: BugReport["attachments"][number]): Promise<boolean | void> | boolean | void;
 }
 
 /** The in-memory store: synchronous, plus list(). */

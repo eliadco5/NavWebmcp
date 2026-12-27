@@ -300,6 +300,7 @@ async function enforceRetentionOn(b: Backend, now = Date.now()): Promise<{ trimm
   const start = floor ?? 1;
   let prev: AuditEvent | undefined;
   let firstKeep: number | undefined;
+  let broken = false;
   let from = 0;
   scan: while (from <= head.seq) {
     const page = await b.range(from, head.seq, 500, false);
@@ -307,7 +308,14 @@ async function enforceRetentionOn(b: Backend, now = Date.now()): Promise<{ trimm
     for (const e of page) {
       if (!prev && e.seq !== start) return { trimmed: 0, gap: true };
       const linked = !prev || (e.seq === prev.seq + 1 && e.prevHash === prev.hash);
-      if (!linked || computeHash(e.prevHash, e.seq, bodyOf(e)) !== e.hash || Date.parse(e.ts) >= cutoff) {
+      // PR 7 review: a broken link or a bad hash is never trimmed over. The pass
+      // stops at the last event it verified, keeps it as the floor, and reports
+      // the break, so verification still finds it.
+      if (!linked || computeHash(e.prevHash, e.seq, bodyOf(e)) !== e.hash) {
+        broken = true;
+        break scan;
+      }
+      if (Date.parse(e.ts) >= cutoff) {
         firstKeep = e.seq;
         break scan;
       }
@@ -316,11 +324,12 @@ async function enforceRetentionOn(b: Backend, now = Date.now()): Promise<{ trimm
     from = page[page.length - 1].seq + 1;
   }
   // Everything is expired: keep the newest event so the chain keeps an anchor.
-  const minSeq = firstKeep ?? (prev ? prev.seq : start);
-  if (minSeq <= start) return { trimmed: 0, oldestSeq: start };
+  // At a break: keep the last verified event, so the break stays in the trail.
+  const minSeq = broken ? (prev ? prev.seq : start) : firstKeep ?? (prev ? prev.seq : start);
+  if (minSeq <= start) return { trimmed: 0, oldestSeq: start, ...(broken && { gap: true }) };
   const trimmed = await b.trimBelow(minSeq);
   await b.setFloor(minSeq);
-  return { trimmed, oldestSeq: minSeq };
+  return { trimmed, oldestSeq: minSeq, ...(broken && { gap: true }) };
 }
 
 export async function enforceRetention(now = Date.now()) {

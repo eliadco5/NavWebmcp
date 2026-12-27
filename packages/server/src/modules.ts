@@ -83,7 +83,7 @@ type AnyOp = Operation<any, any>;
 // Keyed by the ops array reference — self-clears between test realms without
 // explicit invalidation. Not used for the dispatch name cache (that cache would
 // see an empty Map because registry.push mutates the array in place).
-const opsByModuleCache = new WeakMap<AnyOp[], Map<string, AnyOp[]>>();
+let opsByModuleCache = new WeakMap<AnyOp[], Map<string, AnyOp[]>>();
 
 function groupByModule(ops: AnyOp[]): Map<string, AnyOp[]> {
   const cached = opsByModuleCache.get(ops);
@@ -239,10 +239,18 @@ export function platformManifest(access: Access, ops: Operation<any, any>[]): Pl
   return { app: name, description, modules: visible };
 }
 
+/** Drops the module grouping and ranked-search index built from an operations
+ *  array. Both are keyed by array identity, which a push() doesn't change, so
+ *  the registry calls this whenever it changes. */
+export function invalidateDiscoveryCache(): void {
+  opsByModuleCache = new WeakMap();
+  opIndexCache = new WeakMap();
+}
+
 // ── Ranked search (2.8.0) ────────────────────────────────────────────────────
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const opIndexCache = new WeakMap<Operation<any, any>[], SearchIndex<SearchField>>();
+let opIndexCache = new WeakMap<Operation<any, any>[], SearchIndex<SearchField>>();
 const moduleIndexCache = new WeakMap<readonly ModuleNode[], SearchIndex<SearchField>>();
 
 /** The text a module contributes to its operations' search document: its own

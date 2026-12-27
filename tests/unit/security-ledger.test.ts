@@ -84,3 +84,16 @@ describe('security remediation ledger 2', () => {
     }
   })
 })
+
+// 3.13.3: the PR 7 review section, R1–R20, each fixed and naming its test.
+describe('security remediation ledger 2: the PR 7 review', () => {
+  const doc2 = readFileSync(path.join(__dirname, '../../docs/plans/security-remediation-2.md'), 'utf8')
+  const rowsR = doc2.slice(doc2.indexOf('## The PR 7 review')).split('\n').filter((l) => /^\| R\d+ \|/.test(l)).map((l) => l.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim()))
+  it('lists R1–R20 once each, fixed in 3.13.3, each with its test', () => {
+    expect(rowsR.map((r) => r[0])).toEqual(Array.from({ length: 20 }, (_, i) => `R${i + 1}`))
+    for (const r of rowsR) {
+      expect(r[3], r[0]).toBe('Fixed in 3.13.3')
+      expect(r[4].length, r[0]).toBeGreaterThan(5)
+    }
+  })
+})
