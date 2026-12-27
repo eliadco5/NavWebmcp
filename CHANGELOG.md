@@ -23,6 +23,33 @@ That moves `capabilityHash` only. `capabilityHash` is the registry-drift signal;
 Every `PROTOCOL_VERSION` change requires a heading here — enforced by
 `tests/unit/protocol.test.ts`.
 
+## 3.13.5
+
+The 2026-12-27 security scan (14 findings) and the Copilot review of the 3.13.4 sync
+([priority-hospitality/NavWebmcp PR 9](https://github.com/priority-hospitality/NavWebmcp/pull/9), 8
+comments), groups S1–S4 (`docs/plans/security-remediation-3.md`). S5 and S6 follow. PATCH: no
+capability field, meta-op, error code or Result shape changed.
+
+- **The state lock (S1).** The tool calls of one JSON-RPC batch run one at a time under the route's
+  lock, so a wait on a person (an approval page, a secure page) always gives the lock up; a batch
+  of resent approvals no longer holds the instance (F1, High). A save that fails before a wait
+  refuses the wait (`HANDLER_ERROR`, retryable) instead of waiting with the lock. A slot taken
+  again after a wait always has an owner that gives it back, also when the route answered first
+  (F2; PR 9 #3, #4).
+- **Webhook delivery (S2).** Records are stored revision-first, so the Redis scripts never decode
+  text a caller wrote (a lone surrogate in a booking name broke them; F3). A pass that throws moves
+  its subscription later. A pass never erases a due marker written while it ran (F8). A new
+  subscription under the same id keeps its own start and queue (PR 9 #1). A 3.13.1 queued event
+  with no owner that is dropped is reported as a gap (PR 9 #6).
+- **Revocation reads during an outage (S3).** A record from memory that refuses is honoured
+  throughout an outage; one that would let the caller through, only within 30 s of the last
+  successful read; of two copies the newer wins. Service revocations and access caps (F7; PR 9 #2).
+- **Audit (S4).** Masking for agents reads only the fields where the server names operations,
+  never caller text (F4). Every service event is hidden from an admin's agent (F9). Redaction
+  drops the value the scan limit cuts through, masks every address of a joined run, and leaves no
+  digit of a phone list (F6). Verification fails on an unsigned head or a missing high-water mark
+  (F13).
+
 ## 3.13.4
 
 The Copilot review of the 3.13.3 sync ([priority-hospitality/NavWebmcp PR 8](https://github.com/priority-hospitality/NavWebmcp/pull/8)),

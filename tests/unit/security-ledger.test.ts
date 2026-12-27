@@ -108,3 +108,24 @@ describe('security remediation ledger 2: the PR 8 review', () => {
     expect(rowsQ[10][2]).toBe('Answered')
   })
 })
+
+// 3.13.5: the third ledger (docs/plans/security-remediation-3.md): the
+// 2026-12-27 scan (F1–F14) and the PR 9 review (P1–P8). S1–S4 are fixed in
+// 3.13.5 with a test; S5 and S6 are open until the next pull request.
+describe('security remediation ledger 3', () => {
+  const doc3 = readFileSync(path.join(__dirname, '../../docs/plans/security-remediation-3.md'), 'utf8')
+  const rows = (prefix: string) => doc3.split('\n').filter((l) => new RegExp(`^\\| ${prefix}\\d+ \\|`).test(l)).map((l) => l.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim()))
+  it('lists F1–F14 once each; S1–S4 fixed in 3.13.5 with a test, S5/S6 open', () => {
+    const f = rows('F')
+    expect(f.map((r) => r[0])).toEqual(Array.from({ length: 14 }, (_, i) => `F${i + 1}`))
+    for (const r of f) {
+      if (['S1', 'S2', 'S3', 'S4'].includes(r[3])) { expect(r[4], r[0]).toBe('Fixed in 3.13.5'); expect(r[5].length, r[0]).toBeGreaterThan(5) }
+      else expect(r[4], r[0]).toBe(`Open (${r[3]})`)
+    }
+  })
+  it('lists P1–P8 once each; each fixed in 3.13.5 with a test, or open', () => {
+    const p = rows('P')
+    expect(p.map((r) => r[0])).toEqual(Array.from({ length: 8 }, (_, i) => `P${i + 1}`))
+    for (const r of p) expect(r[3] === 'Fixed in 3.13.5' ? r[4].length > 5 : /^Open \(S[56]\)$/.test(r[3]), r[0]).toBe(true)
+  })
+})

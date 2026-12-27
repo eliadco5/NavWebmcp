@@ -4,7 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { registerMcpTools as registerPackageTools } from "@navwebmcp/server/mcp";
 // Fills the registry (lib/operations/index.ts runs registerOperations).
 import "@/lib/operations/server";
-import { flushCurrentSharedState, withSharedState } from "@/lib/shared-state";
+import { flushCurrentSharedState, outsideStateLock, withSharedState } from "@/lib/shared-state";
 import { isStateLockHeld, trackRun } from "@/lib/shared-state/mutex";
 import { noteAgentSoftware } from "@/lib/management/sessions";
 // Installs the UI relay the ui_* ops reach through the ui-relay port.
@@ -41,9 +41,15 @@ export function registerMcpTools(server: McpServer): void {
     // instance can replace the stores between its reads, its writes and their
     // save. A ui_* call waits on a browser tab and touches no shared store, so
     // it runs without the lock (a wait under it would stall the instance).
-    // PR 8 self-review: a call run under the route's held lock is counted, so a
-    // wait in one of a batch's calls keeps the lock while the others run.
-    runCall: (name, run) => (name.startsWith("ui_") ? run() : isStateLockHeld() ? trackRun(run) : withSharedState(run)()),
+    // Scan 2026-12-27 (S1): the calls of one request (a JSON-RPC batch) run
+    // one at a time under the route's lock, so a wait in one of them gives the
+    // lock up with no sibling writing; a call whose turn comes after the route
+    // answered takes a lock run of its own.
+    // Each call after the first gives the slot up and takes a fresh one first
+    // (outsideStateLock with nothing to wait for: save, release, retake, reload).
+    runCall: (name, run) => (name.startsWith("ui_") ? run()
+      : isStateLockHeld() ? trackRun(run, () => withSharedState(run)(), () => outsideStateLock(async () => undefined))
+      : withSharedState(run)()),
     onClient: noteAgentSoftware,
   });
 }

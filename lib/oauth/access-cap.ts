@@ -16,6 +16,12 @@ import { capToGroups } from "@/lib/access/resolve";
  *  right now, so callers retry instead of treating it as revoked. */
 export async function capForClient(clientId: string, user: User): Promise<User | null> {
   if (!clientId.startsWith(ACCESS_CAP_PREFIX)) return user;
-  const cap = await getRecordStrict<{ groups: string[] }>("accessCaps", clientId);
+  // Scan 2026-12-27 (S3, PR 9 #2): a cap lets the client through, so one
+  // from memory counts only within 30 s of the last read; then unavailable.
+  const cap = await getRecordStrict<{ groups: string[]; at?: string }>("accessCaps", clientId, {
+    graceMs: 30_000,
+    refuses: () => false,
+    newer: (a, b) => ((b.at ?? "") > (a.at ?? "") ? b : a),
+  });
   return cap ? capToGroups(user, cap.groups) : null;
 }

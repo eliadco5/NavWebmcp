@@ -126,6 +126,13 @@ interface Backend {
   /** Ids with something due at or before `now`, earliest first. */
   due(now: number, limit: number): Promise<string[]>;
   setDue(id: string, at: number | null): Promise<void>;
+  /** Scan 2026-12-27 (S2, W2): the due marker's score right now (null: none). */
+  dueAt(id: string): Promise<number | null>;
+  /** Scan 2026-12-27 (S2, W2): a pass's last word on its due marker. If the
+   *  marker changed since the pass read it (`seen`: a write marked it due
+   *  meanwhile, and found the lease held), the earlier of the two is kept, never
+   *  erased; else it is set to `at` (null: removed). */
+  settleDue(id: string, at: number | null, seen: number | null): Promise<void>;
   /** A short exclusive lease; true when taken. */
   lease(key: string, ms: number): Promise<string | null>;
   release(key: string, token: string): Promise<void>;
@@ -182,6 +189,12 @@ const memoryBackend: Backend = {
   async byPrincipal(p) { return [...mem().recs.values()].filter((r) => r.principal === p).map((r) => r.id); },
   async due(now, limit) { return [...mem().due.entries()].filter(([, at]) => at <= now).sort((a, b) => a[1] - b[1]).slice(0, limit).map(([id]) => id); },
   async setDue(id, at) { if (at === null) mem().due.delete(id); else mem().due.set(id, at); },
+  async dueAt(id) { return mem().due.get(id) ?? null; },
+  async settleDue(id, at, seen) {
+    const cur = mem().due.get(id) ?? null;
+    if (cur !== seen) { if (cur === null || (at !== null && at < cur)) { if (at !== null) mem().due.set(id, at); } return; }
+    if (at === null) mem().due.delete(id); else mem().due.set(id, at);
+  },
   async lease(key, ms) {
     const now = Date.now();
     const cur = mem().leases.get(key);
@@ -200,24 +213,72 @@ const memoryBackend: Backend = {
 
 type Redis = NonNullable<Awaited<ReturnType<typeof getRedis>>>;
 
-/** 3.13.2: compare the stored record's rev (decoded only, never re-encoded) and write. */
-const PUT_IF = `
+/** Scan 2026-12-27 (S2, W1): a record is stored with its revision first, so
+ *  the scripts read it without parsing anything a caller wrote (Redis's JSON
+ *  decoder rejects a lone UTF-16 surrogate, which JSON.parse accepts). */
+function encode(rec: WebhookRecord): string {
+  return JSON.stringify({ rev: rec.rev ?? 0, ...rec });
+}
+
+/** The stored revision: from the prefix encode() writes; else (a record 3.13.4
+ *  wrote) by decoding it; -1 when it can't be decoded either. */
+const REV_OF = `
+local function revOf(s)
+  local r = string.match(s, '^{"rev":(%d+)[,}]')
+  if r then return tonumber(r) end
+  local ok, cur = pcall(cjson.decode, s)
+  if ok and type(cur) == 'table' then return tonumber(cur['rev'] or 0) end
+  return -1
+end
+`;
+/** 3.13.2: compare the stored record's rev and write. -1: unreadable here. */
+const PUT_IF = REV_OF + `
 local s = redis.call('GET', KEYS[1])
 if not s then return 0 end
-local cur = cjson.decode(s)
-if tonumber(cur['rev'] or 0) ~= tonumber(ARGV[1]) then return 0 end
+local rev = revOf(s)
+if rev == -1 then return -1 end
+if rev ~= tonumber(ARGV[1]) then return 0 end
 redis.call('SET', KEYS[1], ARGV[2], 'EX', tonumber(ARGV[3]))
 return 1
 `;
-const DEL_IF = `
+const DEL_IF = REV_OF + `
 local s = redis.call('GET', KEYS[1])
 if not s then return 0 end
-local cur = cjson.decode(s)
-if tonumber(cur['rev'] or 0) ~= tonumber(ARGV[1]) then return 0 end
+local rev = revOf(s)
+if rev == -1 then return -1 end
+if rev ~= tonumber(ARGV[1]) then return 0 end
 redis.call('DEL', KEYS[1])
 redis.call('ZREM', KEYS[2], ARGV[2])
 redis.call('SREM', KEYS[3], ARGV[2])
 redis.call('SREM', KEYS[4], ARGV[2])
+return 1
+`;
+/** For a record the scripts can't read (written before encode()): compare
+ *  the whole stored text, which this process read and checked, and write. */
+const PUT_IF_SAME = `
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], ARGV[2], 'EX', tonumber(ARGV[3]))
+return 1
+`;
+const DEL_IF_SAME = `
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call('DEL', KEYS[1])
+redis.call('ZREM', KEYS[2], ARGV[2])
+redis.call('SREM', KEYS[3], ARGV[2])
+redis.call('SREM', KEYS[4], ARGV[2])
+return 1
+`;
+
+/** settleDue, atomically: ARGV = id, at ('' for none), seen ('' for none). */
+const SETTLE_DUE = `
+local cur = redis.call('ZSCORE', KEYS[1], ARGV[1])
+local changed
+if ARGV[3] == '' then changed = (cur ~= false) else changed = (cur == false) or (tonumber(cur) ~= tonumber(ARGV[3])) end
+if changed then
+  if ARGV[2] ~= '' and (cur == false or tonumber(ARGV[2]) < tonumber(cur)) then redis.call('ZADD', KEYS[1], ARGV[2], ARGV[1]) end
+  return 0
+end
+if ARGV[2] == '' then redis.call('ZREM', KEYS[1], ARGV[1]) else redis.call('ZADD', KEYS[1], ARGV[2], ARGV[1]) end
 return 1
 `;
 
@@ -228,22 +289,29 @@ function redisBackend(r: Redis): Backend {
       // Kept a day past its grant, so a lapsed subscription's state can still be read; then Redis drops it.
       const ttl = Math.max(60, Math.ceil((rec.refreshBefore - Date.now()) / 1000) + 86_400);
       await r.multi()
-        .set(k("sub", rec.id), JSON.stringify(rec), { EX: ttl })
+        .set(k("sub", rec.id), encode(rec), { EX: ttl })
         .sAdd(k("type", rec.name), rec.id)
         .sAdd(k("principal", rec.principal), rec.id)
         .exec();
     },
     async putIf(rec, rev) {
       const ttl = Math.max(60, Math.ceil((rec.refreshBefore - Date.now()) / 1000) + 86_400);
-      const ok = await r.eval(PUT_IF, { keys: [k("sub", rec.id)], arguments: [String(rev), JSON.stringify({ ...rec, rev: rev + 1 }), String(ttl)] });
-      return Number(ok) === 1;
+      const next = encode({ ...rec, rev: rev + 1 });
+      const ok = Number(await r.eval(PUT_IF, { keys: [k("sub", rec.id)], arguments: [String(rev), next, String(ttl)] }));
+      if (ok !== -1) return ok === 1;
+      const s = await r.get(k("sub", rec.id));
+      if (!s || ((JSON.parse(s) as WebhookRecord).rev ?? 0) !== rev) return false;
+      return Number(await r.eval(PUT_IF_SAME, { keys: [k("sub", rec.id)], arguments: [s, next, String(ttl)] })) === 1;
     },
     async delIf(id, rev) {
       const s = await r.get(k("sub", id));
       const rec = s ? (JSON.parse(s) as WebhookRecord) : null;
       if (!rec) return false;
-      const ok = await r.eval(DEL_IF, { keys: [k("sub", id), k("due"), k("type", rec.name), k("principal", rec.principal)], arguments: [String(rev), id] });
-      return Number(ok) === 1;
+      const keys = [k("sub", id), k("due"), k("type", rec.name), k("principal", rec.principal)];
+      const ok = Number(await r.eval(DEL_IF, { keys, arguments: [String(rev), id] }));
+      if (ok !== -1) return ok === 1;
+      if ((rec.rev ?? 0) !== rev) return false;
+      return Number(await r.eval(DEL_IF_SAME, { keys, arguments: [s!, id] })) === 1;
     },
     async del(id) {
       const s = await r.get(k("sub", id));
@@ -265,6 +333,10 @@ function redisBackend(r: Redis): Backend {
     },
     async due(now, limit) { return r.zRangeByScore(k("due"), 0, now, { LIMIT: { offset: 0, count: limit } }); },
     async setDue(id, at) { if (at === null) await r.zRem(k("due"), id); else await r.zAdd(k("due"), { score: at, value: id }); },
+    async dueAt(id) { const v = await r.zScore(k("due"), id); return v === null ? null : Number(v); },
+    async settleDue(id, at, seen) {
+      await r.eval(SETTLE_DUE, { keys: [k("due")], arguments: [id, at === null ? "" : String(at), seen === null ? "" : String(seen)] });
+    },
     async lease(key, ms) { const token = crypto.randomUUID(); return (await r.set(k("lease", key), token, { NX: true, PX: ms })) === "OK" ? token : null; },
     async release(key, token) {
       await r.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end", { keys: [k("lease", key)], arguments: [token] });

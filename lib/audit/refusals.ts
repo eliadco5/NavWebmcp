@@ -33,7 +33,8 @@ export function auditTokenRejection(o: { surface: "mcp" | "service"; rejection: 
     : r.clientId
     ? { type: "agent", userId: r.userId ?? "unknown", role: "customer", assurance: "asserted", agent: { clientId: r.clientId } }
     : anonymous;
-  const source = known ? `token:${r.serviceId ?? r.clientId}` : `token-anon:${o.ip ?? "?"}`;
+  // Scan 2026-12-27 (S4, A2): a service's source says so, so its summary is marked.
+  const source = r.serviceId ? `service:${r.serviceId}` : known ? `token:${r.clientId}` : `token-anon:${o.ip ?? "?"}`;
   return auditBounded(source, "auth.token_rejected", () => auditAuth({
     action: "auth.token_rejected",
     outcome: "denied",

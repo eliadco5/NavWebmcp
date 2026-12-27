@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "async_hooks";
 import { getRedis } from "./redis";
-import { isStateLockHeld, releaseStateLockDuring, siblingRuns, withStateLock } from "./mutex";
+import { isStateLockHeld, releaseStateLockDuring, withStateLock } from "./mutex";
 import { installDegradedProbe, installWaitOutsideLock } from "@navwebmcp/server";
 import { BookingNotSaved, installBookingGuard } from "@/lib/operations/booking-guard";
 import { withSharedLock } from "@/lib/shared-lock";
@@ -279,6 +279,16 @@ export function withSharedState<A extends unknown[], R>(
     });
 }
 
+/** Scan 2026-12-27 (S1): a wait refused because this request's changes
+ *  couldn't be saved first. Retryable: nothing waited, and nothing was lost. */
+export class StateNotSaved extends Error {
+  readonly retryable = true;
+  constructor() {
+    super("This server couldn't save the request's changes before waiting, so it didn't wait. Try again in a moment.");
+    this.name = "StateNotSaved";
+  }
+}
+
 /**
  * 3.13.2 (scan 2026-12-25): run `wait` without holding this instance's state
  * lock: a wait on a person (an approval page, a secure page) must never stall
@@ -286,24 +296,26 @@ export function withSharedState<A extends unknown[], R>(
  * the lock is then given up, and once taken again the stores are reloaded, so
  * the rest of the request works on what others saved meanwhile. Outside a
  * held lock it just runs `wait`.
+ *
+ * Scan 2026-12-27 (S1): never a wait with the lock held. The tool calls of one
+ * JSON-RPC batch run one at a time (trackRun), so no sibling writes during the
+ * wait; and a save that fails refuses the wait (StateNotSaved) instead of
+ * waiting with the lock: nothing reloads over this request's changes either way.
  */
 export async function outsideStateLock<T>(wait: () => Promise<T>): Promise<T> {
   if (!isStateLockHeld()) return wait();
-  // PR 8 self-review: other runs share this lock (tool calls of one JSON-RPC
-  // batch): giving it up would let another request reload over their writes.
-  if (siblingRuns()) return wait();
   const baseline = baselineContext.getStore();
-  // PR 7 review: give the lock up (and reload after) only once this request's
-  // changes are confirmed saved. Unsaved, the wait keeps the lock: slower for
-  // others on this instance, but nothing reloads over this request's writes.
   if (baseline && !(await flush(baseline))) {
-    console.warn("[shared-state] couldn't save before a wait; waiting with the lock held");
-    return wait();
+    console.warn("[shared-state] couldn't save before a wait; refusing the wait");
+    throw new StateNotSaved();
   }
   try {
     return await releaseStateLockDuring(wait);
   } finally {
-    if (baseline) {
+    // Reloaded only under the lock taken again: without it (its run ended,
+    // with no tool call to give it back) a reload would land on another
+    // request's stores mid-write.
+    if (baseline && isStateLockHeld()) {
       const fresh = await hydrate();
       if (fresh) Object.assign(baseline, fresh);
     }

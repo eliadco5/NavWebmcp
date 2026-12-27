@@ -771,6 +771,15 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
   // and save around it), so no other request replaces its stores mid-call.
   const callTool = (op: AnyOp) => (input: Record<string, unknown>, sdkCtx: ToolCallContext) =>
     options.runCall ? options.runCall(op.name, () => callToolNow(op)(input, sdkCtx)) : callToolNow(op)(input, sdkCtx);
+  // Scan 2026-12-27 (S1): the host may refuse a wait it can't run without its
+  // lock (its changes couldn't be saved first); the call ends, retryable.
+  const waitRefused = (err: unknown) => {
+    if ((err as { retryable?: unknown } | null)?.retryable !== true) throw err;
+    return errorResult(fail("HANDLER_ERROR", (err as Error).message, {
+      retryable: true,
+      hint: "Nothing ran. Resend the same call in a moment.",
+    }).error, undefined, false, connectionFormat);
+  };
   const callToolNow = (op: AnyOp) => async (input: Record<string, unknown>, sdkCtx: ToolCallContext) => {
     // A Streamable HTTP transport may resolve the route's own Response
     // before this callback finishes (the body is a stream, and the tool
@@ -792,7 +801,13 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
       // Per token: a page the user declined to open isn't waited for (PR 6 review).
       // 3.13.2: waits on a person run outside the host's lock (ports/waits.ts).
       const opened = elicitation?.siteTokens?.filter((t) => !elicitation.siteDeclined?.includes(t));
-      if (opened?.length) await waitOutsideLock(() => waitForSite(opened));
+      if (opened?.length) {
+        try {
+          await waitOutsideLock(() => waitForSite(opened));
+        } catch (err) {
+          return waitRefused(err);
+        }
+      }
       const meta: CallMeta = {
         ...mcpRequestMeta(sdkCtx?.http?.req?.headers),
         creditRequest: creditRequestOf(reqMeta),
@@ -842,7 +857,11 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
         const target = targetOf(op, input);
         if (target) {
           input = withArgs(op, input, secured.args);
-          await waitOutsideLock(() => waitForSecure(secured.refs));
+          try {
+            await waitOutsideLock(() => waitForSecure(secured.refs));
+          } catch (err) {
+            return waitRefused(err);
+          }
         }
       }
 

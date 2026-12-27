@@ -457,6 +457,64 @@ describe.skipIf(!URL)('against a real Redis', () => {
     expect(await b.get(`sub_live_${NS}`)).toBeNull()
   })
 
+  // ── Scan 2026-12-27 S2 (W1): caller-written text never breaks the scripts ──
+  it('W1: a record with a lone surrogate in pending event data is saved and deleted at its revision only', async () => {
+    const { backend, resetMemoryWebhooks } = await import('@/lib/events/webhooks/store')
+    resetMemoryWebhooks()
+    const b = await backend()
+    const id = `sub_w1_${NS}`
+    const rec = { id, principal: 'u_alice', name: 'reservation.created', arguments: {}, url: 'https://x.example/h', subscriber: { userId: 'u_alice', role: 'customer', clientId: 'c' }, secret: 's', refreshBefore: Date.now() + 60_000, createdAt: Date.now(), scanPos: '0-0', scanT: 0,
+      pending: [{ pos: '1-0', eventId: 'e', webhookId: 'w', attempts: 1, firstAt: 0, nextAt: 0, event: { eventId: 'e', name: 'reservation.created', timestamp: 't', data: { name: 'Eve \ud800 here' } } }],
+      status: { active: true, lastError: null }, rev: 3 } as never
+    await b.put(rec)
+    expect(await b.putIf(rec, 2)).toBe(false)
+    expect(await b.putIf(rec, 3)).toBe(true)
+    expect(((await b.get(id)) as { rev: number }).rev).toBe(4)
+    expect(await b.delIf(id, 3)).toBe(false)
+    expect(await b.delIf(id, 4)).toBe(true)
+    expect(await b.get(id)).toBeNull()
+  })
+
+  it('W1: the same with a lone surrogate in the arguments, and for a record stored by 3.13.4', async () => {
+    const { backend, resetMemoryWebhooks } = await import('@/lib/events/webhooks/store')
+    const { getRedis } = await import('@/lib/shared-state/redis')
+    resetMemoryWebhooks()
+    const b = await backend()
+    const id = `sub_w1b_${NS}`
+    const rec = { id, principal: 'u_alice', name: 'reservation.created', arguments: { guest: '\udfff' }, url: 'https://x.example/h', subscriber: { userId: 'u_alice', role: 'customer', clientId: 'c' }, secret: 's', refreshBefore: Date.now() + 60_000, createdAt: Date.now(), scanPos: '0-0', scanT: 0, pending: [], status: { active: true, lastError: null }, rev: 7 } as never
+    await b.put(rec)
+    // As 3.13.4 wrote it: the revision anywhere in the object, not first.
+    const r = (await getRedis())!
+    const key = (await r.keys(`*sub*${id}*`))[0]
+    const { rev, ...rest } = rec as { rev: number }
+    await r.set(key, JSON.stringify({ ...rest, rev }), { EX: 600 })
+    expect(await b.putIf(rec, 6)).toBe(false)
+    expect(await b.putIf(rec, 7)).toBe(true)
+    expect(await b.delIf(id, 7)).toBe(false)
+    expect(await b.delIf(id, 8)).toBe(true)
+  })
+
+  it('W2: a pass\'s last word on its due marker keeps one written meanwhile', async () => {
+    const { backend } = await import('@/lib/events/webhooks/store')
+    const b = await backend()
+    const id = `sub_w2_${NS}`
+    await b.setDue(id, 1000)
+    const seen = await b.dueAt(id)
+    expect(seen).toBe(1000)
+    // Unchanged since the pass read it: set, or removed.
+    await b.settleDue(id, null, seen)
+    expect(await b.dueAt(id)).toBeNull()
+    // A write marked it due meanwhile: never erased; the earlier of the two kept.
+    await b.setDue(id, 2000)
+    await b.settleDue(id, null, null)
+    expect(await b.dueAt(id)).toBe(2000)
+    await b.settleDue(id, 1500, 1000)
+    expect(await b.dueAt(id)).toBe(1500)
+    await b.settleDue(id, 9000, 1000)
+    expect(await b.dueAt(id)).toBe(1500)
+    await b.setDue(id, null)
+  })
+
   it('C16: a rate-limit window key always has its expiry', async () => {
     const { consumeRateLimit } = await import('@/lib/rate-limit')
     const { getRedis } = await import('@/lib/shared-state/redis')

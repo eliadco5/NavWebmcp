@@ -42,19 +42,47 @@ function lockMaxMs(): number {
   return Number.isFinite(n) && n > 0 ? n : 30_000;
 }
 
-/** PR 8 self-review: how many runs share the lock token right now (an MCP
- *  request's JSON-RPC batch runs its tool calls side by side under one). A wait
- *  gives the lock up only when it is the only run: siblings may be writing. */
-const runsOf = new WeakMap<object, number>();
-export function trackRun<T>(fn: () => Promise<T>): Promise<T> {
+/**
+ * Scan 2026-12-27 (S1): the runs that share one lock token (the tool calls of
+ * an MCP request's JSON-RPC batch) go one at a time, in the order they came.
+ * So a call that waits on a person never has a sibling writing beside it, and
+ * may always give the lock up (PR 8's "keep it while siblings run" let a batch
+ * of resent approvals hold the instance for 20 s each). A call whose turn
+ * comes after the route's own run has ended runs in `unlocked` instead: a lock
+ * run of its own (lib/adapters/mcp.ts passes withSharedState).
+ */
+const queueOf = new WeakMap<object, Promise<unknown>>();
+/** Whether a tracked call is running under the token right now. */
+const trackedOf = new WeakMap<object, boolean>();
+/** Tokens whose withStateLock run has settled (the route answered). */
+const ended = new WeakSet<object>();
+/** A slot taken again after a wait, once its run had ended: the tracked call
+ *  that waited gives it back when it ends (see retake). */
+const reheld = new WeakMap<object, () => void>();
+
+export function trackRun<T>(fn: () => Promise<T>, unlocked?: () => Promise<T>, refresh?: () => Promise<void>): Promise<T> {
   const token = holding.getStore();
   if (!token) return fn();
-  runsOf.set(token, (runsOf.get(token) ?? 0) + 1);
-  return fn().finally(() => runsOf.set(token, (runsOf.get(token) ?? 1) - 1));
-}
-export function siblingRuns(): boolean {
-  const token = holding.getStore();
-  return token !== undefined && (runsOf.get(token) ?? 0) > 1;
+  // Self-review: a call after the first starts on a fresh slot (`refresh`:
+  // give the lock up and take it again, reloading), so a batch of slow calls
+  // never holds one slot past the watchdog (STATE_LOCK_MAX_MS).
+  const later = queueOf.has(token);
+  const start = async (): Promise<T> => {
+    if (current !== token && unlocked) return unlocked();
+    if (later && refresh) {
+      await refresh();
+      if (current !== token && unlocked) return unlocked();
+    }
+    trackedOf.set(token, true);
+    return fn().finally(() => {
+      trackedOf.set(token, false);
+      const giveBack = reheld.get(token);
+      if (giveBack) { reheld.delete(token); giveBack(); }
+    });
+  };
+  const run = (queueOf.get(token) ?? Promise.resolve()).then(start, start);
+  queueOf.set(token, run.then(() => undefined, () => undefined));
+  return run;
 }
 
 /** 3.13.2: how a run gives its place back early (see releaseStateLockDuring). */
@@ -100,7 +128,10 @@ export function withStateLock<T>(fn: () => Promise<T>): Promise<T> {
   releaseOf.set(token, slot.release);
   // The chain advances when `run` settles (either way: a rejection must not
   // block everyone after it) — or when the watchdog fires, whichever is first.
-  return slot.held.then(() => holding.run(token, fn)).finally(() => releaseOf.get(token)?.());
+  return slot.held.then(() => holding.run(token, fn)).finally(() => {
+    ended.add(token);
+    releaseOf.get(token)?.();
+  });
 }
 
 /**
@@ -118,8 +149,19 @@ export async function releaseStateLockDuring<T>(wait: () => Promise<T>): Promise
   try {
     return await wait();
   } finally {
-    const slot = acquire(token);
-    releaseOf.set(token, slot.release);
-    await slot.held;
+    await retake(token);
   }
+}
+
+/** Scan 2026-12-27 (S1, PR 9 #4): queue for the lock again after a wait. Every
+ *  slot taken here has an owner that gives it back: the run, while it is still
+ *  going; once it has settled (the MCP route answered during the wait), the
+ *  tracked tool call that waited, when it ends, errors included. With neither,
+ *  it isn't taken at all: nothing would ever give it back. */
+async function retake(token: object): Promise<void> {
+  if (ended.has(token) && !trackedOf.get(token)) return;
+  const slot = acquire(token);
+  releaseOf.set(token, slot.release);
+  await slot.held;
+  if (ended.has(token)) reheld.set(token, slot.release);
 }

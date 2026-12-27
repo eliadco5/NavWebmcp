@@ -201,7 +201,11 @@ it instead with the optional `audit.target` field on `defineOperation`.
 deleting, reordering or truncating any stored event breaks verification from that point
 on, and someone with write access to Redis but not the key can't rebuild a valid chain.
 `verifyAuditChain()` (and `GET /api/admin/audit/verify`) recomputes it and reports where
-it breaks.
+it breaks. The head and the high-water mark are signed too: an unsigned head, or a head
+without its mark, fails verification (3.13.5), so the newest events can't be cut off by
+someone who also removes or resets the marks. What no check inside the store can catch is
+every audit key wiped at once: nothing is left to compare. A copy outside the store, the
+off-platform sink (`AUDIT_WEBHOOK_URL`), covers that.
 
 **Append-only storage** (`lib/audit/store.ts`). A Redis Stream whose entry ids are the
 chain sequence numbers, plus a head key. Appends are compare-and-set in one Lua script:

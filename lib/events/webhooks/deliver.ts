@@ -105,6 +105,10 @@ async function savePass(b: Awaited<ReturnType<typeof backend>>, rec: Record_): P
       await b.setDue(rec.id, null);
       return;
     }
+    // Scan 2026-12-27 (S2, W3; PR 9 #1): a new subscription under the same id
+    // (unsubscribed and subscribed again meanwhile) keeps its own start and
+    // queue: this pass's progress belongs to the one it read.
+    if (fresh.createdAt !== rec.createdAt) return;
     next = {
       ...fresh,
       scanPos: rec.scanPos, scanT: rec.scanT, pending: rec.pending, status: rec.status,
@@ -129,6 +133,8 @@ export async function drainSubscription(id: string, now = Date.now(), deadline?:
   const lease = await b.lease(`sub:${id}`, LEASE_MS);
   if (!lease) return null;
   try {
+    // Scan 2026-12-27 (S2, W2): the due marker as this pass found it.
+    const seenDue = await b.dueAt(id);
     const stored = await b.get(id);
     if (!stored) {
       await b.setDue(id, null); // an orphan entry in the due set: never due again
@@ -215,6 +221,9 @@ export async function drainSubscription(id: string, now = Date.now(), deadline?:
       if (!visible(type, current, p.owner, p.audience)) {
         p.done = true;
         result.abandoned++;
+        // Scan 2026-12-27 (S2, W4; PR 9 #6): queued by 3.13.1, which kept no
+        // owner; it may well have been theirs, so the client is told of a gap.
+        if (p.owner === undefined && (type.ownerOnly || type.ownerScoped)) rec.gapPending = true;
         continue;
       }
       posts++;
@@ -246,11 +255,33 @@ export async function drainSubscription(id: string, now = Date.now(), deadline?:
     if (!rec.pending.length) rec.ackPos = rec.scanPos;
     // More of the log still to read: come back soon.
     const more = batch.length === SCAN_BATCH;
-    await b.setDue(id, more ? now : next !== null ? next : rec.gapPending ? now + BACKOFF_MS[0] : null);
+    await b.settleDue(id, more ? now : next !== null ? next : rec.gapPending ? now + BACKOFF_MS[0] : null, seenDue);
     await savePass(b, rec);
     return result;
   } finally {
     await b.release(`sub:${id}`, lease);
+  }
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __webhookPassFailures: Map<string, number> | undefined;
+}
+
+/** Scan 2026-12-27 (S2, W1): a pass that throws (an unreadable record, a store
+ *  error) moves its subscription later, doubling from a minute up to an hour,
+ *  so a few broken records never hold the front of the shared due queue. */
+async function runPass(b: Awaited<ReturnType<typeof backend>>, id: string, now: number, deadline: number | undefined): Promise<void> {
+  const failures = (globalThis.__webhookPassFailures ??= new Map());
+  try {
+    await drainSubscription(id, now, deadline);
+    failures.delete(id);
+  } catch (err) {
+    console.warn("[webhooks] drain failed:", (err as Error)?.message ?? err);
+    if (failures.size > 10_000) failures.clear();
+    const n = (failures.get(id) ?? 0) + 1;
+    failures.set(id, n);
+    await b.setDue(id, Math.max(now, Date.now()) + Math.min(60_000 * 2 ** (n - 1), 3_600_000)).catch(() => undefined);
   }
 }
 
@@ -270,7 +301,7 @@ export async function drainForTypes(names: string[], now = Date.now()): Promise<
   let n = 0;
   for (const id of ids) {
     if (!fitsBefore(deadline)) break;
-    await drainSubscription(id, now, deadline).catch((err) => console.warn("[webhooks] drain failed:", (err as Error)?.message ?? err));
+    await runPass(b, id, now, deadline);
     n++;
   }
   return n;
@@ -285,7 +316,7 @@ export async function drainDue(limit = 5, now = Date.now(), deadline?: number): 
   let n = 0;
   for (const id of ids) {
     if (!fitsBefore(deadline)) break;
-    await drainSubscription(id, now, deadline).catch((err) => console.warn("[webhooks] drain failed:", (err as Error)?.message ?? err));
+    await runPass(b, id, now, deadline);
     n++;
   }
   return n;

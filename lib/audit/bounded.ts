@@ -20,6 +20,9 @@ const TOTAL_ANONYMOUS = 150;
 const SUMMARY_SOURCES = 50;
 
 const ANONYMOUS = /^(token-anon|signin|oauth):/;
+/** Scan 2026-12-27 (S4, A2): sources that are a service (a service token's
+ *  rejections, a service refused at a door): their summaries are service events. */
+const SERVICE_SOURCE = /^(service:|door:s:)/;
 
 declare global {
   // eslint-disable-next-line no-var
@@ -39,23 +42,34 @@ async function writeSummary(source: string): Promise<void> {
     outcome: "denied",
     actor: system,
     channel: "internal",
+    ...(SERVICE_SOURCE.test(source) && { service: true }),
     detail: { source: source.slice(0, 200), action: s.action, count: s.count, since: s.since, until: new Date().toISOString() },
   });
 }
 
 /** 3.13.2 (Copilot review): every other source's count older than a window,
- *  in ONE event (a few sources by name, the rest as totals), so draining never
- *  costs more than one write however many sources are waiting. */
+ *  in one event (a few sources by name, the rest as totals), so draining costs
+ *  a fixed number of writes however many sources are waiting. Scan 2026-12-27:
+ *  two at most, services' counts apart (a service event, hidden from agents). */
 async function writeCombinedSummary(cutoff: number): Promise<void> {
   const due = [...suppressed()].filter(([, v]) => Date.parse(v.since) < cutoff);
   if (!due.length) return;
   for (const [k] of due) suppressed().delete(k);
+  // Scan 2026-12-27 (S4, A2): services' counts in a summary of their own.
+  const services = due.filter(([k]) => SERVICE_SOURCE.test(k));
+  const others = due.filter(([k]) => !SERVICE_SOURCE.test(k));
+  if (services.length) await combined(services, true);
+  if (others.length) await combined(others, false);
+}
+
+async function combined(due: [string, { count: number; since: string; action: string }][], service: boolean): Promise<void> {
   const count = due.reduce((n, [, v]) => n + v.count, 0);
   await auditAuth({
     action: "audit.suppressed",
     outcome: "denied",
     actor: system,
     channel: "internal",
+    ...(service && { service: true }),
     detail: {
       count,
       sources: due.length,

@@ -19,15 +19,23 @@ export async function revokeService(id: string, by: string, now = Date.now()): P
   return rec;
 }
 
+/** The later of two revocations of one service. */
+const newer = (a: ServiceRevocation, b: ServiceRevocation) => (b.notBefore > a.notBefore ? b : a);
+
 /** True when this token was issued before its service was last revoked. */
 export async function serviceTokenRevoked(claims: { id: string; iat: number }): Promise<boolean> {
   // 3.12.2: with Redis configured and unreadable, StoreUnavailable.
-  const rec = await getRecordStrict<ServiceRevocation>("serviceRevocations", claims.id, { graceMs: 30_000 });
-  return rec !== null && claims.iat <= rec.notBefore;
+  // Scan 2026-12-27 (S3): a remembered revocation refuses the tokens it
+  // covers throughout an outage; one it would let through, only for 30 s.
+  const refuses = (r: ServiceRevocation) => claims.iat <= r.notBefore;
+  const rec = await getRecordStrict<ServiceRevocation>("serviceRevocations", claims.id, { graceMs: 30_000, refuses, newer });
+  return rec !== null && refuses(rec);
 }
 
 /** 3.12.3: when the service was last revoked (ms), or null. StoreUnavailable when unreadable. */
 export async function serviceRevokedAt(id: string): Promise<number | null> {
-  const rec = await getRecordStrict<ServiceRevocation>("serviceRevocations", id, { graceMs: 30_000 });
+  // Scan 2026-12-27 (S3): the time itself lets things through (a webhook, a
+  // deferred run): from memory only within 30 s of the last read.
+  const rec = await getRecordStrict<ServiceRevocation>("serviceRevocations", id, { graceMs: 30_000, refuses: () => false, newer });
   return rec ? rec.notBefore : null;
 }
