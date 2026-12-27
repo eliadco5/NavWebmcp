@@ -104,6 +104,8 @@ describe('Q2 a refresh during a pass survives the old client failing its re-chec
     await d.drainDue(10, Date.now() + 60_000)
     const after = await store.getSubscription(s.id as string)
     expect(after?.subscriber.clientId).toBe('c_q2new')
+    // Self-review: and the receiver was never told it ended.
+    expect(received.filter((r) => r.body.type === 'terminated')).toHaveLength(0)
   })
 })
 

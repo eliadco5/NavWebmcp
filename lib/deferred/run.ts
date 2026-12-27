@@ -49,7 +49,7 @@ export async function settleRefusal(kind: ActionKind, rec: Rec): Promise<void> {
 
 /** 3.12.1 (security P6): the person as they are now (demo mode, SSO groups,
  *  the organisation's platform), as every other entry point resolves them. */
-async function personNow(userId: string, role: User["role"], clientId?: string): Promise<{ ok: true; user: User } | { ok: false; message: string }> {
+async function personNow(userId: string, role: User["role"], clientId?: string): Promise<{ ok: true; user: User } | { ok: false; message: string; unavailable?: true }> {
   const builtIn = getUserById(userId);
   const resolved = await resolveUser(builtIn ?? { id: userId, username: userId, displayName: "SSO user", role });
   if (!resolved.ok) return { ok: false, message: resolved.message };
@@ -59,7 +59,7 @@ async function personNow(userId: string, role: User["role"], clientId?: string):
     user = clientId ? await capForClient(clientId, resolved.user) : resolved.user;
   } catch (err) {
     // PR 8 review: unreadable right now: nothing runs, and the caller may retry.
-    return { ok: false, message: `The agent's access cap can't be read right now (${(err as Error)?.message ?? err}); try again shortly.` };
+    return { ok: false, unavailable: true, message: `The agent's access cap can't be read right now (${(err as Error)?.message ?? err}).` };
   }
   return user ? { ok: true, user } : { ok: false, message: "The agent's access cap can't be read, or gives no access." };
 }
@@ -80,6 +80,8 @@ async function refusal(rec: Rec, person: Awaited<ReturnType<typeof personNow>> |
     actor.sessionId ? getEnd(actor.sessionId) : Promise.resolve(null),
   ]);
   if (clientEnd || sessionEnd?.reason === "revoked") return fail("FORBIDDEN", "The agent's access was revoked since it asked; nothing was done.");
+  // PR 8 self-review: unreadable right now is a retryable refusal, as for an unreadable revocation.
+  if (person && !person.ok && person.unavailable) return fail("HANDLER_ERROR", `${person.message} Nothing was done.`, { retryable: true });
   if (!person?.ok) return fail("FORBIDDEN", `${person?.message ?? "This account no longer exists."} Nothing was done.`);
   return null;
 }

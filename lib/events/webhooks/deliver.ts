@@ -80,13 +80,14 @@ function secretsOf(rec: WebhookRecord, now: number): string[] {
  *  checked here: it is left alone (false), never deleted at its new revision. */
 async function terminate(rec: WebhookRecord, why: Revocation, now: number): Promise<boolean> {
   const b = await backend();
-  const fresh = await b.get(rec.id);
-  if (!fresh || (fresh.rev ?? 0) !== (rec.rev ?? 0)) return false;
+  // Deleted first, and only at the revision this pass read; the receiver is told
+  // only once that held (PR 8 self-review), never about a subscription that goes on.
+  if (!(await b.delIf(rec.id, rec.rev ?? 0))) return false;
   await postSigned({
     url: rec.url, secrets: secretsOf(rec, now), webhookId: newWebhookId("terminated"), subscriptionId: rec.id,
     body: JSON.stringify({ type: "terminated", error: terminationError(why) }),
   }).catch(() => undefined);
-  return b.delIf(rec.id, rec.rev ?? 0);
+  return true;
 }
 
 /** 3.13.2 (scan 2026-12-25): save the pass's progress onto the stored record.

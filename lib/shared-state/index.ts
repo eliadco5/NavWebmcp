@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "async_hooks";
 import { getRedis } from "./redis";
-import { isStateLockHeld, releaseStateLockDuring, withStateLock } from "./mutex";
+import { isStateLockHeld, releaseStateLockDuring, siblingRuns, withStateLock } from "./mutex";
 import { installDegradedProbe, installWaitOutsideLock } from "@navwebmcp/server";
 import { BookingNotSaved, installBookingGuard } from "@/lib/operations/booking-guard";
 import { withSharedLock } from "@/lib/shared-lock";
@@ -289,6 +289,9 @@ export function withSharedState<A extends unknown[], R>(
  */
 export async function outsideStateLock<T>(wait: () => Promise<T>): Promise<T> {
   if (!isStateLockHeld()) return wait();
+  // PR 8 self-review: other runs share this lock (tool calls of one JSON-RPC
+  // batch): giving it up would let another request reload over their writes.
+  if (siblingRuns()) return wait();
   const baseline = baselineContext.getStore();
   // PR 7 review: give the lock up (and reload after) only once this request's
   // changes are confirmed saved. Unsaved, the wait keeps the lock: slower for

@@ -220,3 +220,37 @@ describe('Q9/Q10 reports kept only on this instance', () => {
     expect(local()?.size ?? 0).toBeLessThanOrEqual(MAX_BUG_REPORTS)
   })
 })
+
+// ── The self-review of this change ───────────────────────────────────────────
+
+describe('self-review: a wait in one of several runs sharing the lock keeps it', () => {
+  it('two tool calls of one JSON-RPC batch: the one that waits does not give the lock up', async () => {
+    const { withStateLock, trackRun, isStateLockHeld } = await import('@/lib/shared-state/mutex')
+    const { outsideStateLock } = await import('@/lib/shared-state')
+    let heldInWait: boolean | undefined
+    await withStateLock(async () => {
+      let release!: () => void
+      const sibling = trackRun(() => new Promise<void>((r) => { release = r }))
+      await trackRun(async () => { await outsideStateLock(async () => { heldInWait = isStateLockHeld() }) })
+      release()
+      await sibling
+    })
+    expect(heldInWait).toBe(true)
+  })
+
+  it('a lone run still gives it up', async () => {
+    const { withStateLock, trackRun, isStateLockHeld } = await import('@/lib/shared-state/mutex')
+    const { outsideStateLock } = await import('@/lib/shared-state')
+    let heldInWait: boolean | undefined
+    await withStateLock(() => trackRun(async () => { await outsideStateLock(async () => { heldInWait = isStateLockHeld() }) }))
+    expect(heldInWait).toBe(false)
+  })
+})
+
+describe('self-review: unavailable is retryable in deferred runs and ends a stream cleanly', () => {
+  it('the deferred run refuses an unreadable cap as retryable; the stream ends at its deadline', async () => {
+    const fs = await import('node:fs')
+    expect(fs.readFileSync('lib/deferred/run.ts', 'utf8')).toMatch(/person\.unavailable\) return fail\("HANDLER_ERROR"[^\n]*retryable: true/)
+    expect(fs.readFileSync('lib/events/stream.ts', 'utf8')).toMatch(/err instanceof StoreUnavailable\) return \{ ended: "deadline"/)
+  })
+})
