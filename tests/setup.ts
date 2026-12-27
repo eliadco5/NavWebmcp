@@ -60,6 +60,8 @@ const SINGLETON_KEYS = [
   // 3.13.2 (scan 2026-12-25)
   "__mgmtStrictOk",
   "__mgmtStrictSeen",
+  "__mgmtStrictReadAt",
+  "__webhookPassFailures",
   "__clientReservations",
   "__dcrClients",
   "__bugReportsLocalOnly",

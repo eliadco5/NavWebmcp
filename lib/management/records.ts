@@ -89,18 +89,41 @@ declare global {
   var __mgmtStrictSeen: Map<string, string> | undefined;
 }
 
+/** Scan 2026-12-27 (S3): how a strict read treats what it found. */
+export interface StrictReadOptions<T> {
+  /** How long after a successful read of this id an answer from memory may
+   *  still let a caller through while Redis is unreadable. */
+  graceMs?: number;
+  /** Whether this record, found, refuses the caller. A refusing copy is
+   *  honoured throughout an outage; one that would let them through, only
+   *  within `graceMs`. Without it, every found record refuses (a revocation). */
+  refuses?: (rec: T) => boolean;
+  /** Which of two copies (this instance's own, and the one last read from
+   *  Redis) is the newer; default: this instance's own. */
+  newer?: (a: T, b: T) => T;
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __mgmtStrictReadAt: Map<string, number> | undefined;
+}
+
 /**
  * 3.12.2 (security P7): read a record that decides access. Without REDIS_URL,
  * this instance's copy. With it: the shared record, else this instance's own
  * (one it wrote, kept even when the write didn't reach Redis). When Redis
- * can't be read: this instance's copy if it has one; else "nothing", only when
- * this same id was read successfully within `graceMs`; else StoreUnavailable.
+ * can't be read: this instance's copy or the one last read, the newer of the
+ * two; one that refuses is used, one that would let the caller through only
+ * within `graceMs` of the last successful read (scan 2026-12-27, S3); "nothing"
+ * only when this same id was read as absent within `graceMs`; else
+ * StoreUnavailable.
  */
-export async function getRecordStrict<T>(kind: RecordKind, id: string, opts: { graceMs?: number } = {}): Promise<T | null> {
+export async function getRecordStrict<T>(kind: RecordKind, id: string, opts: StrictReadOptions<T> = {}): Promise<T | null> {
   const local = parse<T>(memory(kind).get(id));
   if (!redisConfigured()) return local;
   const okKey = `${kind}:${id}`;
   const oks = (globalThis.__mgmtStrictOk ??= new Map());
+  const readAt = (globalThis.__mgmtStrictReadAt ??= new Map());
   const redis = await getRedis().catch(() => null);
   let failure: unknown = "not connected";
   const seen = (globalThis.__mgmtStrictSeen ??= new Map());
@@ -110,6 +133,8 @@ export async function getRecordStrict<T>(kind: RecordKind, id: string, opts: { g
       const shared = parse<T>(raw);
       if (oks.size > 10_000) oks.clear();
       if (seen.size > 10_000) seen.clear();
+      if (readAt.size > 10_000) readAt.clear();
+      readAt.set(okKey, Date.now());
       // 3.13.2 (scan 2026-12-25): the grace window is for a record found
       // absent (a credential read as valid). One that was found (a revocation)
       // is remembered, and honoured while Redis is unavailable.
@@ -120,11 +145,14 @@ export async function getRecordStrict<T>(kind: RecordKind, id: string, opts: { g
       failure = err;
     }
   }
-  if (local) return local;
   const remembered = parse<T>(seen.get(okKey));
-  if (remembered) return remembered;
-  const at = oks.get(okKey);
-  if (at !== undefined && opts.graceMs && Date.now() - at <= opts.graceMs) return null;
+  const found = local && remembered ? (opts.newer ? opts.newer(local, remembered) : local) : (local ?? remembered);
+  const within = (at: number | undefined) => at !== undefined && opts.graceMs !== undefined && Date.now() - at <= opts.graceMs;
+  if (found) {
+    if (!opts.refuses || opts.refuses(found) || within(readAt.get(okKey))) return found;
+  } else if (within(oks.get(okKey))) {
+    return null;
+  }
   console.warn(`[management] read ${kind} failed with Redis configured: refusing`, (failure as Error)?.message ?? failure);
   throw new StoreUnavailable(`${kind} read`, failure);
 }
