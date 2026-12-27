@@ -34,7 +34,7 @@ export function registerMcpTools(server: McpServer): void {
   registerPackageTools(server, {
     // The transport can answer before the tool call finishes; flush at the
     // moment the call is actually done (see withSharedState in the route).
-    afterCall: flushCurrentSharedState,
+    afterCall: async () => { await flushCurrentSharedState(); },
     // 3.11.4: the route's lock ends when it returns its Response, which can be
     // before the tool runs. So a call that isn't already inside a held lock
     // takes it again, with its own reload and save: no other request on this

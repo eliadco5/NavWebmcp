@@ -23,8 +23,15 @@ export async function releaseOnce(space: string, id: string): Promise<void> {
     console.warn(`[one-use] ${space}: release failed:`, (err as Error)?.message ?? err));
 }
 
-/** True the first time `id` is marked in `space` (for `ttlMs`), on any instance. */
-export async function markOnce(space: string, id: string, ttlMs: number, now = Date.now()): Promise<boolean> {
+/** True the first time `id` is marked in `space` (for `ttlMs`), on any instance.
+ *  With REDIS_URL set, every mark is strict (3.13.2): it counts only when Redis
+ *  confirmed it. `opts.strict` is accepted for callers that ask for that
+ *  explicitly; it changes nothing. */
+export async function markOnce(
+  space: string, id: string, ttlMs: number, now = Date.now(),
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  _opts: { strict?: boolean } = {},
+): Promise<boolean> {
   const m = mem();
   const key = `${space}:${id}`;
   for (const [k, exp] of m) if (exp <= now) m.delete(k);

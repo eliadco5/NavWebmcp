@@ -286,13 +286,14 @@ function elicitationAnswer(mcpReq: ToolCallContext["mcpReq"]): CallMeta["elicita
     if (answer.kind !== "elicit") return undefined;
     approved = answer.action === "accept" && answer.content?.approve === true;
   }
-  let siteAccepted = true;
+  // Per token: declining to open one page must not deny the others in a batch.
+  const siteDeclined: string[] = [];
   for (let i = 0; i < site.length; i++) {
     const answer = inputResponse(mcpReq?.inputResponses, SITE_ELICIT_PREFIX + i);
     if (answer.kind !== "elicit") return undefined;
-    if (answer.action !== "accept") siteAccepted = false;
+    if (answer.action !== "accept") siteDeclined.push(site[i]);
   }
-  return { approved, tokens: form, siteTokens: site, siteAccepted };
+  return { approved, tokens: form, siteTokens: site, siteDeclined };
 }
 
 /** How long a retried call waits for the user to decide on the site
@@ -357,7 +358,8 @@ function pendingConfirmations(op: AnyOp, input: Record<string, unknown>, result:
     if (r && !r.success && r.error?.confirmation) asks.push(r.error.confirmation);
     else if (r?.success) {
       const called = typeof calls[i]?.name === "string" ? getOpByName().get(calls[i].name as string) : undefined;
-      if (!called || called.permission === "write") return undefined;
+      // A dispatching op (invoke, a composite) is "read" itself but may have written inside.
+      if (!called || called.permission === "write" || called.dispatchesOps) return undefined;
     }
   }
   return asks.length > 0 ? asks : undefined;
@@ -426,7 +428,10 @@ async function confirmationElicitation(
 /** The key of the input form in inputRequests / inputResponses. */
 export const INPUT_ELICIT_KEY = "navwebmcp_input";
 
-type FormType = "string" | "number" | "integer" | "boolean" | "array";
+type ScalarType = "string" | "number" | "integer" | "boolean";
+/** "array" is a list of strings; "array:number" etc. a list whose elements are
+ *  restored to that type from the strings a multi-select returns. */
+type FormType = ScalarType | `array:${Exclude<ScalarType, "string">}` | "array";
 const FORM_TYPES: ReadonlySet<string> = new Set(["string", "number", "integer", "boolean"]);
 
 /** Where an operation's own arguments are in a tool call: invoke({ name, args })
@@ -457,7 +462,12 @@ export function inputForm(request: InputRequest): { schema: { type: "object"; pr
     const dflt = a.default !== undefined ? { default: a.default } : {};
     // 3.6.0: a list with choices is a multi-select.
     if (type === "array" && a.options?.length) {
-      types[a.field] = "array";
+      // The form's choices are strings: the element type is restored on the way back,
+      // and a list of anything else can't come out of a form at all (the agent asks).
+      const itemType = (a.schema as { items?: { type?: unknown } }).items?.type;
+      if (itemType === undefined || itemType === "string") types[a.field] = "array";
+      else if (itemType === "number" || itemType === "integer" || itemType === "boolean") types[a.field] = `array:${itemType}`;
+      else return undefined;
       const s = a.schema as { minItems?: number; maxItems?: number };
       properties[a.field] = {
         type: "array", title: a.prompt, ...(description && { description }),
@@ -516,7 +526,9 @@ function inputElicitation(p: NonNullable<ReturnType<typeof pendingInput>>) {
   });
 }
 
-function coerce(value: unknown, type: FormType | undefined): unknown {
+/** A form answer back to the type the operation asked for (exported for tests). */
+export function coerce(value: unknown, type: FormType | undefined): unknown {
+  if (Array.isArray(value) && type?.startsWith("array:")) return value.map((v) => coerce(v, type.slice(6) as ScalarType));
   if (typeof value !== "string") return value;
   if (type === "integer" || type === "number") { const n = Number(value); return Number.isFinite(n) ? n : value; }
   if (type === "boolean") return value === "true" ? true : value === "false" ? false : value;
@@ -777,8 +789,10 @@ export function registerMcpTools(server: McpServer, options: McpToolsOptions = {
       // A service is never sent an elicitation, so it has no answers to give.
       const elicitation = service ? undefined : elicitationAnswer(sdkCtx?.mcpReq);
       // 3.6.0: the user agreed to open the approval page; give them a moment to decide there.
+      // Per token: a page the user declined to open isn't waited for (PR 6 review).
       // 3.13.2: waits on a person run outside the host's lock (ports/waits.ts).
-      if (elicitation?.siteTokens?.length && elicitation.siteAccepted) await waitOutsideLock(() => waitForSite(elicitation.siteTokens!));
+      const opened = elicitation?.siteTokens?.filter((t) => !elicitation.siteDeclined?.includes(t));
+      if (opened?.length) await waitOutsideLock(() => waitForSite(opened));
       const meta: CallMeta = {
         ...mcpRequestMeta(sdkCtx?.http?.req?.headers),
         creditRequest: creditRequestOf(reqMeta),

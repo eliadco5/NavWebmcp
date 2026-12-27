@@ -1,6 +1,6 @@
 import { StoreUnavailable, unavailableResponse } from "@/lib/management/records";
 import { readJsonOrEmpty } from "@/lib/http-limits";
-import { reserveClientSlot } from "@/lib/management/client-quota";
+import { clientQuotaRefusal, recordClientWithinQuota } from "@/lib/management/client-quota";
 import { cookieWriteRefusal } from "@/lib/http-origin";
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
@@ -54,17 +54,8 @@ export async function POST(req: NextRequest) {
   const { user, sid } = await authenticateSession(await cookies(), requestInfo(req.headers));
   if (!user) return unauthenticated();
   // 3.11.4: a bounded number of agents per person, created at a bounded rate.
-  // 3.13.2: a slot reserved atomically, given back once the client is recorded.
-  const slot = await reserveClientSlot(user.id);
-  if (slot.refusal !== undefined) return Response.json({ success: false, error: { code: "RATE_LIMITED", message: slot.refusal, retryable: true } }, { status: 429, headers: { "Retry-After": "60" } });
-  try {
-    return await createClient(req, user, sid);
-  } finally {
-    await slot.release();
-  }
-}
-
-async function createClient(req: NextRequest, user: NonNullable<Awaited<ReturnType<typeof authenticateSession>>["user"]>, sid: string | undefined): Promise<Response> {
+  const quota = await clientQuotaRefusal(user.id);
+  if (quota) return Response.json({ success: false, error: { code: "RATE_LIMITED", message: quota, retryable: true } }, { status: 429, headers: { "Retry-After": "60" } });
   const parsed = CreateBody.safeParse((await readJsonOrEmpty(req)) as unknown);
   if (!parsed.success) {
     const details = parsed.error.issues.map((i) => ({ path: i.path.map(String).join("."), message: i.message }));
@@ -79,7 +70,8 @@ async function createClient(req: NextRequest, user: NonNullable<Awaited<ReturnTy
   const clientId = newClientId();
   const agentToken = issueToken(user, { clientId, sid, scope, expiresInS: expiresIn });
   const expiresAt = new Date(claimsForToken(agentToken)!.exp).toISOString();
-  await recordClient({
+  // The live-client cap again, inside the person's lock, around the creation.
+  const raced = await recordClientWithinQuota(user.id, () => recordClient({
     clientId,
     userId: user.id,
     role: user.role,
@@ -89,7 +81,8 @@ async function createClient(req: NextRequest, user: NonNullable<Awaited<ReturnTy
     createdAt: new Date().toISOString(),
     ...(scope && { scope }),
     expiresAt,
-  });
+  }));
+  if (raced) return Response.json({ success: false, error: { code: "RATE_LIMITED", message: raced, retryable: true } }, { status: 429, headers: { "Retry-After": "60" } });
   await auditAuth({
     action: "auth.agent_client_created",
     outcome: "success",

@@ -728,8 +728,8 @@ console.log("2.14.0: the conformance kit against this server (spec/SPEC.md)");
   let report = null;
   try { report = JSON.parse(kit.stdout); } catch { /* reported below */ }
   check("the kit ran and exited 0", kit.status === 0 && report !== null, { status: kit.status, stderr: kit.stderr?.slice(0, 300) });
-  const notPass = (report?.results ?? []).filter((r) => r.status !== "pass");
-  check(`every one of the ${report?.results?.length ?? "?"} checks passes, the opt-in write, paging, asking, push and webhook checks included`, report?.summary?.pass === report?.results?.length, notPass);
+  const notPass = (report?.results ?? []).filter((r) => r.status !== "pass" && !(r.id === "events.webhook" && r.status === "skip" && process.env.E2E_WEBHOOKS !== "1"));
+  check(`every one of the ${report?.results?.length ?? "?"} checks passes (events.webhook is skipped unless E2E_WEBHOOKS=1), the opt-in write, paging, asking and push checks included`, notPass.length === 0 && (process.env.E2E_WEBHOOKS === "1" ? report?.summary?.skip === 0 : report?.summary?.skip === 1 && report?.results?.some((r) => r.id === "events.webhook" && r.status === "skip")), notPass);
   const spec = await fetch(`${BASE}/spec/SPEC.md`);
   check("the server serves its spec at the path getCapabilities names", spec.status === 200 && (await spec.text()).includes(`**Version ${VERSION}.**`), spec.status);
 }

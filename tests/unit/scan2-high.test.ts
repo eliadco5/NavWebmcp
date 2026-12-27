@@ -224,6 +224,16 @@ describe('C1 parallel attachment uploads do not overwrite each other\'s metadata
   it('screenshot, before and after uploaded at once (Redis-backed store): all three listed', async () => {
     process.env.REDIS_URL = 'redis://fake:6379'
     fake.r.mode = 'up'
+    // JS stand-ins for lib/bugreports.ts's insert and attachment scripts
+    // (the scripts themselves run in tests/integration/redis-live.test.ts).
+    fake.r.scripts.push({ match: "redis.call('LRANGE', KEYS[1], 0, -1)", run: (keys, args, r) => {
+      r.strings.set(keys[2], args[2]); (r.lists.get(keys[0]) ?? r.lists.set(keys[0], []).get(keys[0])!).unshift(args[0]); return [1]
+    } })
+    fake.r.scripts.push({ match: "cjson.decode(s)['finalized']", run: (keys, args, r) => {
+      const s = r.strings.get(keys[0]); if (!s || JSON.parse(s).finalized) return 0
+      if (!r.hashes.has(keys[1])) r.hashes.set(keys[1], new Map())
+      r.hashes.get(keys[1])!.set(args[0], args[1]); return 1
+    } })
     const { submitBugReport, addAttachment } = await import('@/lib/bugreport/server')
     const { findBugReport } = await import('@/lib/bugreports')
     const r = await submitBugReport({ id: 'u_alice', role: 'customer', displayName: 'Alice' } as Any, JSON.stringify({ ...BUG_REPORT_FIXTURE, screenshot: undefined }))

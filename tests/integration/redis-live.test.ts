@@ -467,4 +467,45 @@ describe.skipIf(!URL)('against a real Redis', () => {
     expect(keys).toHaveLength(1)
     expect(await r.pTTL(keys[0])).toBeGreaterThan(0)
   })
+  // ── The Copilot review of PR 7: the bug-report store's scripts ──
+
+  it('R12/R13: expired ids hold no place, and reports from before 3.13.2 get their owner back', async () => {
+    globalThis.__bugReports = []
+    const { addBugReport, listStoredBugReports, deleteBugReport, MAX_BUG_REPORTS } = await import('@/lib/bugreports')
+    await import('@/lib/bugreport/server')
+    for (const old of await listStoredBugReports()) await deleteBugReport(old.id)
+    const { getRedis } = await import('@/lib/shared-state/redis')
+    const { keyFor } = await import('@/lib/shared-state')
+    const r = (await getRedis())!
+    const report = (id: string, userId: string) => ({ id, createdAt: new Date().toISOString(), category: 'other', description: 'x', reporter: { userId, role: 'customer', displayName: userId }, status: 'open', calls: [], sinks: [], attachments: [], finalized: false })
+    // R12: a full index of reports whose keys expired.
+    for (let i = 0; i < MAX_BUG_REPORTS; i++) await r.lPush(keyFor('bugreports:index'), `bug_gone${i}_${NS}`)
+    await expect(addBugReport(report(`bug_new_${NS}`, 'u_newcomer') as never)).resolves.toBeDefined()
+    for (const old of await listStoredBugReports()) await deleteBugReport(old.id)
+    await r.del(keyFor('bugreports:index'))
+    // R13: a full store written by 3.13.1 (no owners hash); u_old may still replace its own oldest.
+    for (let i = 0; i < MAX_BUG_REPORTS; i++) {
+      const id = `bug_v1_${i}_${NS}`
+      await r.set(keyFor(`bugreport:${id}`), JSON.stringify(report(id, i === 0 ? 'u_old' : `u_other${i}`)), { EX: 600 })
+      await r.lPush(keyFor('bugreports:index'), id)
+    }
+    await r.del(keyFor('bugreports:owners'))
+    const displaced = await addBugReport(report(`bug_v2_${NS}`, 'u_old') as never)
+    expect(displaced.map((x) => x.id)).toEqual([`bug_v1_0_${NS}`])
+    for (const old of await listStoredBugReports()) await deleteBugReport(old.id)
+  })
+
+  it('R17: an attachment entry is refused once the report is finalized', async () => {
+    const { addBugAttachment, updateBugReport, findBugReport, listStoredBugReports, deleteBugReport } = await import('@/lib/bugreports')
+    const { submitBugReport } = await import('@/lib/bugreport/server')
+    const { BUG_REPORT_FIXTURE } = await import('@/tests/fixtures/bugReport')
+    for (const old of await listStoredBugReports()) await deleteBugReport(old.id)
+    const s = await submitBugReport({ id: 'u_alice', role: 'customer', displayName: 'Alice' } as never, JSON.stringify({ ...BUG_REPORT_FIXTURE, screenshot: undefined }))
+    if (!s.ok) throw new Error(s.message)
+    const rep = (await findBugReport(s.report.id))!
+    await updateBugReport({ ...rep, finalized: true })
+    expect(await addBugAttachment(s.report.id, { kind: 'after', mime: 'image/png', bytes: 3 })).toBe(false)
+    expect((await findBugReport(s.report.id))?.attachments.some((a) => a.kind === 'after')).toBe(false)
+    expect(await addBugAttachment(`bug_absent_${NS}`, { kind: 'after', mime: 'image/png', bytes: 3 })).toBe(false)
+  })
 })

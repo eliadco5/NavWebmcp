@@ -22,3 +22,11 @@ export function installBookingGuard(guard: <T>(userId: string, fn: () => Promise
 export function withBookingGuard<T>(userId: string, fn: () => Promise<T>): Promise<T> {
   return globalThis.__bookingGuard ? globalThis.__bookingGuard(userId, fn) : fn();
 }
+
+/** The booking couldn't be confirmed saved to the shared store; nothing was booked. */
+export class BookingNotSaved extends Error {
+  constructor() {
+    super("The booking couldn't be saved to the shared store, so it wasn't made.");
+    this.name = "BookingNotSaved";
+  }
+}

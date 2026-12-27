@@ -4,7 +4,7 @@
 // see this page or the answer: only the record the agent's retry reads.
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { authenticateSession } from "@/lib/management/auth";
+import { readSession } from "@/lib/management/auth";
 import { serverApprovalsPort } from "@/lib/approvals/store";
 import { getOpByName, mayDecide } from "@navwebmcp/server";
 import "@/lib/operations/server";
@@ -23,7 +23,8 @@ function Note({ title, children }: { title: string; children: React.ReactNode })
 
 export default async function ApprovePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { user } = await authenticateSession(await cookies());
+  // Read-only: a Server Component may not set or delete cookies (lib/management/auth.ts).
+  const user = (await readSession(await cookies()))?.user;
   if (!user) redirect(`/login?returnTo=${encodeURIComponent(`/approve/${id}`)}`);
   const rec = await serverApprovalsPort.get(id);
 

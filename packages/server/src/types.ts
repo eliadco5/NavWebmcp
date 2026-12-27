@@ -107,9 +107,9 @@ export interface CallMeta {
     approved: boolean;
     tokens: readonly string[];
     /** 3.6.0: tokens the user was sent to approve on this server's page (URL
-     *  elicitation); `siteAccepted` is false when they declined to open it. */
+     *  elicitation); `siteDeclined` lists those whose page they declined to open. */
     siteTokens?: readonly string[];
-    siteAccepted?: boolean;
+    siteDeclined?: readonly string[];
   };
   /** "wrap" when the MCP connection asked for people's free text as
    *  { untrusted } (2.9.0); describe_tool then shows that shape. */

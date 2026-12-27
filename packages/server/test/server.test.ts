@@ -75,6 +75,16 @@ describe("roles", () => {
   it("refuses registering a name twice", () => {
     expect(() => registerOperations(listNotes)).toThrow(/already registered/);
   });
+
+  it("registers nothing when a batch fails halfway", () => {
+    const before = registry.length;
+    const fresh = defineOperation({ name: "freshNote", title: "Fresh", description: "x", permission: "read", roles: ["viewer"], module: "notes", inputSchema: {}, outputSchema: {}, async handler() { return ok({}); } });
+    expect(() => registerOperations(fresh, listNotes)).toThrow(/already registered/);
+    expect(registry.length).toBe(before);
+    expect(() => registerOperations(fresh)).not.toThrow();
+    registry.pop();
+    invalidateOpCache();
+  });
 });
 
 describe("execute()", () => {
