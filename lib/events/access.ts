@@ -23,6 +23,10 @@ export interface Revocation {
 /** The viewer with the user's role as it is now, where the user still exists
  *  (sync: built-in users only; see viewerNow for everyone). */
 export function currentViewer(v: Viewer): Viewer {
+  // PR 8 review: an ID-JAG client capped at its groups keeps the role its token
+  // was capped to; the linked account's own role would exceed the cap (viewerNow,
+  // at every re-check, applies the cap itself).
+  if (v.clientId?.startsWith(ACCESS_CAP_PREFIX)) return v;
   const role = getUserById(v.userId)?.role ?? v.role;
   return role === v.role ? v : { ...v, role };
 }

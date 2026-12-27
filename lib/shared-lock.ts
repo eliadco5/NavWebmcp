@@ -24,6 +24,9 @@ export interface LockOptions {
   ttlMs?: number;
   /** How long to wait for it before throwing LockTimeout. Default 8 s. */
   waitMs?: number;
+  /** PR 8 review: a confirmed shared lease or nothing. Without Redis, or when
+   *  SET NX fails, throw LockTimeout instead of ordering this instance only. */
+  strict?: boolean;
 }
 
 export async function withSharedLock<T>(key: string, fn: () => Promise<T>, opts: LockOptions = {}): Promise<T> {
@@ -38,7 +41,10 @@ export async function withSharedLock<T>(key: string, fn: () => Promise<T>, opts:
 
 async function leased<T>(key: string, fn: () => Promise<T>, opts: LockOptions): Promise<T> {
   const r = await getRedis().catch(() => null);
-  if (!r) return fn();
+  if (!r) {
+    if (opts.strict) throw new LockTimeout(key);
+    return fn();
+  }
   const redisKey = `webmcp:lock:${process.env.VERCEL_ENV ?? "dev"}:${key}`;
   const owner = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const deadline = Date.now() + (opts.waitMs ?? 8_000);
@@ -51,7 +57,7 @@ async function leased<T>(key: string, fn: () => Promise<T>, opts: LockOptions): 
       await new Promise((res) => setTimeout(res, delay));
     }
   } catch (err) {
-    if (err instanceof LockTimeout) throw err;
+    if (err instanceof LockTimeout || opts.strict) throw err instanceof LockTimeout ? err : new LockTimeout(key);
     console.warn("[lock] Redis failed, ordering on this instance only:", (err as Error)?.message ?? err);
   }
   try {

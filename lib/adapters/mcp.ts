@@ -5,7 +5,7 @@ import { registerMcpTools as registerPackageTools } from "@navwebmcp/server/mcp"
 // Fills the registry (lib/operations/index.ts runs registerOperations).
 import "@/lib/operations/server";
 import { flushCurrentSharedState, withSharedState } from "@/lib/shared-state";
-import { isStateLockHeld } from "@/lib/shared-state/mutex";
+import { isStateLockHeld, trackRun } from "@/lib/shared-state/mutex";
 import { noteAgentSoftware } from "@/lib/management/sessions";
 // Installs the UI relay the ui_* ops reach through the ui-relay port.
 import "@/lib/ui-relay/store";
@@ -41,7 +41,9 @@ export function registerMcpTools(server: McpServer): void {
     // instance can replace the stores between its reads, its writes and their
     // save. A ui_* call waits on a browser tab and touches no shared store, so
     // it runs without the lock (a wait under it would stall the instance).
-    runCall: (name, run) => (name.startsWith("ui_") || isStateLockHeld() ? run() : withSharedState(run)()),
+    // PR 8 self-review: a call run under the route's held lock is counted, so a
+    // wait in one of a batch's calls keeps the lock while the others run.
+    runCall: (name, run) => (name.startsWith("ui_") ? run() : isStateLockHeld() ? trackRun(run) : withSharedState(run)()),
     onClient: noteAgentSoftware,
   });
 }

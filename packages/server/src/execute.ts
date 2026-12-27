@@ -878,7 +878,7 @@ async function confirmationGate(
     `Couldn't confirm this token hasn't been used (the shared store didn't answer); nothing was done (${op.name}).`,
     { retryable: true, hint: "Retry the same call, with the same confirmationToken, in a few seconds." }) });
   const ranElsewhere = async (rec: ApprovalRecord): Promise<Gate> => {
-    const outcome = rec.outcome ?? (await waitForOutcome(async () => (await approvalsPort().get(rec.id))?.outcome));
+    const outcome = rec.outcome ?? (await waitForOutcome(async () => (await approvalsPort().get(rec.id))?.outcome, { nested: (meta.depth ?? 0) > 0 }));
     if (outcome?.result) {
       // Nothing ran again: audited and charged as a replay.
       meta.idempotencyReplayed = true;

@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "async_hooks";
 import { getRedis } from "./redis";
-import { isStateLockHeld, releaseStateLockDuring, withStateLock } from "./mutex";
+import { isStateLockHeld, releaseStateLockDuring, siblingRuns, withStateLock } from "./mutex";
 import { installDegradedProbe, installWaitOutsideLock } from "@navwebmcp/server";
 import { BookingNotSaved, installBookingGuard } from "@/lib/operations/booking-guard";
 import { withSharedLock } from "@/lib/shared-lock";
@@ -289,6 +289,9 @@ export function withSharedState<A extends unknown[], R>(
  */
 export async function outsideStateLock<T>(wait: () => Promise<T>): Promise<T> {
   if (!isStateLockHeld()) return wait();
+  // PR 8 self-review: other runs share this lock (tool calls of one JSON-RPC
+  // batch): giving it up would let another request reload over their writes.
+  if (siblingRuns()) return wait();
   const baseline = baselineContext.getStore();
   // PR 7 review: give the lock up (and reload after) only once this request's
   // changes are confirmed saved. Unsaved, the wait keeps the lock: slower for
@@ -319,7 +322,13 @@ async function reloadSection(key: string): Promise<boolean> {
   const redis = await getRedis().catch(() => null);
   const d = ALL_DESCRIPTORS.find((x) => x.key === key);
   if (!baseline || !redis || !d) return false;
-  const [raw, ver] = (await redis.multi().get(keyFor(key)).get(versionKey(key)).exec()) as unknown as [string | null, string | null];
+  let raw: string | null, ver: string | null;
+  try {
+    [raw, ver] = (await redis.multi().get(keyFor(key)).get(versionKey(key)).exec()) as unknown as [string | null, string | null];
+  } catch (err) {
+    console.warn(`[shared-state] reload of "${key}" failed:`, (err as Error)?.message ?? err);
+    return false;
+  }
   if (raw !== null && raw !== undefined) d.restore(JSON.parse(raw));
   baseline.snapshots.set(key, JSON.stringify(d.snapshot()));
   baseline.versions.set(key, Number(ver ?? 0) || 0);
@@ -335,9 +344,17 @@ async function reloadSection(key: string): Promise<boolean> {
 // the first isn't, nothing runs; if the last isn't, the booking is undone here
 // and refused, never reported as made. Without Redis, just `fn`.
 installBookingGuard(async (userId, fn) => {
-  const redis = await getRedis().catch(() => null);
   const baseline = baselineContext.getStore();
-  if (!redis || !baseline) return fn();
+  // Outside any request's shared state (a script, a test): nothing to guard.
+  if (baseline === undefined) return fn();
+  const redis = await getRedis().catch(() => null);
+  if (!redis || !baseline) {
+    // PR 8 review: only a deployment without REDIS_URL books on this instance
+    // alone. With it, Redis lost (or the state never loaded) means no
+    // confirmed booking.
+    if (process.env.REDIS_URL) throw new BookingNotSaved();
+    return fn();
+  }
   const d = ALL_DESCRIPTORS.find((x) => x.key === "booking")!;
   // Whether this request's bookings are all in Redis: a save sets the baseline
   // to what it saved. Only this section matters here (the reload replaces it
@@ -346,7 +363,8 @@ installBookingGuard(async (userId, fn) => {
   return withSharedLock(`booking:${userId}`, async () => {
     await flushCurrentSharedState();
     if (!bookingSaved()) throw new BookingNotSaved();
-    await reloadSection("booking");
+    // PR 8 review: the count is checked only on bookings confirmed reloaded.
+    if (!(await reloadSection("booking"))) throw new BookingNotSaved();
     const before = baseline.snapshots.get("booking");
     const out = await fn();
     await flushCurrentSharedState();
@@ -361,7 +379,7 @@ installBookingGuard(async (userId, fn) => {
     // Taken while this request holds the instance's state lock, so it never waits
     // for another instance's holder: a second booking for the same person is
     // refused at once (retryable) rather than stalling every request here.
-  }, { ttlMs: 10_000, waitMs: 0 });
+  }, { ttlMs: 10_000, waitMs: 0, strict: true });
 });
 
 /** Flush the current request's shared state immediately, using the baseline

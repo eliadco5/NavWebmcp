@@ -64,7 +64,7 @@ export const createReservation = defineOperation({
       return await withBookingGuard(ctx.userId, book);
     } catch (err) {
       if (err instanceof BookingNotSaved) return fail("HANDLER_ERROR", err.message, { retryable: true, hint: "Nothing was booked; try again in a moment." });
-      if (err instanceof Error && err.name === "LockTimeout") return fail("HANDLER_ERROR", "Another booking for this person is in progress; try again in a moment.", { retryable: true });
+      if (err instanceof Error && err.name === "LockTimeout") return fail("HANDLER_ERROR", "The booking couldn't be locked: another booking for this person is in progress, or the shared store didn't answer. Nothing was booked.", { retryable: true, hint: "Try again in a moment." });
       throw err;
     }
   },

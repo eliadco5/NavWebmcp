@@ -116,10 +116,15 @@ export function deferredWaitMs(): number {
   return Number.isFinite(n) && n >= 0 ? n : 10_000;
 }
 
-/** Wait, bounded, for an outcome another request is producing. */
-export function waitForOutcome(read: () => Promise<ActionOutcome | undefined>): Promise<ActionOutcome | undefined> {
-  // 3.13.2: the run being waited for may need the host's lock: never hold it meanwhile.
-  return waitOutsideLock(() => pollOutcome(read));
+/** Wait, bounded, for an outcome another request is producing.
+ *  `nested`: the wait is inside a batch (invoke), where sibling calls of the
+ *  same request may be running. */
+export function waitForOutcome(read: () => Promise<ActionOutcome | undefined>, opts: { nested?: boolean } = {}): Promise<ActionOutcome | undefined> {
+  // 3.13.2: the run being waited for may need the host's lock: never hold it
+  // meanwhile. PR 8 review: but only a lone, top-level call gives it up. Inside
+  // a batch, sibling calls share the request's lock and may be writing; giving
+  // it up would let another request reload over their writes.
+  return opts.nested ? pollOutcome(read) : waitOutsideLock(() => pollOutcome(read));
 }
 
 async function pollOutcome(read: () => Promise<ActionOutcome | undefined>): Promise<ActionOutcome | undefined> {

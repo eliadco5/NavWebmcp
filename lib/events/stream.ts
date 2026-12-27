@@ -29,6 +29,7 @@ import {
 import type { EventType } from "./types";
 import { currentViewer, frozenNow, recheck, terminationError } from "./access";
 import { onNextAppend } from "./wake";
+import { StoreUnavailable } from "@/lib/management/records";
 
 export const SUBSCRIPTION_ID_KEY = "io.modelcontextprotocol/subscriptionId";
 
@@ -263,7 +264,16 @@ export async function runStream(
 
       if (now - lastAuth >= reauthMs()) {
         lastAuth = now;
-        const checked = await recheck(type.name, args, viewer, opts.sid, now);
+        let checked;
+        try {
+          checked = await recheck(type.name, args, viewer, opts.sid, now);
+        } catch (err) {
+          // PR 8 self-review: access can't be worked out right now (the shared
+          // store didn't answer): end the stream as at its deadline; the client
+          // resumes from its cursor. Never keep streaming unchecked.
+          if (err instanceof StoreUnavailable) return { ended: "deadline", sent };
+          throw err;
+        }
         if ("why" in checked) {
           await send("notifications/events/terminated", { error: terminationError(checked.why) }).catch(() => undefined);
           return { ended: "terminated", sent };

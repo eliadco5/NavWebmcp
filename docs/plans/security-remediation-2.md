@@ -166,3 +166,32 @@ for no lock under the instance's lock. The approve page survives a Redis outage,
 only one instance holds stays findable. The Cron stays daily (Vercel Hobby), and the mirror's
 notes file is gone. Noted, not changed: the re-check before every webhook POST is the cost of L35's
 fix criteria, and the bug-report insert script needs a single, non-cluster Redis.
+
+## The PR 8 review (3.13.4)
+
+The 3.13.3 sync (priority-hospitality/NavWebmcp PR 8) got 11 Copilot comments. All are on the
+3.13.2/3.13.3 code; the mirror's `main` was already contained in downstream, so none came from
+the sync. Q1–Q10 are fixed in 3.13.4, each test seen failing first. Q11 is answered: the
+bug-report server's `withLock` hook existed only on the mirror's unreleased `main`, and never
+shipped in a release from this repository.
+
+| Row | Comment | Status | Test |
+|---|---|---|---|
+| Q1 | A stream's first reader uses the linked account's role for a capped ID-JAG client | Fixed in 3.13.4 | pr8-review: "Q1 a capped ID-JAG client is never given its linked account's role, even before the first re-check" |
+| Q2 | A pass that finds the old client revoked deletes a subscription refreshed meanwhile | Fixed in 3.13.4 | pr8-webhooks: "Q2 a refresh during a pass survives the old client failing its re-check" |
+| Q3 | A subscription created again with the same id restarts at revision 1, so a stale pass matches it | Fixed in 3.13.4 | pr8-webhooks: "Q3 a pass from an earlier subscription can't write over a new one with the same id" |
+| Q4 | An unreadable access cap is treated as revoked and ends a valid subscription | Fixed in 3.13.4 | pr8-review: "Q4 a cap that can't be read right now is unavailable, not a revocation" |
+| Q5 | Redis lost after the request loaded its state: the booking runs unguarded | Fixed in 3.13.4 | pr8-review: "Q5 Redis lost after the request loaded its state: the booking is refused" |
+| Q6 | The booking lock falls back to this instance's order when SET NX fails | Fixed in 3.13.4 | pr8-review: "Q6 the booking lock must be a confirmed shared lease" |
+| Q7 | A failed reload of the bookings is ignored | Fixed in 3.13.4 | pr8-review: "Q7 the booking runs only on a confirmed reload of the shared bookings" |
+| Q8 | A wait inside a parallel batch gives up the lock while its siblings write | Fixed in 3.13.4 | pr8-review: "Q8 a wait inside a batch (siblings may be running) keeps the state lock" |
+| Q9 | The record of local-only reports grows without bound and keeps removed ids | Fixed in 3.13.4 | pr8-review: "Q9/Q10 reports kept only on this instance" |
+| Q10 | A report accepted while Redis was fully down is hidden once it is back | Fixed in 3.13.4 | pr8-review: "Q9/Q10 reports kept only on this instance" |
+| Q11 | Removing the optional `withLock` hook breaks shared-store integrations | Answered | never in a release here; `addAttachment` (3.13.2) is the store hook |
+
+Before Copilot saw it, the change got its own code review, which found 4 issues, all fixed. The
+tool calls of one JSON-RPC batch share a lock token, so a wait gives the lock up only when it is
+the request's only run. An unreadable cap in a deferred run is a retryable refusal. A stream
+whose re-check can't be done right now ends as at its deadline. `terminate()` deletes first,
+and tells the receiver only once that held.
+

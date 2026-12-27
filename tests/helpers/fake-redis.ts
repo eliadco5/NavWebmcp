@@ -23,6 +23,8 @@ export interface FakeRedis {
   ttl: Map<string, number>;
   scripts: { match: string; run: (keys: string[], args: string[], r: FakeRedis) => unknown }[];
   calls: string[];
+  /** Called on each getRedis(); return "down" to answer null that once. */
+  onGetRedis?: () => "down" | undefined;
   client: Any;
   reset(): void;
 }
@@ -109,7 +111,7 @@ export function newFakeRedis(): FakeRedis {
   r.reset = () => {
     r.mode = "down";
     r.strings.clear(); r.hashes.clear(); r.lists.clear(); r.sets.clear(); r.ttl.clear();
-    r.scripts = []; r.calls = [];
+    r.scripts = []; r.calls = []; r.onGetRedis = undefined;
   };
   return r;
 }
@@ -117,7 +119,7 @@ export function newFakeRedis(): FakeRedis {
 /** The '@/lib/shared-state/redis' module, backed by `fake`. */
 export function fakeRedisModule(fake: FakeRedis) {
   return {
-    getRedis: async () => (fake.mode === "down" ? null : fake.client),
+    getRedis: async () => (fake.onGetRedis?.() === "down" || fake.mode === "down" ? null : fake.client),
     isRedisDown: () => fake.mode === "down",
     resetRedisClientForTests: () => undefined,
   };

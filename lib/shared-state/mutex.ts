@@ -42,6 +42,21 @@ function lockMaxMs(): number {
   return Number.isFinite(n) && n > 0 ? n : 30_000;
 }
 
+/** PR 8 self-review: how many runs share the lock token right now (an MCP
+ *  request's JSON-RPC batch runs its tool calls side by side under one). A wait
+ *  gives the lock up only when it is the only run: siblings may be writing. */
+const runsOf = new WeakMap<object, number>();
+export function trackRun<T>(fn: () => Promise<T>): Promise<T> {
+  const token = holding.getStore();
+  if (!token) return fn();
+  runsOf.set(token, (runsOf.get(token) ?? 0) + 1);
+  return fn().finally(() => runsOf.set(token, (runsOf.get(token) ?? 1) - 1));
+}
+export function siblingRuns(): boolean {
+  const token = holding.getStore();
+  return token !== undefined && (runsOf.get(token) ?? 0) > 1;
+}
+
 /** 3.13.2: how a run gives its place back early (see releaseStateLockDuring). */
 const releaseOf = new WeakMap<object, () => void>();
 
