@@ -48,8 +48,9 @@ async function writeSummary(source: string): Promise<void> {
 }
 
 /** 3.13.2 (Copilot review): every other source's count older than a window,
- *  in ONE event (a few sources by name, the rest as totals), so draining never
- *  costs more than one write however many sources are waiting. */
+ *  in one event (a few sources by name, the rest as totals), so draining costs
+ *  a fixed number of writes however many sources are waiting. Scan 2026-12-27:
+ *  two at most, services' counts apart (a service event, hidden from agents). */
 async function writeCombinedSummary(cutoff: number): Promise<void> {
   const due = [...suppressed()].filter(([, v]) => Date.parse(v.since) < cutoff);
   if (!due.length) return;

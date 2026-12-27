@@ -4,7 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { registerMcpTools as registerPackageTools } from "@navwebmcp/server/mcp";
 // Fills the registry (lib/operations/index.ts runs registerOperations).
 import "@/lib/operations/server";
-import { flushCurrentSharedState, withSharedState } from "@/lib/shared-state";
+import { flushCurrentSharedState, outsideStateLock, withSharedState } from "@/lib/shared-state";
 import { isStateLockHeld, trackRun } from "@/lib/shared-state/mutex";
 import { noteAgentSoftware } from "@/lib/management/sessions";
 // Installs the UI relay the ui_* ops reach through the ui-relay port.
@@ -45,7 +45,11 @@ export function registerMcpTools(server: McpServer): void {
     // one at a time under the route's lock, so a wait in one of them gives the
     // lock up with no sibling writing; a call whose turn comes after the route
     // answered takes a lock run of its own.
-    runCall: (name, run) => (name.startsWith("ui_") ? run() : isStateLockHeld() ? trackRun(run, () => withSharedState(run)()) : withSharedState(run)()),
+    // Each call after the first gives the slot up and takes a fresh one first
+    // (outsideStateLock with nothing to wait for: save, release, retake, reload).
+    runCall: (name, run) => (name.startsWith("ui_") ? run()
+      : isStateLockHeld() ? trackRun(run, () => withSharedState(run)(), () => outsideStateLock(async () => undefined))
+      : withSharedState(run)()),
     onClient: noteAgentSoftware,
   });
 }

@@ -6,7 +6,7 @@ so the sync could merge. All 22 were checked against `master` at 3.13.4 (`c0c699
 still present there. Five of the PR 9 comments are the same defect as a finding, or are fixed by
 its fix.
 
-The fixes come in six groups (the plan: `.claude/fix-plan-2026-12-27.md`). 3.13.5 holds S1–S4,
+The fixes come in six groups, named in the tables' Group column. 3.13.5 holds S1–S4,
 the state lock, webhook delivery, revocation reads and the audit trail. S5 (shared-state size and
 pruning) and S6 (approvals list, UI relay, payBill, preview summaries, two PR 9 comments) follow in
 the next pull request. Each item is tested first: the test was run red on the 3.13.4 code, then

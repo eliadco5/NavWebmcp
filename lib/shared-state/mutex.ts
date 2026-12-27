@@ -60,11 +60,19 @@ const ended = new WeakSet<object>();
  *  that waited gives it back when it ends (see retake). */
 const reheld = new WeakMap<object, () => void>();
 
-export function trackRun<T>(fn: () => Promise<T>, unlocked?: () => Promise<T>): Promise<T> {
+export function trackRun<T>(fn: () => Promise<T>, unlocked?: () => Promise<T>, refresh?: () => Promise<void>): Promise<T> {
   const token = holding.getStore();
   if (!token) return fn();
-  const start = (): Promise<T> => {
+  // Self-review: a call after the first starts on a fresh slot (`refresh`:
+  // give the lock up and take it again, reloading), so a batch of slow calls
+  // never holds one slot past the watchdog (STATE_LOCK_MAX_MS).
+  const later = queueOf.has(token);
+  const start = async (): Promise<T> => {
     if (current !== token && unlocked) return unlocked();
+    if (later && refresh) {
+      await refresh();
+      if (current !== token && unlocked) return unlocked();
+    }
     trackedOf.set(token, true);
     return fn().finally(() => {
       trackedOf.set(token, false);

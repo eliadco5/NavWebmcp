@@ -693,6 +693,10 @@ export async function executeDetailed(
     }
     return finish("handler", keyed
       ? fail("HANDLER_ERROR", String(err), { hint: "Unexpected server failure; nothing was stored under your idempotencyKey. Retry once with the same key and arguments." })
+      // Scan 2026-12-27 self-review: an error that says it is safe to retry
+      // (a host that refused a wait outside its lock) keeps saying so.
+      : (err as { retryable?: unknown } | null)?.retryable === true
+      ? fail("HANDLER_ERROR", (err as Error).message, { retryable: true })
       : fail("HANDLER_ERROR", String(err)));
   }
 }

@@ -84,7 +84,8 @@ function scrubPhones(s: string): string {
   const absorbTail = () => {
     NUMBER_TAIL.lastIndex = from;
     const t = NUMBER_TAIL.exec(s);
-    if (t) { from += t[0].length; PHONE.lastIndex = from; }
+    // A date after the number is kept (self-review), as it is anywhere else.
+    if (t && !ISO_DATE.test(t[0].replace(/^[ ().+-]+/, ""))) { from += t[0].length; PHONE.lastIndex = from; }
     masked = from;
   };
   for (let m = PHONE.exec(s); m; m = PHONE.exec(s)) {

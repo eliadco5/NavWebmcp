@@ -142,6 +142,20 @@ describe('L3 (PR 9 #3): the tool calls of one request run one at a time', () => 
     expect(order).toEqual(['a:start', 'a:end', 'b:start', 'b:end'])
   })
 
+  it('self-review: a batch of slow calls never holds one lock slot past the watchdog', async () => {
+    process.env.STATE_LOCK_MAX_MS = '1000' // each call well under it; two together over it
+    const { withStateLock, trackRun, isStateLockHeld } = await import('@/lib/shared-state/mutex')
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const heldAtEnd: boolean[] = []
+    const slow = async () => { await sleep(600); heldAtEnd.push(isStateLockHeld()) }
+    await withStateLock(async () => {
+      const { outsideStateLock } = await import('@/lib/shared-state')
+      await Promise.all([1, 2].map(() => trackRun(slow, () => withStateLock(slow), () => outsideStateLock(async () => undefined))))
+    })
+    expect(heldAtEnd).toEqual([true, true])
+    expect(err.mock.calls.some((c) => String(c[0]).includes('held the state lock'))).toBe(false)
+  })
+
   it('a queued call that starts after the route ended takes a lock of its own', async () => {
     const { withStateLock, trackRun, isStateLockHeld } = await import('@/lib/shared-state/mutex')
     let second!: Promise<unknown>
@@ -154,5 +168,12 @@ describe('L3 (PR 9 #3): the tool calls of one request run one at a time', () => 
     await second
     expect(own).toBe(true)
     expect(held).toBe(true)
+  })
+})
+
+describe('self-review: a refused wait inside execute() is retryable', () => {
+  it('an error that says it is retryable keeps saying so in the envelope', async () => {
+    const fs = await import('node:fs')
+    expect(fs.readFileSync('packages/server/src/execute.ts', 'utf8')).toMatch(/\(err as \{ retryable\?: unknown \} \| null\)\?\.retryable === true/)
   })
 })

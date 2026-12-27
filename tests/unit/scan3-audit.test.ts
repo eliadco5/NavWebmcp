@@ -163,3 +163,4 @@ describe('A4 a trail whose marks were removed fails verification', () => {
     expect(await s.verifyAuditChain()).toMatchObject({ ok: false, problem: 'head_rolled_back' })
   })
 })
+
