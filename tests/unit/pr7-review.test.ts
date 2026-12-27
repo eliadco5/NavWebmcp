@@ -103,7 +103,9 @@ describe('R4 private IPv6 destinations are refused however they are written', ()
 // ── R5 + R6: saving before yielding; the booking lock ───────────────────────
 
 describe('R5 nothing reloads over, or reports, changes that were not saved', () => {
-  it('outsideStateLock with a save that fails: keeps the lock, and this request\'s change', async () => {
+  // Scan 2026-12-27 (S1): a failed save now refuses the wait (StateNotSaved)
+  // instead of waiting with the lock held; the change is still kept.
+  it('outsideStateLock with a save that fails: never waits unlocked, and keeps this request\'s change', async () => {
     process.env.REDIS_URL = 'redis://fake:6379'
     fake.r.mode = 'up'
     casStandIn(true)
@@ -116,10 +118,10 @@ describe('R5 nothing reloads over, or reports, changes that were not saved', () 
       shiftNotes().push({ id: marker, note: 'unsaved', author: 'u_bob', createdAt: new Date().toISOString(), date: new Date().toISOString().slice(0, 10) } as Any)
       // Another instance saved its own version meanwhile.
       fake.r.strings.set(keyFor('shiftNotes'), JSON.stringify([]))
-      await outsideStateLock(async () => { heldDuringWait = isStateLockHeld() })
+      await outsideStateLock(async () => { heldDuringWait = isStateLockHeld() }).catch(() => undefined)
       expect(shiftNotes().some((n) => n.id === marker)).toBe(true)
     })()
-    expect(heldDuringWait).toBe(true)
+    expect(heldDuringWait).toBeUndefined()
   })
 
   it('a customer booking whose save fails is refused (retryable), not reported as made', async () => {

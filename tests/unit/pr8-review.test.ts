@@ -223,21 +223,10 @@ describe('Q9/Q10 reports kept only on this instance', () => {
 
 // ── The self-review of this change ───────────────────────────────────────────
 
-describe('self-review: a wait in one of several runs sharing the lock keeps it', () => {
-  it('two tool calls of one JSON-RPC batch: the one that waits does not give the lock up', async () => {
-    const { withStateLock, trackRun, isStateLockHeld } = await import('@/lib/shared-state/mutex')
-    const { outsideStateLock } = await import('@/lib/shared-state')
-    let heldInWait: boolean | undefined
-    await withStateLock(async () => {
-      let release!: () => void
-      const sibling = trackRun(() => new Promise<void>((r) => { release = r }))
-      await trackRun(async () => { await outsideStateLock(async () => { heldInWait = isStateLockHeld() }) })
-      release()
-      await sibling
-    })
-    expect(heldInWait).toBe(true)
-  })
-
+// Scan 2026-12-27 (S1) replaced this self-review fix: the runs sharing the
+// lock now go one at a time, so a wait gives the lock up even in a batch
+// (tests/unit/scan3-lock.test.ts L1 and L3).
+describe('self-review: a lone run gives the lock up for a wait', () => {
   it('a lone run still gives it up', async () => {
     const { withStateLock, trackRun, isStateLockHeld } = await import('@/lib/shared-state/mutex')
     const { outsideStateLock } = await import('@/lib/shared-state')
